@@ -1,0 +1,23 @@
+# Agent-local settings and state
+.codex/
+.claude/
+.copilot/
+.playwright-mcp/
+
+# Nextflow execution state and generated results
+.nextflow/
+.nextflow.log*
+work/
+results/
+test_results/
+test_results_*/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# OS metadata
+.DS_Store
+Thumbs.db
