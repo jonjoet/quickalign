@@ -193,11 +193,3 @@ directory and overwrites its `RUN.txt`, which is the provenance record the host 
 outputs mix.
 
 **Suggested fix.** Use plain `mkdir` (or `mktemp -d`), so that a collision fails loudly instead.
-
-## Found during the fix pass
-
-- **The example parameters file still suggests launching from the repository.** The header comment of
-  `assets/params.example.yaml` says `Copy, edit, then:  ./run.sh my_run.yaml`, which implies running from the
-  repository root. The README (fix pass for M9) now says to launch from a scratch directory, because Nextflow
-  writes `work/`, `.nextflow/` and `.nextflow.log` into the current directory. Suggested fix: change the comment
-  to `/path/to/quickalign/run.sh my_run.yaml`, run from a scratch directory.

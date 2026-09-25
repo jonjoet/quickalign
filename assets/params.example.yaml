@@ -1,4 +1,5 @@
-# quickalign run parameters. Copy, edit, then:  ./run.sh my_run.yaml
+# quickalign run parameters. Copy, edit, then, from a scratch directory (Nextflow writes work/ there):
+#   /path/to/quickalign/run.sh my_run.yaml
 # Relative paths inside the samplesheets resolve against each samplesheet's directory.
 
 input: data/reads.csv              # label,technology,layout,read1,read2,reference (one row per read group x reference)
