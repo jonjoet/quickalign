@@ -6,6 +6,13 @@ is the source text for the repository's first GitHub issue, to be filed once the
 Finding ids (I1, M5, ...) refer to the final whole-branch review of commit `952f051`
 (`final-review-952f051.md`). The first fix pass after that review addressed I3 (README only), M3, M4 and M9.
 
+**Status after issue #2 (`feature/display-density`, 2026-09-25).** GitHub issue #1 is the live tracker; the text
+below is unchanged. M1 and M2 are fixed: versions travel with each reference's data and there is no run-wide
+barrier. As a consequence, M6's "bundles wait on the versions barrier" no longer holds: a failing run may already
+have published the bundles of references it did not touch. The per-track and per-reference joins now use
+`failOnMismatch`/`failOnDuplicate` (part of M7's suggested fix). M8's Nanopore parity item is dropped: the 0.1.0
+parity gate was retired.
+
 ## I1. Default resource ceilings exceed small hosts
 
 **Problem.** The default ceilings (`max_cpus 8`, `max_memory '32.GB'` in `nextflow.config`) and the example

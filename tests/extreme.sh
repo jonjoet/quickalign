@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Extreme-depth acceptance (issue #2), about 15-30 minutes: a synthetic 12,447 bp plasmid with 2 x EXTREME_PAIRS
-# records of 2x150 reads through the real pipeline with the default display policy. Then pinned JBrowse Web
-# 4.3.0 must render the default view and the densest window, and the full BAM alone there must fail.
+# Extreme-depth acceptance (issue #2), a few minutes (about 3 on 20 cores): a synthetic 12,447 bp plasmid with
+# 2 x EXTREME_PAIRS records of 2x150 reads through the real pipeline with the default display policy. Then pinned
+# JBrowse Web 4.3.0 must render the default view and the densest window, and the full BAM alone there must fail.
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$REPO/tests/lib/common.sh"

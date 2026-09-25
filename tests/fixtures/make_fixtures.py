@@ -2,7 +2,8 @@
 """Deterministic three-reference, four-read-group fixture (standard library only).
 
 refA reproduces jt-dockerfiles quickalign's tests/fixtures/make_fixture.py
-sequences exactly (seed 4917) so the parity gate can compare bundles.
+sequences exactly (seed 4917) (the quickalign 0.1.0 fixture; the parity gate that
+compared bundles was retired in issue #2).
 refB = chr1[2500:6000] + random contig: only the nanopore read maps to it.
 refC = chr1[0:1800] + random contig, no GFF: short and paired reads map, the
 interleaved pair (chr1 2000-2450) does not.

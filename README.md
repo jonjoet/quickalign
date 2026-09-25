@@ -11,13 +11,17 @@ assigned references and publishes **one portable JBrowse 2 Desktop bundle per re
   shortcut `--fasta` (with an optional `--gff`) replaces it.
 - Illumina read groups are aligned with BWA-MEM2 and Nanopore read groups with minimap2 (`map-ont`). Both are
   coordinate-sorted and indexed with samtools. Each read group is aligned only to the references it is assigned to.
-- Each reference gets a relocatable bundle, `<outdir>/jbrowse/<prefix>.jbrowse`, holding the reference, its
-  annotation (when a GFF was given), one BAM track per assigned read group, and resolver scripts for JBrowse Desktop.
+- Each reference gets a relocatable bundle, `<outdir>/jbrowse/<prefix>.jbrowse`. It holds:
+  - the reference and its annotation (when a GFF was given);
+  - per assigned read group: the full BAM, a full-data coverage BigWig, and sampled **display** BAMs that
+    JBrowse can draw however deep the data is;
+  - a coverage overlay of all read groups;
+  - resolver scripts for JBrowse Desktop.
 - Every FASTQ, FASTA and GFF is validated before it is aligned or bundled, and any invalid, truncated or corrupt
   input fails the run.
 
 It replaces the quickalign 0.1.0 CLI and Streamlit tool (`jt-dockerfiles/CLI_tools/quickalign` at `d9cea0f`).
-It has no UI. Annotated bundles keep the 0.1.0 bundle contract; see
+It has no UI. Since 0.3.0 the bundle contract (manifest schema 3) is this pipeline's own; see
 [Differences from quickalign 0.1.0](#differences-from-quickalign-010).
 
 ## Requirements
@@ -40,23 +44,25 @@ the utility image, which is built locally and so has a tag but no digest:
 
 | Image | Tools | Steps |
 |---|---|---|
-| `quay.io/biocontainers/samtools:1.22.1--h96c455f_0` | samtools 1.22.1 | `SAMTOOLS_FAIDX`, `SAMTOOLS_FLAGSTAT` |
+| `quay.io/biocontainers/samtools:1.22.1--h96c455f_0` | samtools 1.22.1 | `SAMTOOLS_FAIDX`, `SAMTOOLS_FLAGSTAT`, `SAMTOOLS_DENSITY`, `SAMTOOLS_DISPLAY` |
 | `quay.io/biocontainers/htslib:1.22.1--h566b1c6_0` | bgzip, tabix 1.22.1 | `TABIX_BGZIPTABIX` |
 | `quay.io/biocontainers/bwa-mem2:2.3--he70b90d_0` | bwa-mem2 2.3 | `BWAMEM2_INDEX` |
 | `quay.io/biocontainers/mulled-v2-e5d375990341c5aef3c9aff74f96f66f65375ef6:8f3ad900103a4eb7fde71bb8b4841b1f18683f3f-0` | bwa-mem2 2.3 + samtools 1.22.1 | `BWAMEM2_MEM` (bwa-mem2 piped into `samtools sort`) |
 | `quay.io/biocontainers/mulled-v2-66534bcbb7031a148b13e2ad42583020b9cd25c4:b411340b52d82a9c276d87c7a3dcffc880be762f-0` | minimap2 2.31 + samtools 1.23.1 | `MINIMAP2_ALIGN` (minimap2 piped into `samtools sort`) |
+| `quay.io/biocontainers/mosdepth:0.3.14--h87be163_2` | mosdepth 0.3.14 | `MOSDEPTH` |
+| `quay.io/biocontainers/ucsc-bedgraphtobigwig:482--hdc0a859_0` | bedGraphToBigWig 482 | `UCSC_BEDGRAPHTOBIGWIG` |
 | `quay.io/biocontainers/jbrowse2:4.3.0--hdfd78af_0` | JBrowse CLI 4.3.0 | `JBROWSE_TEXT_INDEX` |
-| `localhost/quickalign-utils:0.1.0` (local build) | Python 3.12.12 | `PREPARE_REFERENCE`, `CHECK_READS`, `JBROWSE_CONFIG`, `JBROWSE_BUNDLE`, `ZIP_BUNDLE`, `MAPPING_SUMMARY`, `DUMP_SOFTWARE_VERSIONS` |
+| `localhost/quickalign-utils:0.1.0` (local build) | Python 3.12.12 | `PREPARE_REFERENCE`, `DISPLAY_WINDOWS`, `CHECK_READS`, `JBROWSE_CONFIG`, `JBROWSE_BUNDLE`, `ZIP_BUNDLE`, `MAPPING_SUMMARY`, `DUMP_SOFTWARE_VERSIONS` |
 
 The digests of the BioContainers are in each module's `container` line under `modules/local/`. Each module runs one
 tool from one image. Mulled images are used only where an aligner's SAM stream is piped straight into
 `samtools sort`. `BWAMEM2_INDEX` and `BWAMEM2_MEM` carry the same bwa-mem2 build, so the index format always
 matches.
 
-No mulled image pairs minimap2 2.31 with samtools 1.22.1, so Nanopore BAMs are sorted by samtools 1.23.1 while every
-other samtools step uses 1.22.1. `tests/parity.sh` confirms that the sorted records and the `@HD`/`@SQ`/`@RG`
-header lines still match quickalign 0.1.0 exactly. A bundle's manifest records both versions
-(`"samtools": "1.22.1, 1.23.1"`) when both were used.
+No mulled image pairs minimap2 2.31 with samtools 1.22.1, so Nanopore BAMs are sorted by samtools 1.23.1, and
+every other samtools step uses 1.22.1. A bundle's manifest lists the versions of only the tools that touched
+its reference. A bundle with Nanopore tracks records `"samtools": "1.22.1, 1.23.1"`; an Illumina-only bundle
+records `"1.22.1"`.
 
 ## Quick start
 
@@ -241,20 +247,59 @@ ont,nanopore,single,ont.fastq.gz,,strainA
   `--sample_name experiment1` gives `experiment1_strainA.jbrowse`, `experiment1_strainB.jbrowse` and
   `experiment1_plasmid.jbrowse`. In single-reference mode the id is the lowercased FASTA stem, so
   `--fasta refA.fasta` without `--sample_name` gives `refa.jbrowse`, the name quickalign 0.1.0 produced by default.
-- **Optional GFF.** A reference with a GFF gets an annotated bundle: manifest `schema_version: 1`, the unchanged
-  quickalign 0.1.0 contract. A reference with a blank `gff` (`plasmid` above) gets a `schema_version: 2` bundle,
-  which is the same contract minus:
-  - the `annotation/` files (`features.gff3.gz` and its `.tbi`)
-  - the `annotation` track in `config.json`
-  - the Trix text index (`trix/`) and `aggregateTextSearchAdapters`, so there is no feature-name search
-
-  Its manifest has `"annotation": null`, its default view shows the reference and the first BAM, and its README
-  says "the reference and first BAM".
+- **Optional GFF.** A reference with a GFF gets the annotation track and feature-name search. A reference with
+  a blank `gff` (`plasmid` above) gets a bundle without them: no `annotation/` files, no `annotation` track, no
+  Trix index, and `"annotation": null` in the manifest.
 - **Mapping summary.** `<outdir>/summary/mapping_summary.tsv` has one row per (reference, assigned read group),
   references in reference-sheet order and read groups in samplesheet order. Its columns are `reference`, `bundle`,
   `track_id`, `label`, `technology`, `layout`, `mapped`, `total` and `mapped_percent` (two decimals, or `NA` when
   `total` is 0). Counts come from `samtools flagstat` with the quickalign 0.1.0 rule, the same numbers the bundle
   manifest records.
+
+## Display tracks and coverage
+
+JBrowse 4.3.0 cannot draw an alignment track when too many records fall in view. Its decoder aborts with
+`RuntimeError: unreachable`, or the window runs out of memory. In tests on a 12,447 bp plasmid, a BAM failed
+at about 3.2–4 million records in view, whatever the zoom. So each read group gets three kinds of track.
+
+- **Full** (`<label> (<layout>) · full`) is every alignment, exactly as the aligner wrote it
+  (`alignments/<track>.bam`). Where a window holds more than `--display_ceiling` records, its name adds
+  "dense regions will not render; use a display track". JBrowse shows an error panel in those regions at
+  any zoom, and the track's circular-arrow retry icon restores it after you move elsewhere. Other regions
+  of the same track work normally. The file stays complete for downloads and command-line tools.
+- **Display** (`<label> (<layout>) · display ≤1M/100 kb`) is a sampled copy that JBrowse can draw. Every
+  reference is cut into windows: a contig of up to 100 kb is one window, and longer contigs get 110 kb
+  windows every 10 kb. The pipeline counts every record overlapping each window. For each value of
+  `--display_targets` that the track's densest window exceeds, it keeps each read with probability
+  `target / densest` (`samtools view --subsample-seed`), so the densest window holds about `target` records.
+  - Selection hashes the read name, so a kept read keeps its mate and its other alignments.
+  - The same seed always selects the same reads.
+  - Levels are nested: every read in the 500k track is also in the 1M track.
+  - A target the track is already below produces no display track. The run fails if a sampled track still
+    exceeds `--display_ceiling` in any window.
+- **Coverage** (`<label> (<layout>) · coverage (all reads)`) is `coverage/<track>.bw` from mosdepth over the
+  full BAM. It is per-base depth excluding unmapped, secondary, QC-fail and duplicate records; it counts
+  overlapping mates once and does not count deletions (the same as `samtools depth -a -s`). A contig with no
+  records has depth 0 throughout. One probability applies to a whole track, so a display track keeps its
+  relative depths. To compare depth *between* read groups, use the coverage tracks.
+
+**Coverage (all read groups)** overlays every read group's coverage as one line each, on a linear scale that
+rescales to the view. When a very deep contig and ordinary contigs share the view, switch it to a log scale
+from the track menu: **Score → Scale type → Log scale**.
+
+**Default view:** the reference, the annotation, the coverage overlay, and the first read group's default
+alignment track, at the first contig (up to 100 kb). The default track is the first `--display_targets`
+level if it was built, otherwise the full BAM, which is then already below that target. "Max layout height
+reached" on a deep alignment track is normal: JBrowse draws the rows that fit.
+
+| Param | Default | Meaning |
+|---|---|---|
+| `display_targets` | `1000000` | Records per 100 kb window for each display level; comma-separated (or a YAML list) for several levels, e.g. `500000,1000000,2000000`. The first is the default view's level. |
+| `display_ceiling` | `2500000` | No display track may exceed this in any window; every target must be below it. Tested safe in JBrowse Web and Desktop 4.3.0. |
+| `display_seed` | `42` | Sampling seed. |
+
+Changing only these params under `-resume` re-runs the sampling for new targets and rebuilds the bundles.
+Alignments, window counts and coverage are reused.
 
 ## Outputs
 
@@ -264,30 +309,44 @@ ont,nanopore,single,ont.fastq.gz,,strainA
   jbrowse/<prefix>.jbrowse.zip       # with --zip
   summary/mapping_summary.tsv        # one row per (reference, assigned read group): mapped/total
   pipeline_info/execution_{report,timeline,trace}_<stamp>.*, pipeline_dag_<stamp>.html, software_versions.yml
-  intermediates/...                  # only with --save_intermediates (prepared references, BWA index, BAMs, read checks)
+  intermediates/...                  # only with --save_intermediates (prepared references, BWA index, BAMs, read checks, display)
 ```
 
 `<stamp>` is `--trace_report_suffix`, by default the launch time. With `--save_intermediates true`, the
 intermediates are published as `intermediates/references/<reference id>/` (prepared FASTA, `.fai`,
 `contigs.json`, sorted GFF, bgzipped GFF and `.tbi`, and `bwamem2/`), `intermediates/alignments/<reference id>/`
 (`<track>.bam`, `.bam.bai` and `.flagstat.txt`) and `intermediates/read_checks/<track>.reads.json`.
+`intermediates/display/<reference id>/` holds `<track>.windows.tsv`, `<track>.<tag>.level.tsv`,
+`display/<track>.<tag>.bam(.bai)`, the mosdepth outputs and `<track>.bw`.
+`intermediates/references/<reference id>/<reference id>.windows.bed` holds the windows.
 
-An **annotated** bundle has the old layout unchanged: `config.json`, `local.template.jbrowse`, `manifest.json`,
-`README.{txt,html}`, `resolve-local.{sh,ps1,cmd}`, `reference/assembly.fasta{,.fai}`,
-`annotation/features.gff3.gz{,.tbi}`, `alignments/<track>.bam{,.bai}`, `alignments/<track>.flagstat.txt` and
-`trix/assembly.{ix,ixx}` plus `trix/assembly_meta.json`. The manifest's `schema` (`quickalign-bundle`),
-`schema_version` (1), `reference.files`, `annotation`, `read_groups`, `jbrowse` and `files` blocks keep their old
-meaning. Three things change:
+Each bundle (manifest schema 3):
 
-- `application` is `{"name": "quickalign", "version": <pipeline version>, "engine": "nextflow"}`.
-- `reference` gains `"id"`.
-- `run` holds `{engine, nextflow_version, pipeline_version, sort_memory_per_worker}` instead of thread and cgroup
-  data. `tool_versions` comes from the upstream processes' `versions.yml`, including `JBROWSE_TEXT_INDEX` for the
-  JBrowse CLI version.
+```text
+<prefix>.jbrowse/
+  config.json  local.template.jbrowse  manifest.json  README.txt  README.html
+  resolve-local.sh  resolve-local.ps1  resolve-local.cmd
+  reference/assembly.fasta  reference/assembly.fasta.fai
+  annotation/features.gff3.gz  annotation/features.gff3.gz.tbi       # only with a GFF
+  trix/assembly.ix  trix/assembly.ixx  trix/assembly_meta.json        # only with a GFF
+  alignments/<track>.bam  alignments/<track>.bam.bai  alignments/<track>.flagstat.txt
+  alignments/display/<track>.<tag>.bam  alignments/display/<track>.<tag>.bam.bai   # built levels only
+  coverage/<track>.bw
+```
 
-The manifest `warnings` list is always `[]`, because any input problem fails the run. An **unannotated** bundle is
-the `schema_version: 2` variant described under [Multiple references](#multiple-references). Every bundle is
-validated before it is published, and its resolver scripts are byte-identical to quickalign 0.1.0's.
+`manifest.json` (`schema_version: 3`) records:
+- the reference;
+- the annotation, or `null`;
+- the display policy: targets, ceiling, seed and window rules;
+- for each read group, its files, its densest window, whether the full track is over the ceiling, the
+  coverage semantics, and each display level: `built` (with its probability, record count and densest
+  window) or `not_needed`;
+- the default track;
+- the versions of the tools that touched this reference;
+- an inventory of every file with its size and SHA-256.
+
+Every bundle is validated before it is published: `config.json` must be exactly what the manifest implies.
+A reference without a GFF has no `annotation/` or `trix/` files, no annotation track and no text search.
 
 **Existing output directories.** If `<outdir>/jbrowse` already holds any entry this run would not produce, the run
 stops before any task starts with `ERROR: <outdir>/jbrowse already holds outputs this run would not produce: ...
@@ -312,8 +371,11 @@ Every parameter defined in `nextflow.config`:
 | `outdir` | `results` | Output directory. |
 | `publish_dir_mode` | `copy` | Nextflow `publishDir` mode for every published file. Must be `copy`: `move` takes away outputs that later tasks still read, and the link modes publish links into `work/`, so bundles would not be relocatable. |
 | `zip` | `false` | Also publish `<prefix>.jbrowse.zip` for each bundle. Must be `true` or `false`. |
-| `save_intermediates` | `false` | Publish prepared references, BWA indexes, BAMs and read checks under `intermediates/`. Must be `true` or `false`. |
+| `save_intermediates` | `false` | Publish prepared references, BWA indexes, BAMs, read checks and display-track files under `intermediates/`. Must be `true` or `false`. |
 | `sort_memory` | `256M` | `samtools sort -m`, memory per sort worker thread. A samtools size: a positive integer with an optional `K`, `M` or `G`. |
+| `display_targets` | `1000000` | Records per 100 kb window for each display level; comma-separated (or a YAML list) for several levels, e.g. `500000,1000000,2000000`. The first is the default view's level. Distinct positive integers, each below `display_ceiling`. See [Display tracks and coverage](#display-tracks-and-coverage). |
+| `display_ceiling` | `2500000` | No display track may exceed this in any window; every target must be below it. A positive integer. |
+| `display_seed` | `42` | Sampling seed (`samtools view --subsample-seed`). A non-negative integer. |
 | `max_cpus` | `8` | Ceiling on any task's CPUs (`process.resourceLimits`). An integer `>= 2`. |
 | `max_memory` | `32.GB` | Ceiling on any task's memory (`process.resourceLimits`). |
 | `max_time` | `72.h` | Ceiling on any task's time (`process.resourceLimits`). |
@@ -321,7 +383,11 @@ Every parameter defined in `nextflow.config`:
 
 Parameter errors are reported before any task starts, for example `ERROR: --input is required (read-group
 samplesheet, .csv or .tsv)`, `ERROR: --references and --fasta/--gff are mutually exclusive` or
-`ERROR: --max_cpus must be an integer >= 2 (each aligner runs concurrently with samtools sort)`. `--max_memory` and
+`ERROR: --max_cpus must be an integer >= 2 (each aligner runs concurrently with samtools sort)`. The display
+params fail with `ERROR: --display_targets must be one or more positive integers, comma-separated (e.g. 1000000 or
+500000,1000000)`, `ERROR: --display_targets must not repeat a value`, `ERROR: every --display_targets value must be
+below --display_ceiling (<ceiling>): <values>`, `ERROR: --display_ceiling must be a positive integer (records per
+window)` or `ERROR: --display_seed must be a non-negative integer`. `--max_memory` and
 `--max_time` are the exception, because the config parses them before any check runs. A malformed value such as
 `--max_time 72` stops the launch with only `ERROR ~ Unable to parse config file: '.../nextflow.config'`, and the
 cause is in `.nextflow.log`. A `--max_memory` without a unit, such as `32`, is read as bytes and leaves the tasks
@@ -377,9 +443,9 @@ Windows Mark-of-the-Web; use the file's Properties **Unblock** control when
 appropriate. If double-clicking the `.cmd` file is restricted by local policy,
 open PowerShell, change into the bundle directory, and run the `.ps1` file.
 
-The initial view shows the reference, annotation, and first BAM on the first
-contig, bounded to 100,000 bases. Additional BAM tracks remain available in the
-track selector. `local.template.jbrowse` contains a bundle-root token, including
+The initial view is described under
+[Display tracks and coverage](#display-tracks-and-coverage); every other track is in the track selector.
+`local.template.jbrowse` contains a bundle-root token, including
 in text-index locations; `config.json` retains relative locations.
 
 The generated `.local.jbrowse` contains absolute paths for its current location
@@ -388,9 +454,6 @@ write through a temporary file and leave `config.json` unchanged. File sizes and
 SHA-256 values in `manifest.json` record creation-time provenance; normal
 availability checks do not recompute those hashes. ZIP export remains a separate
 disk operation, including ZIP CRC verification.
-
-For an unannotated (`schema_version: 2`) bundle, the initial view shows the reference and first BAM, and there is
-no annotation track or text index.
 
 ## Differences from quickalign 0.1.0
 
@@ -407,6 +470,8 @@ no annotation track or text index.
 | Truncated unpaired FASTQ recovered with warnings | **Fail closed**: any truncated or corrupt FASTQ fails the run (`CHECK_READS`). The manifest `warnings` list is always `[]` |
 | Direct CLI read flags (`--illumina-single` …) | Samplesheet only (`.csv`/`.tsv`; the old 5-column `.tsv` still works with one reference) |
 | A label slugging to `annotation` got track ID `annotation`, duplicating the annotation track (invalid bundle) | `annotation` is reserved; such a label gets `annotation-2` (label unchanged) |
+| One BAM track per read group, the full data | Full BAM, display BAMs sampled below `--display_ceiling`, a coverage BigWig, and an all-read-group overlay (issue #2) |
+| Bundle contract fixed (manifest schema 1) | Manifest schema 3; schemas 1 and 2 are no longer written or validated |
 
 ## Testing
 

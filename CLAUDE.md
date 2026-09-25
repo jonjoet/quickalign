@@ -10,10 +10,13 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
 - `docs/superpowers/plans/2026-09-24-quickalign-nextflow.md` holds the design ("Design (the spec)") and the user's
   settled decisions: one bundle per reference, explicit `reference` column in long format, fail-closed FASTQ,
   optional GFF (schema 2 bundle), new repo. Do not edit the plan.
+- `docs/superpowers/plans/2026-09-25-display-density.md` holds issue #2's design (display tracks, coverage,
+  manifest schema 3, #1 M1/M2) and the evidence behind its thresholds. It supersedes the 2026-09-24 plan's bundle
+  contract. Do not edit it either.
 
 ## Conventions (nf-core shape, as in cc_gcev)
 - One process per `modules/local/<tool>/main.nf` (UPPER_SNAKE_CASE). `subworkflows/local/{prepare_references,
-  align_reads,build_bundles}.nf` compose them; `workflows/quickalign.nf` composes the subworkflows; `main.nf`
+  align_reads,display_tracks,build_bundles}.nf` compose them; `workflows/quickalign.nf` composes the subworkflows; `main.nf`
   runs `validateParams()` then `QUICKALIGN()`.
 - **meta maps** everywhere: `tuple val(meta), path(...)`, `tag "${meta.id}"`. `[]` stands for "no file" on an
   optional path input (no GFF).
@@ -30,7 +33,7 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
   `bin/` script modules, which use the locally built utility image (tag only; see below).
 - Mulled images are only for aligner → `samtools sort` pipes: `BWAMEM2_MEM` (bwa-mem2 2.3 + samtools 1.22.1) and
   `MINIMAP2_ALIGN` (minimap2 2.31 + samtools 1.23.1; no 2.31 + 1.22.1 build exists). Every other samtools step is
-  1.22.1; `tests/parity.sh` shows records and `@HD/@SQ/@RG` still match 0.1.0 exactly.
+  1.22.1.
 - `localhost/quickalign-utils:0.1.0` (`containers/quickalign-utils/`) is Python-only and runs only `bin/` scripts.
   `tests/unit/test_image.py` fails if a tool (samtools, bgzip, tabix, minimap2, bwa-mem2, jbrowse, node) is
   added to it. Keep the `localhost/` prefix: an unqualified tag makes Docker pull `docker.io/...` when the image
@@ -38,17 +41,28 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
 - A step that needs a second tool becomes a second module, e.g. `JBROWSE_CONFIG` (python) →
   `JBROWSE_TEXT_INDEX` (jbrowse2) → `JBROWSE_BUNDLE` (python).
 - Test scripts that need tool output get it from the same pinned images through `qa_in_image`
-  (`tests/lib/common.sh`), e.g. the samtools dumps in `tests/parity.sh`. The check scripts themselves run in
+  (`tests/lib/common.sh`), e.g. the samtools and bigWigToBedGraph steps in `tests/pipeline.sh`. The check scripts themselves run in
   the utility image (`qa_in_utils`).
 
-## The bundle contract is frozen
-- The `# ---- PORTED (verbatim) ----` … `# ---- END PORTED ----` block of `bin/qa_bundle.py` and
-  `assets/jbrowse/*` (the resolvers) are copied from `d9cea0f` and must not change without a parity decision.
-  The only deliberate edit in the block is the rename `validate_bundle` → `_validate_bundle_v1`.
-- Annotated bundles are manifest `schema_version: 1`, the unchanged 0.1.0 contract, and must pass d9cea0f's own
-  validator (`tests/parity.sh`). Unannotated bundles are `schema_version: 2`: the same minus annotation files,
-  the `annotation` track and the Trix index; `"annotation": null`. `validate_bundle` dispatches on the version.
-- The track ID `annotation` is reserved in both allocators (`qa_common.track_ids`, Groovy `trackIds`).
+## Bundle contract (manifest schema 3)
+- `bin/qa_bundle.py` owns the contract: `make_config`, `make_manifest`, `validate_bundle`. Schema 3 is the only
+  schema written or validated. The 0.1.0 parity contract (schemas 1/2, `tests/parity.sh`) was retired in issue #2.
+- `validate_bundle` rebuilds the tracks from the manifest and requires `config.json` (minus the Trix adapter) to
+  equal `make_config()` of them. Change config and manifest together, never one alone.
+- Each read group has a full BAM (`alignments/<track>.bam`, byte-identical to the aligner output), a coverage
+  BigWig (`coverage/<track>.bw`), and display BAMs (`alignments/display/<track>.<tag>.bam`) for the
+  `--display_targets` its densest window exceeds. `overlay:coverage` overlays the BigWigs. IDs with `:` are
+  generated, so they can never collide with a label. `annotation` stays reserved in both allocators.
+- Display thresholds are evidence-based (plan `2026-09-25-display-density.md`, Evidence). BAM, not CRAM: CRAM
+  display files failed at about 2.5M records. `.bai`, not CSI: CSI crashed the Desktop window on dense contigs.
+- The resolvers in `assets/jbrowse/` rewrite every `LocalPathLocation`, including nested ones; new file types
+  need no resolver change. `check_relocation` proves it.
+
+## Versions travel with the data
+- Every process that feeds a manifest emits `tuple val(meta), path('versions.yml'), emit: versions`. Subworkflows
+  carry the files in the per-track and per-reference tuples, and `BUILD_BUNDLES` stages only the bundle's own
+  (#1 M1). There is no run-wide barrier (#1 M2). `DUMP_SOFTWARE_VERSIONS` alone collates run-wide.
+- Joins between per-track/per-reference channels use `failOnMismatch: true, failOnDuplicate: true`.
 
 ## Strict syntax
 - `bash tests/lint.sh` (`nextflow lint .`, default v2 parser) must be clean for every `.nf` and `.config`.
@@ -66,7 +80,8 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
 ## Cache-stable meta maps
 - A process's `val(meta)` holds only facts that determine its result (Nextflow hashes every input value):
   gmeta `{id, track_id, label, technology, layout, read_names}`, rmeta `{id, fasta_name, gff_name, has_gff}`,
-  tmeta = gmeta + `{id: "<ref>.<track>", reference}`.
+  tmeta = gmeta + `{id: "<ref>.<track>", reference}`, lmeta = tmeta + `{target, tag}` (SAMTOOLS_DISPLAY only).
+  The display seed and ceiling reach tasks through `task.ext`, never meta.
 - Assignment-wide data (track counts, samplesheet order, bundle prefix, a read group's other references, the BWA
   decision) lives in `planRun()`'s `assignments` / `bundles` / `track_order`. Only routing and the bundle stage
   (`JBROWSE_CONFIG` onward, meta = bmeta) read it.
@@ -89,6 +104,7 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
 - Commit messages name the model that did the work, e.g. `docs: ... (Claude Opus 5.5)`.
 
 ## Verify
-`bash tests/lint.sh && bash tests/unit/run_unit.sh && bash tests/functions.sh && bash tests/pipeline.sh &&
-bash tests/negatives.sh && bash tests/parity.sh`. Build the utility image first:
-`docker build -t localhost/quickalign-utils:0.1.0 containers/quickalign-utils`.
+`bash tests/lint.sh && bash tests/unit/run_unit.sh && bash tests/functions.sh && bash tests/sampling.sh &&
+bash tests/pipeline.sh && bash tests/negatives.sh && bash tests/extreme.sh`. Build the images first:
+`docker build -t localhost/quickalign-utils:0.1.0 containers/quickalign-utils` and
+`docker build -t localhost/quickalign-browser-test:4.3.0 containers/quickalign-browser-test`.

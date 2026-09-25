@@ -16,3 +16,9 @@ sort_memory: 512M                  # samtools sort -m, per sort worker
 max_cpus: 16                       # per-task ceiling (>= 2)
 max_memory: 64.GB                  # raise for BWA-MEM2 indexing of large genomes
 max_time: 72.h
+
+# Display tracks (README "Display tracks and coverage"). Targets are records overlapping a 100 kb window;
+# the first is the default view's level. Every target must be below the ceiling.
+display_targets: 1000000           # or a list, e.g. [500000, 1000000, 2000000]
+display_ceiling: 2500000
+display_seed: 42
