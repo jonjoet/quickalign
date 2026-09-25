@@ -32,6 +32,12 @@ expect_fail sort_memory   "--sort_memory must be" --input "$FIX/read-groups.tsv"
 expect_fail max_cpus      "--max_cpus must be an integer >= 2" --input "$FIX/read-groups.tsv" "${REF[@]}" --max_cpus 1
 expect_fail zip_value     "--zip must be true or false" --input "$FIX/read-groups.tsv" "${REF[@]}" --zip yes
 expect_fail publish_mode  "ERROR: --publish_dir_mode must be copy (move breaks downstream tasks; link modes point into work/)" --input "$FIX/read-groups.tsv" "${REF[@]}" --publish_dir_mode symlink
+expect_fail targets_value   "ERROR: --display_targets must be one or more positive integers" --input "$FIX/read-groups.tsv" "${REF[@]}" --display_targets 1M
+expect_fail targets_repeat  "ERROR: --display_targets must not repeat a value" --input "$FIX/read-groups.tsv" "${REF[@]}" --display_targets 1000,1000
+expect_fail targets_ceiling "ERROR: every --display_targets value must be below --display_ceiling (2500000): 2500000" --input "$FIX/read-groups.tsv" "${REF[@]}" --display_targets 1000000,2500000
+expect_fail targets_bare    "ERROR: --display_targets must be one or more positive integers" --input "$FIX/read-groups.tsv" "${REF[@]}" --display_targets
+expect_fail ceiling_value   "ERROR: --display_ceiling must be a positive integer" --input "$FIX/read-groups.tsv" "${REF[@]}" --display_ceiling 0
+expect_fail seed_value      "ERROR: --display_seed must be a non-negative integer" --input "$FIX/read-groups.tsv" "${REF[@]}" --display_seed x
 
 # ---- content validation inside tasks ----
 mkdir -p "$RUN/in/seqid" && printf 'chrX\tt\tgene\t1\t10\t.\t+\t.\tID=x\n' > "$RUN/in/seqid/bad.gff3"

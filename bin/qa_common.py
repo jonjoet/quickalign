@@ -15,6 +15,11 @@ SAFE_TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 # The bundle's built-in annotation track (qa_bundle.ANNOTATION_TRACK_ID). quickalign 0.1.0 did not
 # reserve it, so a label such as "Annotation" produced a duplicate trackId that its own validator rejects.
 RESERVED_TRACK_IDS = frozenset({"annotation"})
+# Density windows for display sampling (bin/qa_windows.py, bin/qa_bundle.py): a contig of at most WINDOW_BP is
+# one window; longer contigs get WINDOW_BP + WINDOW_STEP_BP windows every WINDOW_STEP_BP, so every WINDOW_BP view
+# lies inside one window. WINDOW_BP is also the default view's maximum span.
+WINDOW_BP = 100_000
+WINDOW_STEP_BP = 10_000
 
 
 class ValidationError(Exception):
@@ -25,6 +30,21 @@ def safe_id(value: str, *, default: str = "track") -> str:
     """Stable identifier for read groups and filenames (quickalign 0.1.0 rule)."""
     cleaned = re.sub(r"[^A-Za-z0-9_.-]+", "-", value.strip()).strip("-._").lower()
     return cleaned or default
+
+
+def level_tag(target: int) -> str:
+    """Display level tag for file names and track IDs (1000000 -> 1M, 2500000 -> 2.5M, 500000 -> 500k, 40 -> 40).
+
+    subworkflows/local/utils_quickalign levelTag() must agree; tests/functions.sh checks it.
+    """
+    if target % 1_000_000 == 0:
+        return f"{target // 1_000_000}M"
+    if target >= 1_000_000 and target % 100_000 == 0:
+        tenths = target // 100_000
+        return f"{tenths // 10}.{tenths % 10}M"
+    if target % 1000 == 0:
+        return f"{target // 1000}k"
+    return str(target)
 
 
 def track_ids(labels: list[str]) -> list[str]:

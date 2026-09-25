@@ -1,6 +1,6 @@
 import pytest
 
-from qa_common import safe_id, track_ids
+from qa_common import WINDOW_BP, WINDOW_STEP_BP, level_tag, safe_id, track_ids
 
 
 @pytest.mark.parametrize("label, expected", [
@@ -21,3 +21,22 @@ def test_track_ids_suffix_collisions_in_input_order():
 def test_track_ids_never_allocate_the_annotation_track_id():
     # quickalign 0.1.0 gave "Annotation" the ID "annotation", duplicating the annotation track.
     assert track_ids(["Annotation", "Annotation-2", "annotation"]) == ["annotation-2", "annotation-2-2", "annotation-3"]
+
+
+@pytest.mark.parametrize("target, tag", [
+    (1, "1"), (40, "40"), (999, "999"), (1000, "1k"), (1500, "1500"), (500_000, "500k"),
+    (1_000_000, "1M"), (1_100_000, "1.1M"), (2_500_000, "2.5M"), (12_300_000, "12.3M"),
+    (1_250_000, "1250k"), (999_999_999_999, "999999999999"),
+])
+def test_level_tag(target, tag):
+    assert level_tag(target) == tag
+
+
+def test_level_tags_are_one_to_one():
+    targets = list(range(1, 3000)) + [n * 1000 for n in range(1, 5000)] + [n * 100_000 for n in range(1, 500)]
+    tags = [level_tag(t) for t in set(targets)]
+    assert len(tags) == len(set(tags))
+
+
+def test_window_constants():
+    assert (WINDOW_BP, WINDOW_STEP_BP) == (100_000, 10_000)

@@ -19,6 +19,10 @@ fn --input "$FIX/reads-reduced.csv" --references "$FIX/references.csv" --sample_
    --outdir "$RUN/fresh" --out reduced.json > reduced.log 2>&1
 fn --input "$FIX/read-groups.tsv" --fasta "$FIX/refA.fasta" --gff "$FIX/refA.gff3" --out single.json > single.log 2>&1
 fn --input "$FIX/read-groups.tsv" --fasta "$FIX/refC.fasta" --out nogff.json > nogff.log 2>&1
+TAGS=1,40,999,1000,1500,500000,1000000,1100000,2500000,12300000,1250000,999999999999
+fn --tag_targets "$TAGS" --display_targets 500000,1000000 --out tags.json > tags.log 2>&1
+printf 'display_targets:\n  - 2000000\n  - 1000000\ndisplay_ceiling: 3000000\ndisplay_seed: 7\n' > display.yaml
+fn -params-file display.yaml --out display_yaml.json > display_yaml.log 2>&1
 
 # Excel-style sheet: BOM + CRLF + trailing blank line; path with glob characters.
 mkdir -p crlf && cp "$FIX/nanopore.fastq" "crlf/r[1].fastq"

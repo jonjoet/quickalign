@@ -68,6 +68,13 @@ def main(run_dir):
     crlf = load(run, "crlf")
     assert [g["label"] for g in crlf["groups"]] == ["Short reads", "Long reads"]
     assert crlf["groups"][0]["reads"][0].endswith("r[1].fastq")
+
+    from qa_common import level_tag  # noqa: E402
+    tags = load(run, "tags")
+    targets = [1, 40, 999, 1000, 1500, 500000, 1000000, 1100000, 2500000, 12300000, 1250000, 999999999999]
+    assert tags["level_tags"] == [level_tag(t) for t in targets], tags["level_tags"]
+    assert tags["display"] == {"targets": [500000, 1000000], "ceiling": 2500000, "seed": 42}, tags["display"]
+    assert load(run, "display_yaml")["display"] == {"targets": [2000000, 1000000], "ceiling": 3000000, "seed": 7}
     print("check_functions: OK")
 
 

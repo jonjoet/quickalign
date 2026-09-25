@@ -1,4 +1,4 @@
-include { planRun; trackIds; orderedTracks; checkOutdir } from '../../subworkflows/local/utils_quickalign'
+include { planRun; trackIds; orderedTracks; checkOutdir; displayPolicy; levelTag } from '../../subworkflows/local/utils_quickalign'
 
 workflow {
     main:
@@ -19,5 +19,9 @@ workflow {
     if (params.labels_file) {
         report.track_ids = trackIds(file(params.labels_file.toString()).readLines())
     }
+    if (params.tag_targets) {
+        report.level_tags = params.tag_targets.toString().split(',').collect { target -> levelTag(target.trim() as Long) }
+    }
+    report.display = displayPolicy()
     file(params.out.toString()).setText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(report)))
 }

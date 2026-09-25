@@ -40,6 +40,55 @@ def validateParams() {
     if (!(params.save_intermediates.toString() in ['true', 'false'])) {
         error("ERROR: --save_intermediates must be true or false")
     }
+    if (!(params.display_ceiling.toString() ==~ /^[1-9][0-9]{0,11}$/)) {
+        error("ERROR: --display_ceiling must be a positive integer (records per window)")
+    }
+    if (!(params.display_seed.toString() ==~ /^[0-9]{1,9}$/)) {
+        error("ERROR: --display_seed must be a non-negative integer")
+    }
+    def targets = displayTargets()
+    if (!targets || targets.any { target -> !(target ==~ /^[1-9][0-9]{0,11}$/) }) {
+        error("ERROR: --display_targets must be one or more positive integers, comma-separated (e.g. 1000000 or 500000,1000000)")
+    }
+    if (targets.toSet().size() != targets.size()) {
+        error("ERROR: --display_targets must not repeat a value")
+    }
+    def ceiling = params.display_ceiling.toString() as Long
+    def tooHigh = targets.findAll { target -> (target as Long) >= ceiling }
+    if (tooHigh) {
+        error("ERROR: every --display_targets value must be below --display_ceiling (${ceiling}): ${tooHigh.join(', ')}")
+    }
+}
+
+// --display_targets: a comma-separated string (command line or config) or a list (-params-file YAML).
+def displayTargets() {
+    def raw = params.display_targets
+    def items = raw instanceof List ? raw : raw.toString().split(',').toList()
+    return items.collect { item -> item.toString().trim() }
+}
+
+// The validated display policy. The targets keep the user's order: the first is the default-view level.
+def displayPolicy() {
+    return [
+        targets: displayTargets().collect { target -> target as Long },
+        ceiling: params.display_ceiling.toString() as Long,
+        seed   : params.display_seed.toString() as Long,
+    ]
+}
+
+// Display level tag for file names and track IDs; qa_common.level_tag must agree (tests/functions.sh).
+def levelTag(Long target) {
+    if (target % 1000000 == 0) {
+        return "${target.intdiv(1000000)}M".toString()
+    }
+    if (target >= 1000000 && target % 100000 == 0) {
+        def tenths = target.intdiv(100000)
+        return "${tenths.intdiv(10)}.${tenths % 10}M".toString()
+    }
+    if (target % 1000 == 0) {
+        return "${target.intdiv(1000)}k".toString()
+    }
+    return target.toString()
 }
 
 // Strict syntax has no for/while loops: iterate with each/eachWithIndex/collect/find.
