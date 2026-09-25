@@ -1,14 +1,12 @@
 /*
- * Regroup each reference's tracks and build one bundle per reference, one tool
- * per step: JBROWSE_CONFIG (python) -> JBROWSE_TEXT_INDEX (jbrowse2; annotated
- * references only) -> JBROWSE_BUNDLE (python). References receive different
- * numbers of read groups, so each group's size comes from
- * groupKey(reference, bmeta.n_tracks). Tracks are re-sorted into samplesheet
- * order (track_order) because groupTuple collects in completion order. From
- * here on the meta is bmeta, which carries the assignment-dependent fields:
- * these tasks must re-run when the assignment changes. Each bundle records the
- * versions of the tasks that produced its own reference and tracks (#1 M1), and
- * waits only for them (#1 M2).
+ * Regroup each reference's tracks and build one bundle per reference, one tool per step:
+ * JBROWSE_CONFIG (python) -> JBROWSE_TEXT_INDEX (jbrowse2; annotated references only) ->
+ * JBROWSE_BUNDLE (python). References receive different numbers of read groups, so each group's size
+ * comes from groupKey(reference, bmeta.n_tracks); tracks are re-sorted into samplesheet order
+ * (track_order) because groupTuple collects in completion order. From here on the meta is bmeta, which
+ * carries the assignment-dependent fields: these tasks re-run when the assignment changes. Each bundle
+ * stages the versions of the tasks that produced its own reference and tracks (#1 M1) and waits only
+ * for them (#1 M2).
  */
 include { orderedTracks      } from './utils_quickalign'
 include { JBROWSE_CONFIG     } from '../../modules/local/jbrowse_config/main'
@@ -19,34 +17,36 @@ include { ZIP_BUNDLE         } from '../../modules/local/zip_bundle/main'
 workflow BUILD_BUNDLES {
     take:
     ch_assets       // [rmeta, fasta, fai, gff.gz|[], tbi|[], contigs.json, [versions.yml]]
-    ch_tracks       // [tmeta, bam, bai, flagstat, [versions.yml]]
+    ch_tracks       // [tmeta, bam, bai, flagstat, [level.tsv], [display bam/bai], bigwig, [versions.yml]]
     jbrowse_assets  // Path: assets/jbrowse
     bundles         // List<Map>: planRun().bundles, bmeta per reference
     track_order     // Map: track_id -> samplesheet order
+    display         // Map: displayPolicy() [targets: List<Long>, ceiling: Long, seed: Long]
 
     main:
     def bundleMeta = bundles.collectEntries { bmeta -> [bmeta.id, bmeta] }
     def run = [engine: 'nextflow', pipeline_version: workflow.manifest.version,
                nextflow_version: workflow.nextflow.version.toString(),
-               sort_memory_per_worker: params.sort_memory.toString()]
+               sort_memory_per_worker: params.sort_memory.toString(),
+               display_targets: display.targets, display_ceiling: display.ceiling, display_seed: display.seed]
 
     ch_grouped = ch_tracks
-        .map { tmeta, bam, bai, flagstat, versions ->
+        .map { tmeta, bam, bai, flagstat, levels, displays, bigwig, versions ->
             [groupKey(tmeta.reference, bundleMeta[tmeta.reference].n_tracks),
-             tmeta + [order: track_order[tmeta.track_id]], bam, bai, flagstat, versions]
+             tmeta + [order: track_order[tmeta.track_id]], bam, bai, flagstat, levels, displays, bigwig, versions]
         }
         .groupTuple()
-        .map { key, tmetas, bams, bais, flagstats, versions ->
-            [key.toString(), tmetas, bams, bais, flagstats, versions.flatten()]
+        .map { key, tmetas, bams, bais, flagstats, levels, displays, bigwigs, versions ->
+            [key.toString(), tmetas, bams, bais, flagstats, levels.flatten(), displays.flatten(), bigwigs, versions.flatten()]
         }
 
-    // [bmeta, inputs, fasta, fai, gff, tbi, contigs, bams, bais, flagstats, versions]; `inputs` is the bundle inputs JSON.
+    // [bmeta, inputs, fasta, fai, gff, tbi, contigs, bams, bais, flagstats, levels, displays, bigwigs, versions]
     ch_bundle = ch_assets
         .map { rmeta, fasta, fai, gff, tbi, contigs, versions ->
             [rmeta.id, bundleMeta[rmeta.id], fasta, fai, gff, tbi, contigs, versions]
         }
         .join(ch_grouped, by: 0, failOnMismatch: true, failOnDuplicate: true)
-        .map { _refId, bmeta, fasta, fai, gff, tbi, contigs, refVersions, tmetas, bams, bais, flagstats, trackVersions ->
+        .map { _refId, bmeta, fasta, fai, gff, tbi, contigs, refVersions, tmetas, bams, bais, flagstats, levels, displays, bigwigs, trackVersions ->
             def inputs = [
                 prefix    : bmeta.prefix,
                 reference : [id: bmeta.id, display_name: bmeta.fasta_name, order: bmeta.order],
@@ -54,15 +54,17 @@ workflow BUILD_BUNDLES {
                 tracks    : orderedTracks(tmetas),
                 run       : run,
             ]
-            [bmeta, inputs, fasta, fai, gff, tbi, contigs, bams, bais, flagstats, refVersions + trackVersions]
+            [bmeta, inputs, fasta, fai, gff, tbi, contigs, bams, bais, flagstats, levels, displays, bigwigs, refVersions + trackVersions]
         }
 
-    JBROWSE_CONFIG(ch_bundle.map { bmeta, inputs, _fasta, _fai, _gff, _tbi, contigs, _bams, _bais, _flagstats, _versions ->
-        [bmeta, inputs, contigs]
+    JBROWSE_CONFIG(ch_bundle.map { bmeta, inputs, _fasta, _fai, _gff, _tbi, contigs, _bams, _bais, _flagstats, levels, _displays, _bigwigs, _versions ->
+        [bmeta, inputs, contigs, levels]
     })
 
     ch_config = JBROWSE_CONFIG.out.config
-        .join(ch_bundle.map { bmeta, _inputs, _fasta, _fai, gff, tbi, _contigs, _bams, _bais, _flagstats, _versions -> [bmeta, gff, tbi] })
+        .join(ch_bundle.map { bmeta, _inputs, _fasta, _fai, gff, tbi, _contigs, _bams, _bais, _flagstats, _levels, _displays, _bigwigs, _versions ->
+            [bmeta, gff, tbi]
+        })
         .branch { bmeta, _config, _gff, _tbi ->
             annotated: bmeta.has_gff
             unannotated: true
@@ -79,14 +81,16 @@ workflow BUILD_BUNDLES {
         ch_bundle
             .join(ch_indexed, failOnMismatch: true, failOnDuplicate: true)
             .join(ch_index_versions, failOnMismatch: true, failOnDuplicate: true)
-            .map { bmeta, inputs, fasta, fai, gff, tbi, contigs, bams, bais, flagstats, versions, config, trix, indexVersions ->
-                [bmeta, inputs, fasta, fai, gff, tbi, contigs, config, trix, bams, bais, flagstats, versions + indexVersions]
+            .map { bmeta, inputs, fasta, fai, gff, tbi, contigs, bams, bais, flagstats, levels, displays, bigwigs, versions, config, trix, indexVersions ->
+                [bmeta, inputs, fasta, fai, gff, tbi, contigs, config, trix, bams, bais, flagstats, levels, displays, bigwigs,
+                 versions + indexVersions]
             },
         jbrowse_assets
     )
 
     ch_zip = channel.empty()
-    ch_versions = JBROWSE_CONFIG.out.versions.mix(JBROWSE_TEXT_INDEX.out.versions.map { _meta, versions -> versions }, JBROWSE_BUNDLE.out.versions)
+    ch_versions = JBROWSE_CONFIG.out.versions
+        .mix(JBROWSE_TEXT_INDEX.out.versions.map { _meta, versions -> versions }, JBROWSE_BUNDLE.out.versions)
     if (params.zip.toString() == 'true') {
         ZIP_BUNDLE(JBROWSE_BUNDLE.out.bundle)
         ch_zip = ZIP_BUNDLE.out.zip

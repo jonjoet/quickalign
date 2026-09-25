@@ -32,10 +32,11 @@ workflow QUICKALIGN {
 
     BUILD_BUNDLES(
         PREPARE_REFERENCES.out.assets,
-        DISPLAY_TRACKS.out.tracks.map { tmeta, bam, bai, flagstat, _levels, _displays, _bigwig, versions -> [tmeta, bam, bai, flagstat, versions] },
+        DISPLAY_TRACKS.out.tracks,
         file("${projectDir}/assets/jbrowse", glob: false),
         plan.bundles,
-        plan.track_order
+        plan.track_order,
+        display
     )
 
     MAPPING_SUMMARY(BUILD_BUNDLES.out.counts.map { _bmeta, counts -> counts }.collect())

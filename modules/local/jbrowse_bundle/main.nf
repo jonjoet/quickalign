@@ -15,8 +15,11 @@ process JBROWSE_BUNDLE {
           path(bams,      stageAs: 'inputs/alignments/*'),
           path(bais,      stageAs: 'inputs/alignments/*'),
           path(flagstats, stageAs: 'inputs/alignments/*'),
+          path(levels,    stageAs: 'inputs/levels/*'),
+          path(displays,  stageAs: 'inputs/display/*'),        // [] when no level was built
+          path(bigwigs,   stageAs: 'inputs/coverage/*'),
           path(versions,  stageAs: 'inputs/versions/v*.yml')
-    path(assets,            stageAs: 'inputs/jbrowse_assets')
+    path(assets, stageAs: 'inputs/jbrowse_assets')
 
     output:
     tuple val(meta), path("${meta.prefix}.jbrowse"),     emit: bundle

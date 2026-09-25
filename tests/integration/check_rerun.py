@@ -24,10 +24,11 @@ def main(outdir):
         bundle = Path(outdir) / "jbrowse" / f"fixture_{ref}.jbrowse"
         manifest = validate_bundle(bundle)
         assert [g["track_id"] for g in manifest["read_groups"]] == kept, ref
-        names = sorted(p.name for p in (bundle / "alignments").iterdir())
+        names = sorted(p.name for p in (bundle / "alignments").iterdir() if p.is_file())
         assert names == sorted(f"{t}{s}" for t in kept for s in (".bam", ".bam.bai", ".flagstat.txt")), names
         with zipfile.ZipFile(bundle.with_name(bundle.name + ".zip")) as z:
-            zipped = {name.split("/")[2].split(".")[0] for name in z.namelist() if "/alignments/" in name}
+            zipped = {name.split("/")[2].split(".")[0] for name in z.namelist()
+                      if "/alignments/" in name and "/display/" not in name}
         assert zipped == set(kept), (ref, zipped)
 
     trace = Path(outdir) / "pipeline_info" / "execution_trace_rerun.txt"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Capstone: multi-reference test profile (3 references, explicit assignment, one unannotated),
-# a -resume re-run with one assignment removed into the same outdir, the single-reference
-# profile, and every acceptance check. One RUN.txt directory.
+# a -resume re-run with one assignment removed into the same outdir, a second -resume that changes
+# only --display_targets, the single-reference profile, and every acceptance check. One RUN.txt directory.
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$REPO/tests/lib/common.sh"
@@ -16,10 +16,16 @@ cp -a "$RUN/multi" "$RUN/rerun"
 "$NF" run "$REPO/main.nf" -profile test,docker --outdir "$RUN/rerun" --trace_report_suffix rerun \
     --input "$REPO/tests/fixtures/reads-reduced.csv" -resume 2>&1 | tee "$RUN/rerun.log"
 
+# A second -resume straight after `rerun`: only --display_targets changes (1,2 -> 1).
+cp -a "$RUN/rerun" "$RUN/retarget"
+"$NF" run "$REPO/main.nf" -profile test,docker --outdir "$RUN/retarget" --trace_report_suffix retarget \
+    --input "$REPO/tests/fixtures/reads-reduced.csv" --display_targets 1 -resume 2>&1 | tee "$RUN/retarget.log"
+
 "$NF" run "$REPO/main.nf" -profile test_single_reference,docker --outdir "$RUN/single" 2>&1 | tee "$RUN/single.log"
 
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_bundles.py" "$RUN" | tee "$RUN/check_bundles.log"
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_rerun.py" "$RUN/rerun" | tee "$RUN/check_rerun.log"
+qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_retarget.py" "$RUN/retarget" | tee "$RUN/check_retarget.log"
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_display.py" "$RUN/multi" | tee "$RUN/check_display.log"
 mkdir -p "$RUN/coverage"
 for bw in "$RUN"/multi/intermediates/display/*/*.bw; do

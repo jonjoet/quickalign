@@ -98,7 +98,8 @@ sheet reserved "Annotation,nanopore,single,$FIX/nanopore.fastq,\nAnnotation-2,na
 run_nf reserved --input "$RUN/in/reserved/reads.csv" "${REF[@]}" || { echo "FAIL reserved (see $RUN/reserved.log)" >&2; exit 1; }
 qa_in_utils "$REPO" "$RUN" python3 -c '
 import json, sys
-ids = [t["trackId"] for t in json.load(open(sys.argv[1]))["tracks"]]
+tracks = json.load(open(sys.argv[1]))["tracks"]
+ids = [t["trackId"] for t in tracks if t["type"] == "FeatureTrack" or (t["type"] == "AlignmentsTrack" and ":" not in t["trackId"])]
 assert ids == ["annotation", "annotation-2", "annotation-2-2"], ids
 ' "$RUN/reserved-out/jbrowse/refa.jbrowse/config.json" || { echo "FAIL reserved: track IDs" >&2; exit 1; }
 echo "ok   reserved"
