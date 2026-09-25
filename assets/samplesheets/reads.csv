@@ -1,0 +1,5 @@
+label,technology,layout,read1,read2,reference
+group1,illumina,paired,group1_R1.fastq.gz,group1_R2.fastq.gz,strainA
+group1,illumina,paired,group1_R1.fastq.gz,group1_R2.fastq.gz,plasmid
+group2,illumina,paired,group2_R1.fastq.gz,group2_R2.fastq.gz,strainB
+ont,nanopore,single,ont.fastq.gz,,strainA

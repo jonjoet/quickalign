@@ -1,0 +1,4 @@
+id,fasta,gff
+strainA,strainA.fasta,strainA.gff3
+strainB,strainB.fasta,strainB.gff3.gz
+plasmid,plasmid.fasta,

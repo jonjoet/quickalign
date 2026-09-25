@@ -1,0 +1,17 @@
+# quickalign run parameters. Copy, edit, then:  ./run.sh my_run.yaml
+# Relative paths inside the samplesheets resolve against each samplesheet's directory.
+
+input: data/reads.csv              # label,technology,layout,read1,read2,reference (one row per read group x reference)
+references: data/references.csv    # id,fasta,gff (gff may be blank) -- one bundle per row
+# Single reference instead of `references` (then `reference` may be omitted from the read sheet):
+# fasta: data/genome.fasta
+# gff: data/genome.gff3            # optional
+
+sample_name: experiment1           # bundles: experiment1_<reference id>.jbrowse
+outdir: results/experiment1
+zip: true
+
+sort_memory: 512M                  # samtools sort -m, per sort worker
+max_cpus: 16                       # per-task ceiling (>= 2)
+max_memory: 64.GB                  # raise for BWA-MEM2 indexing of large genomes
+max_time: 72.h
