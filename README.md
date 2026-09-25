@@ -28,13 +28,15 @@ It has no UI. Annotated bundles keep the 0.1.0 bundle contract; see
 - The Python-only utility image, built once from this repository:
 
   ```bash
-  docker build -t quickalign/utils:0.1.0 containers/quickalign-utils
+  docker build -t localhost/quickalign-utils:0.1.0 containers/quickalign-utils
   ```
 
   It is `python:3.12.12-slim` with `procps` and `pytest`, contains no bioinformatics tools, and runs only the
-  pipeline's own `bin/` scripts.
+  pipeline's own `bin/` scripts. The `localhost/` prefix is deliberate: if the image has not been built, Docker
+  fails to find it instead of pulling a same-named image from Docker Hub, as an unqualified tag would.
 
-Every tool image is a pinned public BioContainer (tag plus digest) that Nextflow pulls itself:
+Every tool image is a pinned public BioContainer (tag plus digest) that Nextflow pulls itself. The one exception is
+the utility image, which is built locally and so has a tag but no digest:
 
 | Image | Tools | Steps |
 |---|---|---|
@@ -44,11 +46,12 @@ Every tool image is a pinned public BioContainer (tag plus digest) that Nextflow
 | `quay.io/biocontainers/mulled-v2-e5d375990341c5aef3c9aff74f96f66f65375ef6:8f3ad900103a4eb7fde71bb8b4841b1f18683f3f-0` | bwa-mem2 2.3 + samtools 1.22.1 | `BWAMEM2_MEM` (bwa-mem2 piped into `samtools sort`) |
 | `quay.io/biocontainers/mulled-v2-66534bcbb7031a148b13e2ad42583020b9cd25c4:b411340b52d82a9c276d87c7a3dcffc880be762f-0` | minimap2 2.31 + samtools 1.23.1 | `MINIMAP2_ALIGN` (minimap2 piped into `samtools sort`) |
 | `quay.io/biocontainers/jbrowse2:4.3.0--hdfd78af_0` | JBrowse CLI 4.3.0 | `JBROWSE_TEXT_INDEX` |
-| `quickalign/utils:0.1.0` (local build) | Python 3.12.12 | `PREPARE_REFERENCE`, `CHECK_READS`, `JBROWSE_CONFIG`, `JBROWSE_BUNDLE`, `ZIP_BUNDLE`, `MAPPING_SUMMARY`, `DUMP_SOFTWARE_VERSIONS` |
+| `localhost/quickalign-utils:0.1.0` (local build) | Python 3.12.12 | `PREPARE_REFERENCE`, `CHECK_READS`, `JBROWSE_CONFIG`, `JBROWSE_BUNDLE`, `ZIP_BUNDLE`, `MAPPING_SUMMARY`, `DUMP_SOFTWARE_VERSIONS` |
 
-The digests are in each module's `container` line under `modules/local/`. Each module runs one tool from one image.
-Mulled images are used only where an aligner's SAM stream is piped straight into `samtools sort`. `BWAMEM2_INDEX`
-and `BWAMEM2_MEM` carry the same bwa-mem2 build, so the index format always matches.
+The digests of the BioContainers are in each module's `container` line under `modules/local/`. Each module runs one
+tool from one image. Mulled images are used only where an aligner's SAM stream is piped straight into
+`samtools sort`. `BWAMEM2_INDEX` and `BWAMEM2_MEM` carry the same bwa-mem2 build, so the index format always
+matches.
 
 No mulled image pairs minimap2 2.31 with samtools 1.22.1, so Nanopore BAMs are sorted by samtools 1.23.1 while every
 other samtools step uses 1.22.1. `tests/parity.sh` confirms that the sorted records and the `@HD`/`@SQ`/`@RG`
@@ -67,8 +70,9 @@ cp /path/to/quickalign/assets/params.example.yaml my_run.yaml   # then edit the 
 /path/to/quickalign/run.sh my_run.yaml
 ```
 
-From the repository root, `./run.sh assets/params.example.yaml` runs the template as it stands. That only works
-once the `data/reads.csv` and `data/references.csv` it names exist relative to the launch directory.
+The template can also run unchanged, as `/path/to/quickalign/run.sh /path/to/quickalign/assets/params.example.yaml`,
+from a scratch directory that holds the `data/reads.csv` and `data/references.csv` it names: those paths resolve
+against the launch directory.
 
 `run.sh` is a thin wrapper around
 `nextflow run <repo>/main.nf -profile docker -params-file <params.yaml> [extra args]`:
@@ -99,7 +103,9 @@ The built-in test data runs with `-profile test,docker` (three references) or `-
 **Resuming.** A bare `-resume` resumes the most recent session launched from the current directory. That is
 another reason to give each run its own directory: a run launched in between becomes the one that `-resume` picks
 up. Under `-resume`, reference preparation, BWA indexing, read checks and every alignment whose inputs did not
-change stay cached, even when read-group assignments or `--sample_name` change.
+change stay cached, even when read-group assignments change. They also stay cached when `--sample_name` changes,
+but only with a new `--outdir`: a new prefix renames every bundle, and in the same outdir the old bundles count as
+outputs this run would not produce, so the run stops (see [Existing output directories](#outputs)).
 
 **Boolean parameters.** On the command line, Nextflow 26 passes values as strings. quickalign compares `--zip` and
 `--save_intermediates` with the text `true`, so all of these work as expected:
@@ -285,8 +291,12 @@ validated before it is published, and its resolver scripts are byte-identical to
 
 **Existing output directories.** If `<outdir>/jbrowse` already holds any entry this run would not produce, the run
 stops before any task starts with `ERROR: <outdir>/jbrowse already holds outputs this run would not produce: ...
-Use a new --outdir or remove them.` This keeps bundles from different jobs apart, while a re-run of the same
-configuration (for example with `-resume`) may overwrite its own bundles.
+Use a new --outdir or remove them.` The check does **not** keep different jobs apart. Any bundle (and ZIP) whose
+name this run would produce is replaced, whichever run made it. Two experiments that share an outdir and produce
+the same prefix (for example the default `--outdir results`, no `--sample_name`, and the same reference id)
+therefore overwrite each other's bundles without warning. This is what lets a re-run of the same configuration
+(for example with `-resume` after an assignment edit) update its own bundles. Give each experiment its own
+`--outdir`, or a distinct `--sample_name`.
 
 ## Parameters
 
@@ -300,7 +310,7 @@ Every parameter defined in `nextflow.config`:
 | `gff` | `null` | Optional GFF/GFF3, optionally `.gz`, for `fasta`. |
 | `sample_name` | `null` | Optional bundle prefix: bundles are named `<sample_name>_<reference id>.jbrowse`. Must match `^[A-Za-z0-9][A-Za-z0-9_.-]*$`. |
 | `outdir` | `results` | Output directory. |
-| `publish_dir_mode` | `copy` | Nextflow `publishDir` mode for every published file. |
+| `publish_dir_mode` | `copy` | Nextflow `publishDir` mode for every published file. Must be `copy`: `move` takes away outputs that later tasks still read, and the link modes publish links into `work/`, so bundles would not be relocatable. |
 | `zip` | `false` | Also publish `<prefix>.jbrowse.zip` for each bundle. Must be `true` or `false`. |
 | `save_intermediates` | `false` | Publish prepared references, BWA indexes, BAMs and read checks under `intermediates/`. Must be `true` or `false`. |
 | `sort_memory` | `256M` | `samtools sort -m`, memory per sort worker thread. A samtools size: a positive integer with an optional `K`, `M` or `G`. |
@@ -311,7 +321,11 @@ Every parameter defined in `nextflow.config`:
 
 Parameter errors are reported before any task starts, for example `ERROR: --input is required (read-group
 samplesheet, .csv or .tsv)`, `ERROR: --references and --fasta/--gff are mutually exclusive` or
-`ERROR: --max_cpus must be an integer >= 2 (each aligner runs concurrently with samtools sort)`.
+`ERROR: --max_cpus must be an integer >= 2 (each aligner runs concurrently with samtools sort)`. `--max_memory` and
+`--max_time` are the exception, because the config parses them before any check runs. A malformed value such as
+`--max_time 72` stops the launch with only `ERROR ~ Unable to parse config file: '.../nextflow.config'`, and the
+cause is in `.nextflow.log`. A `--max_memory` without a unit, such as `32`, is read as bytes and leaves the tasks
+with no memory limit, so always give a unit (`32.GB`).
 
 ## Resources
 

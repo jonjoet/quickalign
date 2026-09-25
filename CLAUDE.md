@@ -26,13 +26,15 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
   raises `qa_common.ValidationError`: one line on stderr, exit 1.
 
 ## One container per tool
-- Each module runs one tool from its own pinned BioContainer (tag + digest in its `container` line).
+- Each module runs one tool from its own pinned BioContainer (tag + digest in its `container` line), except the
+  `bin/` script modules, which use the locally built utility image (tag only; see below).
 - Mulled images are only for aligner → `samtools sort` pipes: `BWAMEM2_MEM` (bwa-mem2 2.3 + samtools 1.22.1) and
   `MINIMAP2_ALIGN` (minimap2 2.31 + samtools 1.23.1; no 2.31 + 1.22.1 build exists). Every other samtools step is
   1.22.1; `tests/parity.sh` shows records and `@HD/@SQ/@RG` still match 0.1.0 exactly.
-- `quickalign/utils:0.1.0` (`containers/quickalign-utils/`) is Python-only and runs only `bin/` scripts.
+- `localhost/quickalign-utils:0.1.0` (`containers/quickalign-utils/`) is Python-only and runs only `bin/` scripts.
   `tests/unit/test_image.py` fails if a tool (samtools, bgzip, tabix, minimap2, bwa-mem2, jbrowse, node) is
-  added to it.
+  added to it. Keep the `localhost/` prefix: an unqualified tag makes Docker pull `docker.io/...` when the image
+  is missing.
 - A step that needs a second tool becomes a second module, e.g. `JBROWSE_CONFIG` (python) →
   `JBROWSE_TEXT_INDEX` (jbrowse2) → `JBROWSE_BUNDLE` (python).
 - Test scripts that need tool output get it from the same pinned images through `qa_in_image`
@@ -89,4 +91,4 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
 ## Verify
 `bash tests/lint.sh && bash tests/unit/run_unit.sh && bash tests/functions.sh && bash tests/pipeline.sh &&
 bash tests/negatives.sh && bash tests/parity.sh`. Build the utility image first:
-`docker build -t quickalign/utils:0.1.0 containers/quickalign-utils`.
+`docker build -t localhost/quickalign-utils:0.1.0 containers/quickalign-utils`.

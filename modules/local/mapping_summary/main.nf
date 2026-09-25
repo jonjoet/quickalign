@@ -1,6 +1,6 @@
 process MAPPING_SUMMARY {
     label 'process_single'
-    container 'quickalign/utils:0.1.0'
+    container 'localhost/quickalign-utils:0.1.0'
 
     input:
     path(counts, stageAs: 'counts/*')

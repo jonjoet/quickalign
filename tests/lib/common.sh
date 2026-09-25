@@ -26,7 +26,7 @@ qa_in_image() {
 }
 
 # qa_in_utils REPO RUN CMD... -> the Python-only utility image (check scripts).
-qa_in_utils() { qa_in_image "${QUICKALIGN_UTILS_IMAGE:-quickalign/utils:0.1.0}" "$@"; }
+qa_in_utils() { qa_in_image "${QUICKALIGN_UTILS_IMAGE:-localhost/quickalign-utils:0.1.0}" "$@"; }
 
 # Pinned single-tool image used by test scripts that need samtools output.
 QA_SAMTOOLS_IMAGE='quay.io/biocontainers/samtools:1.22.1--h96c455f_0@sha256:23dc2c29f457a448a0d341fb97b2632a2c8004925214cb6420562a5b12adf8a2'

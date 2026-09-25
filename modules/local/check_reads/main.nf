@@ -7,7 +7,7 @@ def shellQuote(Object value) {
 process CHECK_READS {
     tag "${meta.id}"
     label 'process_single'
-    container 'quickalign/utils:0.1.0'
+    container 'localhost/quickalign-utils:0.1.0'
 
     input:
     // input1/, input2/ keep same-basename mates apart.

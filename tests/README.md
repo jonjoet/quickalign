@@ -6,8 +6,8 @@ directory: each one locates the repository itself.
 ## Before you start
 
 - Nextflow `>= 26.04` on `PATH` (or set `NEXTFLOW_BIN`), and Docker.
-- The utility image: `docker build -t quickalign/utils:0.1.0 containers/quickalign-utils`. The unit tests and
-  every `check_*.py` script run in it.
+- The utility image: `docker build -t localhost/quickalign-utils:0.1.0 containers/quickalign-utils`. The unit
+  tests and every `check_*.py` script run in it.
 - `tests/parity.sh` also needs a `jt-dockerfiles` checkout containing commit `d9cea0f` (see below).
 
 ## Artifacts
@@ -39,7 +39,7 @@ Environment overrides, from `tests/lib/common.sh` and the scripts:
 | Variable | Default | Used for |
 |---|---|---|
 | `QUICKALIGN_RUN_BASE` | `~/qbk-code/tmp/quickalign` | parent of the run directories |
-| `QUICKALIGN_UTILS_IMAGE` | `quickalign/utils:0.1.0` | the unit and check-script image |
+| `QUICKALIGN_UTILS_IMAGE` | `localhost/quickalign-utils:0.1.0` | the unit and check-script image |
 | `NEXTFLOW_BIN` | `nextflow` | the Nextflow binary |
 | `JT_DOCKERFILES` | `~/qbk-code/jt-dockerfiles` | the quickalign 0.1.0 source for `tests/parity.sh` |
 
@@ -59,7 +59,7 @@ Runs `nextflow lint .` from the repository root. **Proves** every `.nf` and `.co
 
 ### `tests/unit/run_unit.sh [pytest targets]`
 
-Runs pytest (default target `tests/unit`, 75 tests) in `quickalign/utils:0.1.0` as the calling user.
+Runs pytest (default target `tests/unit`, 75 tests) in `localhost/quickalign-utils:0.1.0` as the calling user.
 **Proves** the `bin/` scripts: shared helpers and the track-ID rule (`test_common.py`), reference preparation
 (`test_prepare_reference.py`), the fail-closed FASTQ and mate-pairing check (`test_check_reads.py`), the bundle
 builder, both manifest schemas and the validator (`test_build_bundle.py`), ZIP and mapping summary
@@ -137,12 +137,13 @@ The capstone. In one run directory it runs:
 
 ### `tests/negatives.sh`
 
-Runs `main.nf -profile docker` on invalid inputs. **Proves** 17 cases:
+Runs `main.nf -profile docker` on invalid inputs. **Proves** 18 cases:
 
-- 14 must fail with their specific console message: missing `--input`; `--references` with `--fasta`; `--gff`
-  alone; bad `--sample_name`, `--sort_memory` and `--max_cpus`; `--zip yes`; a GFF seqid missing from the FASTA; a
-  duplicate FASTA contig; paired files with unequal record counts; incompatible mate names; conflicting mate
-  designators in a single-end header; a truncated `.fastq.gz`; and an outdir holding a foreign bundle.
+- 15 must fail with their specific console message: missing `--input`; `--references` with `--fasta`; `--gff`
+  alone; bad `--sample_name`, `--sort_memory` and `--max_cpus`; `--zip yes`; `--publish_dir_mode symlink`; a GFF
+  seqid missing from the FASTA; a duplicate FASTA contig; paired files with unequal record counts; incompatible
+  mate names; conflicting mate designators in a single-end header; a truncated `.fastq.gz`; and an outdir holding
+  a foreign bundle.
 - 3 edge positives must succeed: a Nanopore-only run builds no BWA index (`ontonly`); `--zip` with
   `--save_intermediates false` zips and publishes no intermediates (`cli_flags`); labels `Annotation` and
   `Annotation-2` get the track IDs `annotation-2` and `annotation-2-2` (`reserved`).

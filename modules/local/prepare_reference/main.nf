@@ -7,7 +7,7 @@ def shellQuote(Object value) {
 process PREPARE_REFERENCE {
     tag "${meta.id}"
     label 'process_single'
-    container 'quickalign/utils:0.1.0'
+    container 'localhost/quickalign-utils:0.1.0'
 
     input:
     // Staged under input/ so a FASTA named assembly.fasta cannot collide with the output.

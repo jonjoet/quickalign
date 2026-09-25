@@ -31,6 +31,7 @@ expect_fail sample_name   "--sample_name must start" --input "$FIX/read-groups.t
 expect_fail sort_memory   "--sort_memory must be" --input "$FIX/read-groups.tsv" "${REF[@]}" --sort_memory lots
 expect_fail max_cpus      "--max_cpus must be an integer >= 2" --input "$FIX/read-groups.tsv" "${REF[@]}" --max_cpus 1
 expect_fail zip_value     "--zip must be true or false" --input "$FIX/read-groups.tsv" "${REF[@]}" --zip yes
+expect_fail publish_mode  "ERROR: --publish_dir_mode must be copy (move breaks downstream tasks; link modes point into work/)" --input "$FIX/read-groups.tsv" "${REF[@]}" --publish_dir_mode symlink
 
 # ---- content validation inside tasks ----
 mkdir -p "$RUN/in/seqid" && printf 'chrX\tt\tgene\t1\t10\t.\t+\t.\tID=x\n' > "$RUN/in/seqid/bad.gff3"

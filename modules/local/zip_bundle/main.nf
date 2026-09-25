@@ -1,7 +1,7 @@
 process ZIP_BUNDLE {
     tag "${meta.id}"
     label 'process_single'
-    container 'quickalign/utils:0.1.0'
+    container 'localhost/quickalign-utils:0.1.0'
 
     input:
     tuple val(meta), path(bundle)

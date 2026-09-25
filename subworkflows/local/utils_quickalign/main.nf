@@ -26,6 +26,11 @@ def validateParams() {
     if (!(params.max_cpus.toString() ==~ /^[0-9]+$/) || (params.max_cpus as int) < 2) {
         error("ERROR: --max_cpus must be an integer >= 2 (each aligner runs concurrently with samtools sort)")
     }
+    // 'move' removes outputs that downstream tasks still consume (a bundle feeds ZIP_BUNDLE), and
+    // symlink/rellink/link publish links into work/, which defeats relocatable bundles.
+    if (params.publish_dir_mode.toString() != 'copy') {
+        error("ERROR: --publish_dir_mode must be copy (move breaks downstream tasks; link modes point into work/)")
+    }
     // Command-line values arrive as strings (`--zip`, `--zip true`, `--zip false`); config and
     // -params-file give booleans. Every use compares `.toString() == 'true'`, never Groovy truth,
     // because the string 'false' is truthy.

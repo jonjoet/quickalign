@@ -9,5 +9,5 @@ targets=(tests/unit)
 RUN="$(qa_start_run "unit: pytest ${targets[*]}" unit)"
 echo "Artifacts: $RUN"
 docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 \
-    -v "$REPO:/work" -v "$RUN:$RUN" -w /work "${QUICKALIGN_UTILS_IMAGE:-quickalign/utils:0.1.0}" \
+    -v "$REPO:/work" -v "$RUN:$RUN" -w /work "${QUICKALIGN_UTILS_IMAGE:-localhost/quickalign-utils:0.1.0}" \
     python3 -m pytest -q -p no:cacheprovider --basetemp "$RUN/pytest" "${targets[@]}" 2>&1 | tee "$RUN/pytest.log"
