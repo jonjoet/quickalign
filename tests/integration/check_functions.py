@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Compare the Groovy planner's output with the rules it must implement."""
+import json
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "bin"))
+from qa_common import track_ids  # noqa: E402
+
+FIX = REPO / "tests" / "fixtures"
+IDS = ["short-reads", "paired-lane-1-o-brien", "interleaved-reads", "long-reads-ont"]
+GROUP_KEYS = {"id", "track_id", "label", "technology", "layout", "read_names", "reads"}
+REFERENCE_KEYS = {"id", "fasta_name", "gff_name", "has_gff", "fasta", "gff"}
+
+
+def load(run, name):
+    return json.loads((run / f"{name}.json").read_text())
+
+
+def main(run_dir):
+    run = Path(run_dir)
+    labels = (run / "labels.txt").read_text(encoding="utf-8").splitlines()
+    parity = load(run, "parity")
+    assert parity["track_ids"] == track_ids(labels), (parity["track_ids"], track_ids(labels))
+
+    multi = load(run, "multi")
+    assert [g["track_id"] for g in multi["groups"]] == IDS
+    assert all(set(g) == GROUP_KEYS for g in multi["groups"]), [sorted(g) for g in multi["groups"]]
+    assert all(set(r) == REFERENCE_KEYS for r in multi["references"]), [sorted(r) for r in multi["references"]]
+    assert multi["track_order"] == {tid: i for i, tid in enumerate(IDS)}
+    assert multi["assignments"] == [[IDS[0], "refA"], [IDS[0], "refC"], [IDS[1], "refA"], [IDS[1], "refC"],
+                                    [IDS[2], "refA"], [IDS[2], "refC"], [IDS[3], "refA"], [IDS[3], "refB"]]
+    paired = multi["groups"][1]
+    assert paired["label"] == "Paired 'lane' $1 (O'Brien)"
+    assert paired["reads"] == [str(FIX / "mates1/pair.fastq"), str(FIX / "mates2/pair.fastq")]
+    assert paired["read_names"] == ["pair.fastq", "pair.fastq"]
+    assert multi["groups"][3]["label"] == "Long reads, ONT"
+    assert multi["ordered"] == IDS, "orderedTracks must restore samplesheet order from shuffled input"
+    refs = [(r["id"], r["fasta_name"], r["has_gff"], r["gff"] is not None) for r in multi["references"]]
+    assert refs == [("refA", "refA.fasta", True, True), ("refB", "assembly.fasta", True, True),
+                    ("refC", "refC.fasta", False, False)], refs
+    assert multi["references"][2]["gff_name"] is None
+    bundles = [(b["id"], b["prefix"], b["order"], b["has_gff"], b["needs_bwa"], b["n_tracks"]) for b in multi["bundles"]]
+    assert bundles == [
+        ("refA", "fixture_refA", 0, True, True, 4),
+        ("refB", "fixture_refB", 1, True, False, 1),
+        ("refC", "fixture_refC", 2, False, True, 3),
+    ], bundles
+
+    reduced = load(run, "reduced")
+    assert reduced["references"] == multi["references"]
+    assert reduced["groups"] == multi["groups"]
+    assert [(b["prefix"], b["n_tracks"]) for b in reduced["bundles"]] == [("other_refA", 3), ("other_refB", 1), ("other_refC", 3)]
+    assert [IDS[3], "refA"] not in reduced["assignments"]
+
+    single = load(run, "single")
+    assert [(r["id"], r["has_gff"]) for r in single["references"]] == [("refa", True)]
+    assert [(b["prefix"], b["n_tracks"]) for b in single["bundles"]] == [("refa", 4)]
+    assert [g["track_id"] for g in single["groups"]] == IDS
+    assert single["assignments"] == [[tid, "refa"] for tid in IDS]
+
+    nogff = load(run, "nogff")
+    assert [(r["id"], r["has_gff"], r["gff"]) for r in nogff["references"]] == [("refc", False, None)]
+
+    crlf = load(run, "crlf")
+    assert [g["label"] for g in crlf["groups"]] == ["Short reads", "Long reads"]
+    assert crlf["groups"][0]["reads"][0].endswith("r[1].fastq")
+    print("check_functions: OK")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

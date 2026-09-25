@@ -1,0 +1,5 @@
+label	technology	layout	read1	read2
+Short reads	illumina	single	short read's (lane 1).fastq	
+Paired 'lane' $1 (O'Brien)	illumina	paired	mates1/pair.fastq	mates2/pair.fastq
+Interleaved reads	illumina	interleaved	interleaved.fastq.gz	
+Long reads, ONT	nanopore	single	nanopore.fastq	

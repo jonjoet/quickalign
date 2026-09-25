@@ -1,0 +1,8 @@
+label,technology,layout,read1,read2,reference
+Short reads,illumina,single,short read's (lane 1).fastq,,refA
+Paired 'lane' $1 (O'Brien),illumina,paired,mates1/pair.fastq,mates2/pair.fastq,refA
+Interleaved reads,illumina,interleaved,interleaved.fastq.gz,,refA
+"Long reads, ONT",nanopore,single,nanopore.fastq,,refB
+Short reads,illumina,single,short read's (lane 1).fastq,,refC
+Paired 'lane' $1 (O'Brien),illumina,paired,mates1/pair.fastq,mates2/pair.fastq,refC
+Interleaved reads,illumina,interleaved,interleaved.fastq.gz,,refC

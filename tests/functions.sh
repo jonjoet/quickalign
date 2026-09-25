@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Samplesheet planning: positive cases, Python parity, and fail-closed console messages.
+set -euo pipefail
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$REPO/tests/lib/common.sh"
+NF="${NEXTFLOW_BIN:-nextflow}"
+FIX="$REPO/tests/fixtures"
+RUN="$(qa_start_run 'unit: samplesheet planning functions' functions)"
+cd "$RUN"
+fn() { "$NF" run "$REPO/tests/nf/functions.nf" "$@"; }
+SINGLE=(--fasta "$FIX/refA.fasta")
+
+printf '%s\n' "Short reads" "Paired 'lane' \$1 (O'Brien)" "A b" "a-b" "A_b" "  ..--  " "Ünïcode" "x/y\\z" \
+    "Annotation" "Annotation-2" "annotation" > labels.txt
+fn --labels_file labels.txt --out parity.json > parity.log 2>&1
+fn --input "$FIX/reads.csv" --references "$FIX/references.csv" --sample_name fixture --shuffle true \
+   --outdir "$RUN/fresh" --out multi.json > multi.log 2>&1
+fn --input "$FIX/reads-reduced.csv" --references "$FIX/references.csv" --sample_name other \
+   --outdir "$RUN/fresh" --out reduced.json > reduced.log 2>&1
+fn --input "$FIX/read-groups.tsv" --fasta "$FIX/refA.fasta" --gff "$FIX/refA.gff3" --out single.json > single.log 2>&1
+fn --input "$FIX/read-groups.tsv" --fasta "$FIX/refC.fasta" --out nogff.json > nogff.log 2>&1
+
+mkdir -p crlf && cp "$FIX/nanopore.fastq" "crlf/r[1].fastq"
+printf '\xef\xbb\xbflabel,technology,layout,read1,read2\r\nShort reads,illumina,single,r[1].fastq,\r\nLong reads,nanopore,single,r[1].fastq,\r\n\r\n' > crlf/reads.csv
+fn --input crlf/reads.csv "${SINGLE[@]}" --out crlf.json > crlf.log 2>&1
+
+qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_functions.py" "$RUN"
+
+expect_fail() {
+    local name=$1 message=$2; shift 3
+    if fn "$@" --out "$name.json" > "$name.log" 2>&1; then echo "FAIL $name: succeeded" >&2; exit 1; fi
+    grep -qF -- "$message" "$name.log" || { echo "FAIL $name: missing '$message' (see $RUN/$name.log)" >&2; exit 1; }
+    echo "ok   $name"
+}
+sheet() {
+    mkdir -p "$1"
+    printf '%s\n' "${3:-label,technology,layout,read1,read2}" > "$1/reads.csv"
+    printf "$2" >> "$1/reads.csv"
+    cp "$FIX/nanopore.fastq" "$1/n.fastq"; cp "$FIX/nanopore.fastq" "$1/m.fastq"
+}
+H6='label,technology,layout,read1,read2,reference'
+
+sheet hdr 'x,nanopore,single,n.fastq,\n' 'name,technology,layout,read1,read2'
+expect_fail hdr "header must be exactly" -- --input hdr/reads.csv "${SINGLE[@]}"
+sheet dup 'x,nanopore,single,n.fastq,\nx,nanopore,single,n.fastq,\n'
+expect_fail dup "read group 'x' is assigned to reference 'refa' more than once" -- --input dup/reads.csv "${SINGLE[@]}"
+sheet relabel "x,nanopore,single,n.fastq,,refA\nx,nanopore,single,m.fastq,,refB\n" "$H6"
+expect_fail relabel "label 'x' is used for different reads" -- --input relabel/reads.csv --references "$FIX/references.csv"
+sheet pr2 'x,illumina,paired,n.fastq,\n'
+expect_fail pr2 "read2 is required for layout 'paired'" -- --input pr2/reads.csv "${SINGLE[@]}"
+sheet tech 'x,pacbio,single,n.fastq,\n'
+expect_fail tech "unsupported technology/layout 'pacbio/single'" -- --input tech/reads.csv "${SINGLE[@]}"
+sheet miss 'x,nanopore,single,absent.fastq,\n'
+expect_fail miss "relative paths resolve against" -- --input miss/reads.csv "${SINGLE[@]}"
+sheet same 'x,illumina,paired,n.fastq,./n.fastq\n'
+expect_fail same "uses the same file for both mates" -- --input same/reads.csv "${SINGLE[@]}"
+sheet sfx 'x,nanopore,single,n.txt,\n'; cp sfx/n.fastq sfx/n.txt
+expect_fail sfx "unsupported FASTQ suffix" -- --input sfx/reads.csv "${SINGLE[@]}"
+
+sheet noref 'x,nanopore,single,n.fastq,\n'
+expect_fail noref "has no 'reference' column" -- --input noref/reads.csv --references "$FIX/references.csv"
+sheet blankref 'x,nanopore,single,n.fastq,,\n' "$H6"
+expect_fail blankref "reference is required when more than one reference is defined" -- --input blankref/reads.csv --references "$FIX/references.csv"
+sheet unknownref 'x,nanopore,single,n.fastq,,refX\n' "$H6"
+expect_fail unknownref "unknown reference 'refX' (known: refA, refB, refC)" -- --input unknownref/reads.csv --references "$FIX/references.csv"
+sheet unused 'x,nanopore,single,n.fastq,,refA\n' "$H6"
+expect_fail unused "no read groups are assigned to reference(s) refB, refC" -- --input unused/reads.csv --references "$FIX/references.csv"
+
+mkdir -p refs && gzip -c "$FIX/refA.fasta" > refs/refA.fasta.gz
+printf 'id,fasta,gff\nrefA,refA.fasta.gz,%s\n' "$FIX/refA.gff3" > refs/gz.csv
+expect_fail gzref "compressed FASTA is not supported" -- --input "$FIX/read-groups.tsv" --references refs/gz.csv
+printf 'id,fasta,gff\nrefA,%s,\nrefA,%s,\n' "$FIX/refA.fasta" "$FIX/refA.fasta" > refs/dup.csv
+expect_fail dupref "duplicate reference id 'refA'" -- --input "$FIX/read-groups.tsv" --references refs/dup.csv
+printf 'id,fasta,gff\nref A,%s,\n' "$FIX/refA.fasta" > refs/badid.csv
+expect_fail badid "reference id 'ref A' must start with" -- --input "$FIX/read-groups.tsv" --references refs/badid.csv
+cp "$FIX/refA.gff3" refs/genes.txt
+printf 'id,fasta,gff\nrefA,%s,genes.txt\n' "$FIX/refA.fasta" > refs/badgff.csv
+expect_fail badgff "annotation must end in .gff" -- --input "$FIX/read-groups.tsv" --references refs/badgff.csv
+
+mkdir -p foreign/jbrowse/other.jbrowse
+expect_fail foreign "already holds outputs this run would not produce: other.jbrowse" -- \
+    --input "$FIX/reads.csv" --references "$FIX/references.csv" --outdir foreign
+printf 'PASS %s\n' "$(date -Iseconds)" > RESULTS.txt
+echo "Artifacts: $RUN"

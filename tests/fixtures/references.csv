@@ -1,0 +1,4 @@
+id,fasta,gff
+refA,refA.fasta,refA.gff3
+refB,refB/assembly.fasta,refB/annotation.gff3.gz
+refC,refC.fasta,

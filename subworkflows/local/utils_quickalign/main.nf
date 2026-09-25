@@ -36,3 +36,223 @@ def validateParams() {
         error("ERROR: --save_intermediates must be true or false")
     }
 }
+
+def safeId(String value, String fallback) {
+    def cleaned = value.trim().replaceAll(/[^A-Za-z0-9_.-]+/, '-').replaceAll(/^[-._]+|[-._]+$/, '').toLowerCase()
+    return cleaned ?: fallback
+}
+
+def trackIds(List labels) {
+    def used = ['annotation'] as Set
+    return labels.collect { label ->
+        def base = safeId(label.toString(), 'track')
+        def candidate = !(base in used) ? base
+            : (2..(used.size() + 2)).collect { n -> "${base}-${n}".toString() }.find { name -> !(name in used) }
+        used << candidate
+        candidate
+    }
+}
+
+def readSheet(String location, List allowedHeaders) {
+    def sheet = file(location, glob: false)
+    if (!sheet.exists() || sheet.isDirectory()) {
+        error("ERROR: samplesheet not found or not a file: ${location}")
+    }
+    def sep = sheet.name.toLowerCase().endsWith('.tsv') ? '\t' : ','
+    def rows = sheet.splitCsv(header: false, sep: sep, quote: '"')
+        .collect { row -> row.collect { cell -> cell == null ? '' : cell.toString().replaceAll(/\r$/, '') } }
+        .findAll { cells -> cells.any { cell -> cell.trim() } }
+    if (!rows) {
+        error("ERROR: ${sheet.name} is empty")
+    }
+    def header = rows[0].collect { cell -> cell.replaceFirst(/^﻿/, '').trim() }
+    if (!(header in allowedHeaders)) {
+        def expected = allowedHeaders.collect { h -> h.join(',') }.join(' or ')
+        error("ERROR: ${sheet.name} header must be exactly: ${expected} (found: ${header.join(',')})")
+    }
+    def body = rows.drop(1)
+    if (!body) {
+        error("ERROR: ${sheet.name} has a header but no rows")
+    }
+    def records = []
+    body.eachWithIndex { cells, index ->
+        if (cells.size() > header.size()) {
+            error("ERROR: ${sheet.name} row ${index + 1} has ${cells.size()} fields; expected ${header.size()}")
+        }
+        def padded = cells + [''] * (header.size() - cells.size())
+        records << [header, padded].transpose().collectEntries()
+    }
+    return [sheet, records, header]
+}
+
+def resolveInput(String value, sheet, String what) {
+    def text = value.trim()
+    def absolute = text.startsWith('/') || text.contains('://')
+    def target = (absolute || sheet == null) ? file(text, glob: false) : sheet.parent.resolve(text)
+    if (!target.exists() || target.isDirectory()) {
+        def hint = (sheet != null && !absolute) ? " (relative paths resolve against ${sheet.parent})" : ''
+        error("ERROR: ${what} not found or not a regular file: ${text}${hint}")
+    }
+    return target
+}
+
+def parseReferences() {
+    def rows = []
+    if (params.references) {
+        def parsed = readSheet(params.references.toString(), [['id', 'fasta', 'gff']])
+        def sheet = parsed[0]
+        def seen = [] as Set
+        parsed[1].eachWithIndex { row, index ->
+            def where = "${sheet.name} row ${index + 1}"
+            def id = row.id.trim()
+            if (!(id ==~ /^[A-Za-z0-9][A-Za-z0-9_.-]*$/)) {
+                error("ERROR: ${where}: reference id '${row.id}' must start with a letter or digit and contain only letters, digits, '.', '_' or '-'")
+            }
+            if (id in seen) {
+                error("ERROR: ${where}: duplicate reference id '${id}'")
+            }
+            seen << id
+            if (!row.fasta.trim()) {
+                error("ERROR: ${where}: fasta is required")
+            }
+            def gff = row.gff.trim() ? resolveInput(row.gff, sheet, "gff for reference '${id}'") : null
+            rows << [id, resolveInput(row.fasta, sheet, "fasta for reference '${id}'"), gff]
+        }
+    } else {
+        def fasta = resolveInput(params.fasta.toString(), null, '--fasta')
+        def gff = params.gff ? resolveInput(params.gff.toString(), null, '--gff') : null
+        def stem = fasta.name.contains('.') ? fasta.name.substring(0, fasta.name.lastIndexOf('.')) : fasta.name
+        rows << [safeId(stem, 'sample'), fasta, gff]
+    }
+    def references = []
+    rows.each { row ->
+        def id = row[0]
+        def fasta = row[1]
+        def gff = row[2]
+        if (fasta.name.toLowerCase().endsWith('.gz')) {
+            error("ERROR: reference '${id}': compressed FASTA is not supported (${fasta.name})")
+        }
+        if (gff != null && !(gff.name.toLowerCase() ==~ /.+\.(gff|gff3)(\.gz)?$/)) {
+            error("ERROR: reference '${id}': annotation must end in .gff, .gff3, .gff.gz or .gff3.gz (${gff.name})")
+        }
+        def meta = [id: id, fasta_name: fasta.name, gff_name: gff?.name, has_gff: gff != null]
+        references << [meta, fasta, gff ?: []]
+    }
+    return references
+}
+
+def parseReadGroups(String location, List referenceIds) {
+    def modern = ['label', 'technology', 'layout', 'read1', 'read2', 'reference']
+    def legacy = ['label', 'technology', 'layout', 'read1', 'read2']
+    def parsed = readSheet(location, [modern, legacy])
+    def sheet = parsed[0]
+    def known = referenceIds.join(', ')
+    if (parsed[2] == legacy && referenceIds.size() != 1) {
+        error("ERROR: ${sheet.name} has no 'reference' column; add one when more than one reference is defined (${known})")
+    }
+    def valid = [['illumina', 'single'], ['illumina', 'paired'], ['illumina', 'interleaved'], ['nanopore', 'single']]
+    def groupsByLabel = [:]
+    def assigned = [] as Set
+    parsed[1].eachWithIndex { row, index ->
+        def where = "${sheet.name} row ${index + 1}"
+        if (!row.label.trim()) {
+            error("ERROR: ${where}: label must not be empty")
+        }
+        if (!([row.technology, row.layout] in valid)) {
+            error("ERROR: ${where}: unsupported technology/layout '${row.technology}/${row.layout}' (use illumina single|paired|interleaved or nanopore single)")
+        }
+        if (!row.read1.trim()) {
+            error("ERROR: ${where}: read1 is empty")
+        }
+        if ((row.layout == 'paired') != (row.read2.trim() as boolean)) {
+            error("ERROR: ${where}: read2 is required for layout 'paired' and must be empty otherwise")
+        }
+        def refId = (row.reference ?: '').trim() ?: (referenceIds.size() == 1 ? referenceIds[0] : '')
+        if (!refId) {
+            error("ERROR: ${where}: reference is required when more than one reference is defined (${known})")
+        }
+        if (!(refId in referenceIds)) {
+            error("ERROR: ${where}: unknown reference '${refId}' (known: ${known})")
+        }
+        def pairKey = "${row.label}\u0000${refId}".toString()
+        if (pairKey in assigned) {
+            error("ERROR: ${where}: read group '${row.label}' is assigned to reference '${refId}' more than once")
+        }
+        assigned << pairKey
+        def reads = [resolveInput(row.read1, sheet, "read1 for '${row.label}'")]
+        if (row.read2.trim()) {
+            reads << resolveInput(row.read2, sheet, "read2 for '${row.label}'")
+        }
+        def badSuffix = reads.find { read -> !(read.name.toLowerCase() ==~ /.+\.(fastq|fq)(\.gz)?$/) }
+        if (badSuffix) {
+            error("ERROR: unsupported FASTQ suffix for '${row.label}': ${badSuffix.name} (use .fastq, .fq, .fastq.gz or .fq.gz)")
+        }
+        if (reads.size() == 2 && reads[0].toRealPath() == reads[1].toRealPath()) {
+            error("ERROR: read group '${row.label}' uses the same file for both mates")
+        }
+        def readKey = reads.collect { read -> read.toRealPath().toString() }
+        def existing = groupsByLabel[row.label]
+        if (existing == null) {
+            groupsByLabel[row.label] = [technology: row.technology, layout: row.layout, reads: reads,
+                                        readKey: readKey, references: [refId]]
+        } else if (existing.technology != row.technology || existing.layout != row.layout || existing.readKey != readKey) {
+            error("ERROR: ${where}: label '${row.label}' is used for different reads or technology/layout than its first row")
+        } else {
+            existing.references << refId
+        }
+    }
+    def unused = referenceIds.findAll { id -> !groupsByLabel.values().any { group -> id in group.references } }
+    if (unused) {
+        error("ERROR: ${sheet.name}: no read groups are assigned to reference(s) ${unused.join(', ')}")
+    }
+    def labels = groupsByLabel.keySet() as List
+    def ids = trackIds(labels)
+    return labels.withIndex().collect { label, index ->
+        def group = groupsByLabel[label]
+        def meta = [
+            id: ids[index], track_id: ids[index], label: label,
+            technology: group.technology, layout: group.layout, order: index,
+            read_names: group.reads.collect { read -> read.name }, references: group.references
+        ]
+        [meta, group.reads]
+    }
+}
+
+def planRun() {
+    def references = parseReferences()
+    def parsed = parseReadGroups(params.input.toString(), references.collect { ref -> ref[0].id })
+    def groups = parsed.collect { group ->
+        [group[0].subMap(['id', 'track_id', 'label', 'technology', 'layout', 'read_names']), group[1]]
+    }
+    def assignments = parsed.collectMany { group -> group[0].references.collect { refId -> [group[0].track_id, refId] } }
+    def bundles = references.withIndex().collect { ref, index ->
+        def id = ref[0].id
+        def mine = parsed.findAll { group -> id in group[0].references }
+        ref[0] + [prefix: params.sample_name ? "${params.sample_name}_${id}".toString() : id, order: index,
+                  n_tracks: mine.size(), needs_bwa: mine.any { group -> group[0].technology == 'illumina' }]
+    }
+    def trackOrder = parsed.collectEntries { group -> [group[0].track_id, group[0].order] }
+    return [references: references, groups: groups, assignments: assignments, bundles: bundles, track_order: trackOrder]
+}
+
+def orderedTracks(List metas) {
+    return metas.sort(false) { meta -> meta.order }.collect { meta ->
+        [track_id: meta.track_id, label: meta.label, technology: meta.technology,
+         layout: meta.layout, read_names: meta.read_names, order: meta.order]
+    }
+}
+
+def checkOutdir(List prefixes) {
+    def dir = file("${params.outdir}/jbrowse", glob: false)
+    if (!dir.exists()) {
+        return
+    }
+    def allowed = prefixes.collect { prefix -> "${prefix}.jbrowse".toString() }
+    if (params.zip.toString() == 'true') {
+        allowed += prefixes.collect { prefix -> "${prefix}.jbrowse.zip".toString() }
+    }
+    def unexpected = dir.listFiles().collect { entry -> entry.name }.findAll { name -> !(name in allowed) }.sort()
+    if (unexpected) {
+        error("ERROR: ${dir} already holds outputs this run would not produce: ${unexpected.join(', ')}. Use a new --outdir or remove them.")
+    }
+}

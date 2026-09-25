@@ -1,0 +1,6 @@
+##gff-version 3
+chr2	fixture	gene	101	600	.	+	.	ID=gene2;Name=beta
+chr1	fixture	gene	101	900	.	+	.	ID=gene1;Name=alpha
+##FASTA
+>chr1
+ACGT
