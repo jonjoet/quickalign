@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Capstone: multi-reference test profile (3 references, explicit assignment, one unannotated),
+# a -resume re-run with one assignment removed into the same outdir, the single-reference
+# profile, and every acceptance check. One RUN.txt directory.
+set -euo pipefail
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$REPO/tests/lib/common.sh"
+NF="${NEXTFLOW_BIN:-nextflow}"
+RUN="$(qa_start_run 'capstone: multi + single reference, -resume rerun, acceptance checks' capstone)"
+cd "$RUN"
+"$NF" run "$REPO/main.nf" -profile test,docker --outdir "$RUN/multi" 2>&1 | tee "$RUN/multi.log"
+
+# A bare -resume resumes the most recent session launched from this directory, so the re-run
+# must come straight after `multi`, before any other run is launched here.
+cp -a "$RUN/multi" "$RUN/rerun"
+"$NF" run "$REPO/main.nf" -profile test,docker --outdir "$RUN/rerun" --trace_report_suffix rerun \
+    --input "$REPO/tests/fixtures/reads-reduced.csv" -resume 2>&1 | tee "$RUN/rerun.log"
+
+"$NF" run "$REPO/main.nf" -profile test_single_reference,docker --outdir "$RUN/single" 2>&1 | tee "$RUN/single.log"
+
+qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_bundles.py" "$RUN" | tee "$RUN/check_bundles.log"
+qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_rerun.py" "$RUN/rerun" | tee "$RUN/check_rerun.log"
+
+printf 'PASS %s\n' "$(date -Iseconds)" > "$RUN/RESULTS.txt"
+echo "Artifacts: $RUN"
