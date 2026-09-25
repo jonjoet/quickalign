@@ -75,15 +75,15 @@ recommends a distinct `--outdir` or `--sample_name` per experiment. The design q
 holds the resolved `--input` and `--references` paths. Refuse to overwrite when the marker names a different
 input sheet, unless `-resume` is in effect.
 
-## M1 and M2. Run-wide tool versions, and bundles that are never cached
+## M1 and M2. Run-wide tool versions, and bundles rebuilt when any reference changes
 
 These two findings have one cause. `subworkflows/local/build_bundles.nf` collates every upstream `versions.yml`,
 from all references, into a single run-wide file with `collectFile(...).first()`, and every `JBROWSE_BUNDLE`
 task takes that file as an input.
 
 - The file's content covers the whole run, so each bundle records every tool the run used (M1).
-- The file is created fresh on every run, so `JBROWSE_BUNDLE`'s inputs never match the cache, and it is a single
-  barrier that every bundle waits for (M2).
+- Its content changes whenever the set of upstream tasks changes anywhere in the run, which invalidates every
+  `JBROWSE_BUNDLE`, and it is a single barrier that every bundle waits for (M2).
 
 **M1 (accepted as-is by the user).** A bundle's manifest `tool_versions` and `jbrowse.cli_version` may list tools
 that never touched it. In the capstone, the unannotated, Illumina-only `fixture_refC` records
@@ -91,20 +91,28 @@ that never touched it. In the capstone, the unannotated, Illumina-only `fixture_
 `minimap2`, and `samtools: "1.22.1, 1.23.1"`; the Nanopore-only `fixture_refB` lists `bwa-mem2`. The README
 sentence "records both versions ... when both were used" is true only run-wide.
 
-**M2 (deferred).** Every `-resume` rebuilds, re-copies and re-zips every bundle, even the unchanged ones, and no
-bundle starts until every alignment of every reference has finished.
+**M2 (deferred).** A `-resume` that changes one reference's assignments rebuilds, re-copies and re-zips every
+reference's bundle, including references whose tracks did not change. Separately, no bundle starts until every
+alignment of every reference has finished.
 
-- Failure scenario: after a run with real BAMs, a no-op `-resume` (or one that edits one reference's
-  assignments) copies every BAM into a new bundle again, publishes another copy and re-zips it. The capstone
-  re-run trace shows refB's and refC's `JBROWSE_BUNDLE` and `ZIP_BUNDLE` `COMPLETED`, although their inputs did
-  not change. On a large run, one slow alignment for one reference also holds back every other reference's
-  bundle.
+- Evidence:
+  - The capstone re-run (`tests/pipeline.sh`) changes only `--input` (dropping one refA assignment), `--outdir`
+    and the trace suffix. Its run-wide `upstream_versions.yml` changes from 2290 to 2136 bytes, and refB's and
+    refC's `JBROWSE_BUNDLE`/`ZIP_BUNDLE` show `COMPLETED` although their tracks are identical.
+  - A no-op `-resume`, with identical inputs into the same outdir, caches everything, including every
+    `JBROWSE_BUNDLE`, `ZIP_BUNDLE`, `MAPPING_SUMMARY` and `DUMP_SOFTWARE_VERSIONS` (probe at bc85848:
+    `~/qbk-code/tmp/quickalign/20260925T060811Z-m2-noop-resume-116836/`). The cost appears only when something
+    changes.
+- Failure scenario: after a run with real BAMs, editing one reference's read groups and resuming copies every
+  other reference's BAMs into new bundles again, publishes another copy and re-zips them. On a large run, one
+  slow alignment for one reference also holds back every other reference's bundle.
 - The plan accepted the re-run ("as intended"), so the cost is time and disk only.
 
-**Suggested fix.** Build a per-reference versions file with deterministic content (keyed by `meta.reference` /
-`meta.id`, adding `JBROWSE_TEXT_INDEX` only for annotated references), or pass the versions to `JBROWSE_BUNDLE`
-as a `val` string. Either makes the bundle inputs stable, which fixes M2. Making the content per reference would
-fix M1 at the same time; that part is optional, since the user accepts M1.
+**Suggested fix.** Build a per-reference versions file with deterministic content, keyed by `meta.reference` /
+`meta.id` and adding `JBROWSE_TEXT_INDEX` only for annotated references. Each bundle then depends only on its
+own reference's tasks, which fixes both parts of M2, and it fixes M1 at the same time. Passing the run-wide
+versions as a `val` string would not help, because a changed assignment still changes that string for every
+bundle.
 
 ## M5. Edge cases in the outdir guard
 
