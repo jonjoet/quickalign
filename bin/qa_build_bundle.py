@@ -9,18 +9,18 @@ import argparse
 import json
 import os
 import shutil
-from pathlib import Path
+from dataclasses import replace
+from pathlib import Path, PurePosixPath
 
 from qa_bundle import (
-    BundleTrack, _json_bytes, _localize_config, _write_json, check_inputs, config_from_inputs,
-    load_contigs, make_manifest, parse_flagstat, validate_bundle, write_readmes,
+    ANNOTATION_FILES, RESOLVERS, TRIX_FILES, _json_bytes, _localize_config, _write_json, check_inputs,
+    config_from_inputs, levels_from_dir, load_contigs, make_manifest, parse_flagstat, tracks_from_inputs,
+    validate_bundle, write_readmes,
 )
 from qa_common import ValidationError, run_cli
 from qa_versions import merge_versions, tool_versions
 
-RESOLVERS = ("resolve-local.sh", "resolve-local.ps1", "resolve-local.cmd")
-ANNOTATION_FILES = ("annotation/features.gff3.gz", "annotation/features.gff3.gz.tbi")
-TRIX_FILES = ("trix/assembly.ix", "trix/assembly.ixx", "trix/assembly_meta.json")
+REFERENCE_COPIES = ("reference/assembly.fasta", "reference/assembly.fasta.fai")
 
 
 def _copy(source: Path, destination: Path) -> None:
@@ -40,6 +40,16 @@ def build(inputs: dict, staged: Path, outdir: Path) -> dict:
     if staged_ids != sorted(ids):
         raise ValidationError(f"Staged BAMs {staged_ids} do not match tracks {sorted(ids)}")
     contigs = load_contigs(staged / "contigs.json")
+    levels = levels_from_dir(staged / "levels", inputs)
+    tracks = tracks_from_inputs(inputs, levels)
+    built = {PurePosixPath(name).name for track in tracks for level in track.built for name in level.files}
+    display_dir = staged / "display"
+    staged_display = {path.name for path in display_dir.iterdir()} if display_dir.is_dir() else set()
+    if staged_display != built:
+        raise ValidationError(f"Staged display files {sorted(staged_display)} do not match built levels {sorted(built)}")
+    staged_coverage = sorted(path.name for path in (staged / "coverage").glob("*.bw"))
+    if staged_coverage != sorted(f"{track_id}.bw" for track_id in ids):
+        raise ValidationError(f"Staged coverage {staged_coverage} does not match tracks {sorted(ids)}")
     annotation = inputs["annotation"]
     annotated = annotation is not None
     has_annotation = [(staged / name).is_file() for name in ANNOTATION_FILES]
@@ -57,45 +67,44 @@ def build(inputs: dict, staged: Path, outdir: Path) -> dict:
     # aggregate search adapter, so everything else must equal what these inputs produce.
     config = json.loads((staged / "config.json").read_text(encoding="utf-8"))
     search = config.pop("aggregateTextSearchAdapters", None)
-    if config != config_from_inputs(inputs, contigs):
+    if config != config_from_inputs(inputs, contigs, levels):
         raise ValidationError("Staged config.json does not match these bundle inputs")
     if (search is not None) != annotated:
         raise ValidationError("config.json must have a text-search adapter exactly when annotated")
     if search is not None:
         config["aggregateTextSearchAdapters"] = search
+    version_files = sorted((staged / "versions").glob("*.yml"))
+    if not version_files:
+        raise ValidationError("No versions.yml files were staged for this bundle")
 
     outdir.mkdir(parents=True)
-    copied = ("reference/assembly.fasta", "reference/assembly.fasta.fai")
-    if annotated:
-        copied += ANNOTATION_FILES + TRIX_FILES
+    copied = REFERENCE_COPIES + ((*ANNOTATION_FILES, *TRIX_FILES) if annotated else ())
     for relative in copied:
         _copy(staged / relative, outdir / relative)
-    tracks = []
-    for item in items:
-        track_id = item["track_id"]
-        for suffix in (".bam", ".bam.bai", ".flagstat.txt"):
-            _copy(staged / "alignments" / f"{track_id}{suffix}", outdir / "alignments" / f"{track_id}{suffix}")
-        mapped, total = parse_flagstat((outdir / "alignments" / f"{track_id}.flagstat.txt").read_text(encoding="utf-8"))
-        names = item["read_names"]
-        tracks.append(BundleTrack(track_id, item["label"], item["technology"], item["layout"],
-                                  names[0], names[1] if len(names) > 1 else None, mapped, total))
-    tracks_tuple = tuple(tracks)
+    final = []
+    for track in tracks:
+        for name in track.full_files:
+            _copy(staged / "alignments" / PurePosixPath(name).name, outdir / name)
+        _copy(staged / "coverage" / f"{track.track_id}.bw", outdir / track.coverage_file)
+        for level in track.built:
+            for name in level.files:
+                _copy(staged / "display" / PurePosixPath(name).name, outdir / name)
+        mapped, total = parse_flagstat((outdir / track.full_files[2]).read_text(encoding="utf-8"))
+        final.append(replace(track, mapped=mapped, total=total))
+    final_tracks = tuple(final)
 
-    _write_json(outdir / "config.json", config)  # canonical bytes, as d9cea0f rewrote after text-index
+    _write_json(outdir / "config.json", config)
     (outdir / "local.template.jbrowse").write_bytes(_json_bytes(_localize_config(config)))
     for name in RESOLVERS:
         shutil.copyfile(staged / "jbrowse_assets" / name, outdir / name)
     os.chmod(outdir / "resolve-local.sh", 0o755)
     write_readmes(outdir, inputs["prefix"], annotated=annotated)
-    version_files = sorted((staged / "versions").glob("*.yml"))
-    if not version_files:
-        raise ValidationError("No versions.yml files were staged for this bundle")
     versions = tool_versions(merge_versions(path.read_text(encoding="utf-8") for path in version_files))
     _write_json(outdir / "manifest.json", make_manifest(
         outdir, sample_name=inputs["prefix"], reference_id=inputs["reference"]["id"],
         reference_display=inputs["reference"]["display_name"],
         annotation_display=annotation["display_name"] if annotated else None,
-        contigs=contigs, tracks=tracks_tuple, tool_versions=versions, run=inputs["run"],
+        contigs=contigs, tracks=final_tracks, tool_versions=versions, run=inputs["run"],
     ))
     validate_bundle(outdir)
     return {
@@ -105,7 +114,7 @@ def build(inputs: dict, staged: Path, outdir: Path) -> dict:
         "read_groups": [
             {"track_id": t.track_id, "label": t.label, "technology": t.technology, "layout": t.layout,
              "order": item["order"], "mapped": t.mapped, "total": t.total}
-            for t, item in zip(tracks_tuple, items, strict=True)
+            for t, item in zip(final_tracks, items, strict=True)
         ],
     }
 

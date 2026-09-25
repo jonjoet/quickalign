@@ -1,55 +1,54 @@
-"""Build and validate relocatable JBrowse Desktop bundles.
+#!/usr/bin/env python3
+"""quickalign bundle contract, manifest schema 3 (standard library only).
 
-Ported from jt-dockerfiles CLI_tools/quickalign/src/quickalign/bundle.py @ d9cea0f.
-Everything between the PORTED markers is verbatim; do not edit it without
-also changing the frozen bundle contract.
+A bundle holds one reference and, per read group, the full BAM, a full-data coverage BigWig and zero or more
+sampled display BAMs (README.md, "Outputs" and "Display tracks and coverage"). This module writes config.json,
+manifest.json and the READMEs, and validates a finished bundle. Schemas 1 and 2 (quickalign 0.1.0 parity) were
+retired in issue #2.
 """
-
 from __future__ import annotations
 
 import hashlib
 import json
 import re
 import stat
-from dataclasses import dataclass
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
-from typing import Any, Iterable
+from typing import Any
 from urllib.parse import urlsplit
 
-from qa_common import SAFE_TOKEN, ValidationError
+from qa_common import SAFE_TOKEN, WINDOW_BP, WINDOW_STEP_BP, ValidationError, level_tag
 
-
-@dataclass(frozen=True)
-class InputWarning:
-    """Shape kept for _write_readmes; the pipeline fails closed, so always empty."""
-    group_id: str
-    group_label: str
-    input_name: str
-    code: str
-    message: str
-
-
-# ---- PORTED (verbatim) ----
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 3
 MAX_MANIFEST_BYTES = 2 * 1024 * 1024
 MAX_CONFIG_BYTES = 16 * 1024 * 1024
+ASSEMBLY = "assembly"
+REFERENCE_TRACK_ID = "assembly-ReferenceSequenceTrack"
 ANNOTATION_TRACK_ID = "annotation"
+OVERLAY_TRACK_ID = "overlay:coverage"   # ':' never occurs in a generated track ID, so no label can collide
 LOCAL_ROOT_TOKEN = "__QUICKALIGN_BUNDLE_ROOT__"
 TEXT_ATTRIBUTES = "Name,ID,gene,gene_name,locus_tag,Alias"
-REQUIRED_FILES = (
-    "config.json",
-    "README.html",
-    "README.txt",
-    "local.template.jbrowse",
-    "resolve-local.sh",
-    "resolve-local.ps1",
-    "resolve-local.cmd",
-    "reference/assembly.fasta",
-    "reference/assembly.fasta.fai",
-    "annotation/features.gff3.gz",
-    "annotation/features.gff3.gz.tbi",
+REFERENCE_FILES = ("reference/assembly.fasta", "reference/assembly.fasta.fai")
+ANNOTATION_FILES = ("annotation/features.gff3.gz", "annotation/features.gff3.gz.tbi")
+TRIX_FILES = ("trix/assembly.ix", "trix/assembly.ixx", "trix/assembly_meta.json")
+RESOLVERS = ("resolve-local.sh", "resolve-local.ps1", "resolve-local.cmd")
+BASE_FILES = ("config.json", "README.html", "README.txt", "local.template.jbrowse", *RESOLVERS, *REFERENCE_FILES)
+COVERAGE_FLAG_FILTER = 1796   # mosdepth --flag in modules/local/mosdepth/main.nf
+COVERAGE_SEMANTICS = (
+    "per-base depth from mosdepth over the full BAM: excludes unmapped, secondary, QC-fail and duplicate records "
+    "(flag 1796); counts supplementary records; counts overlapping mates of a pair once; does not count deletions "
+    "(equals samtools depth -a -s)"
 )
-
+DENSITY_COUNT = "records overlapping the window, every flag (samtools bedcov -c -g 0x704)"
+SAMPLING_METHOD = (
+    "samtools view --subsample-seed SEED --subsample P, with P = target / densest window count: selection hashes the "
+    "read name, so every record of a template is kept or dropped together, and levels sampled with one seed are nested"
+)
+TOO_DENSE = " — dense regions will not render; use a display track"
+LEVEL_FIELDS = ("track_id", "status", "target", "ceiling", "seed",
+                "source_contig", "source_start", "source_end", "source_count")
+BUILT_FIELDS = ("probability", "display_records", "display_contig", "display_start", "display_end", "display_count")
 
 
 def _json_bytes(value: Any) -> bytes:
@@ -80,46 +79,6 @@ def _localize_config(value: Any) -> Any:
         result.pop("uri")
         result.update(locationType="LocalPathLocation", localPath=f"{LOCAL_ROOT_TOKEN}/{relative}")
     return result
-
-
-def _warnings_text(warnings: Iterable[InputWarning]) -> list[str]:
-    return [f"[{item.code}] {item.group_label} / {item.input_name}: {item.message}" for item in warnings]
-
-
-def _write_readmes(root: Path, sample: str, warnings: tuple[InputWarning, ...]) -> None:
-    warning_lines = _warnings_text(warnings)
-    warning_text = "\n".join(f"- {line}" for line in warning_lines) if warning_lines else "- None"
-    text = f"""quickalign JBrowse Desktop bundle: {sample}
-
-Opening the bundle
-1. Keep this entire directory together.
-2. On Linux/macOS, run bash resolve-local.sh from a terminal (Bash required; no Python needed).
-3. On Windows, double-click resolve-local.cmd (prefers PowerShell 7/pwsh, falls back to Windows PowerShell),
-   or run resolve-local.ps1 in PowerShell.
-4. Open the generated {sample}.local.jbrowse file in JBrowse Desktop 4.3.0.
-   If the folder was renamed, the generated filename uses its current name.
-
-The initial view shows the reference, annotation and first BAM at the first contig
-(up to 100,000 bases). Select additional BAM tracks through the track selector.
-config.json stays portable and unchanged; local.template.jbrowse uses a bundle-root token.
-
-The generated local file contains paths for the bundle's current location. Run the resolver
-again after moving the directory. Browser-downloaded archives may be blocked by Windows
-Mark-of-the-Web; unblock the archive or scripts in Windows Properties if necessary.
-
-Input warnings
-{warning_text}
-"""
-    (root / "README.txt").write_text(text, encoding="utf-8", newline="\n")
-    escaped = (
-        text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    )
-    (root / "README.html").write_text(
-        "<!doctype html><meta charset=\"utf-8\"><title>quickalign bundle</title>"
-        f"<pre>{escaped}</pre>\n",
-        encoding="utf-8",
-        newline="\n",
-    )
 
 
 def _iter_inventory_files(root: Path) -> Iterable[Path]:
@@ -212,203 +171,6 @@ def _read_json(path: Path, *, label: str, maximum: int) -> Any:
         raise ValidationError(f"{label} is not valid bounded UTF-8 JSON") from exc
 
 
-def _validate_config_contract(config: dict[str, Any], manifest: dict[str, Any]) -> None:
-    assemblies = config.get("assemblies")
-    tracks = config.get("tracks")
-    search = config.get("aggregateTextSearchAdapters")
-    groups = manifest.get("read_groups")
-    if not isinstance(assemblies, list) or len(assemblies) != 1 or not isinstance(assemblies[0], dict):
-        raise ValidationError("config.json must contain one assembly")
-    if not isinstance(tracks, list) or not all(isinstance(item, dict) for item in tracks):
-        raise ValidationError("config.json tracks must be a list of objects")
-    if not isinstance(search, list) or len(search) != 1 or not isinstance(search[0], dict) or search[0].get(
-        "type"
-    ) != "TrixTextSearchAdapter":
-        raise ValidationError("config.json is missing its Trix text-search adapter")
-    if not isinstance(groups, list) or not all(isinstance(item, dict) for item in groups):
-        raise ValidationError("Manifest read_groups must be a list of objects")
-    reference = manifest.get("reference")
-    annotation_manifest = manifest.get("annotation")
-    if not isinstance(reference, dict) or reference.get("files") != [
-        "reference/assembly.fasta",
-        "reference/assembly.fasta.fai",
-    ]:
-        raise ValidationError("Manifest reference files do not match the bundle contract")
-    if not isinstance(annotation_manifest, dict) or annotation_manifest.get("files") != [
-        "annotation/features.gff3.gz",
-        "annotation/features.gff3.gz.tbi",
-    ]:
-        raise ValidationError("Manifest annotation files do not match the bundle contract")
-
-    def uri(value: Any) -> Any:
-        return value.get("uri") if isinstance(value, dict) else None
-
-    trix = search[0]
-    if (
-        uri(trix.get("ixFilePath")) != "trix/assembly.ix"
-        or uri(trix.get("ixxFilePath")) != "trix/assembly.ixx"
-        or uri(trix.get("metaFilePath")) != "trix/assembly_meta.json"
-    ):
-        raise ValidationError("config.json Trix paths do not match the bundle contract")
-
-    assembly = assemblies[0]
-    sequence = assembly.get("sequence")
-    adapter = sequence.get("adapter") if isinstance(sequence, dict) else None
-    if not isinstance(adapter, dict) or adapter.get("type") != "IndexedFastaAdapter":
-        raise ValidationError("config.json is missing the indexed FASTA adapter")
-    if uri(adapter.get("fastaLocation")) != "reference/assembly.fasta" or uri(
-        adapter.get("faiLocation")
-    ) != "reference/assembly.fasta.fai":
-        raise ValidationError("config.json reference adapter paths do not match the bundle contract")
-
-    by_id = {item.get("trackId"): item for item in tracks if isinstance(item.get("trackId"), str)}
-    if len(by_id) != len(tracks):
-        raise ValidationError("config.json track IDs must be present and unique")
-    annotation = by_id.get(ANNOTATION_TRACK_ID)
-    annotation_adapter = annotation.get("adapter") if isinstance(annotation, dict) else None
-    if not isinstance(annotation_adapter, dict) or annotation_adapter.get("type") != "Gff3TabixAdapter":
-        raise ValidationError("config.json is missing the tabix annotation track")
-    if uri(annotation_adapter.get("gffGzLocation")) != "annotation/features.gff3.gz":
-        raise ValidationError("config.json annotation path does not match the bundle contract")
-    annotation_index = annotation_adapter.get("index")
-    if not isinstance(annotation_index, dict) or uri(annotation_index.get("location")) != (
-        "annotation/features.gff3.gz.tbi"
-    ):
-        raise ValidationError("config.json annotation index path does not match the bundle contract")
-
-    seen_track_ids: set[str] = set()
-    for group in groups:
-        track_id = group.get("track_id")
-        if not isinstance(track_id, str) or not track_id or track_id in seen_track_ids:
-            raise ValidationError("Manifest read group has an invalid track_id")
-        seen_track_ids.add(track_id)
-        expected_files = [
-            f"alignments/{track_id}.bam",
-            f"alignments/{track_id}.bam.bai",
-            f"alignments/{track_id}.flagstat.txt",
-        ]
-        if group.get("files") != expected_files:
-            raise ValidationError(f"Manifest files do not match track {track_id}")
-        track = by_id.get(track_id)
-        track_adapter = track.get("adapter") if isinstance(track, dict) else None
-        if not isinstance(track_adapter, dict) or track_adapter.get("type") != "BamAdapter":
-            raise ValidationError(f"config.json is missing BAM track {track_id}")
-        if uri(track_adapter.get("bamLocation")) != expected_files[0]:
-            raise ValidationError(f"config.json BAM path does not match track {track_id}")
-        index = track_adapter.get("index")
-        if not isinstance(index, dict) or uri(index.get("location")) != expected_files[1]:
-            raise ValidationError(f"config.json BAI path does not match track {track_id}")
-    bam_track_ids = {
-        track_id
-        for track_id, track in by_id.items()
-        if isinstance(track.get("adapter"), dict) and track["adapter"].get("type") == "BamAdapter"
-    }
-    if bam_track_ids != seen_track_ids:
-        raise ValidationError("config.json alignment tracks do not match manifest read groups")
-
-    session = config.get("defaultSession")
-    views = session.get("views") if isinstance(session, dict) else None
-    if not isinstance(views, list) or len(views) != 1 or not isinstance(views[0], dict):
-        raise ValidationError("config.json must initialize one defaultSession.views entry")
-    view = views[0]
-    init = view.get("init")
-    contigs = reference.get("contigs")
-    if not isinstance(contigs, list) or not contigs or not isinstance(contigs[0], dict):
-        raise ValidationError("Manifest reference contigs are missing")
-    first = contigs[0]
-    length = first.get("length")
-    if not isinstance(first.get("name"), str) or type(length) is not int or length < 1:
-        raise ValidationError("Manifest reference contig is invalid")
-    visible = [sequence.get("trackId"), ANNOTATION_TRACK_ID]
-    if groups:
-        visible.append(groups[0]["track_id"])
-    if (
-        view.get("type") != "LinearGenomeView"
-        or not isinstance(init, dict)
-        or init.get("assembly") != assembly.get("name")
-        or init.get("loc") != f"{first['name']}:1..{min(length, 100_000)}"
-        or init.get("tracks") != visible
-    ):
-        raise ValidationError("config.json default view must initialize the bounded locus and visible track IDs")
-
-
-def _validate_bundle_v1(path: Path) -> dict[str, Any]:
-    """Check availability using bounded metadata and tracked-file safety/sizes.
-
-    Hashes are creation provenance. Availability intentionally does not read
-    payloads or detect same-size corruption, and tolerates untracked additions.
-    """
-    root = Path(path)
-    if not root.is_dir() or root.is_symlink():
-        raise ValidationError("Bundle path must be a non-symlink directory")
-    try:
-        root = root.resolve(strict=True)
-    except OSError as exc:
-        raise ValidationError(f"Could not resolve bundle path: {exc}") from exc
-    manifest_path = _contained_regular_file(root, PurePosixPath("manifest.json"), context="manifest")
-    manifest = _read_json(manifest_path, label="manifest.json", maximum=MAX_MANIFEST_BYTES)
-    if not isinstance(manifest, dict):
-        raise ValidationError("manifest.json must contain an object")
-    if manifest.get("schema") != "quickalign-bundle" or manifest.get("schema_version") != SCHEMA_VERSION:
-        raise ValidationError("Unsupported quickalign bundle manifest")
-    records = manifest.get("files")
-    if not isinstance(records, list):
-        raise ValidationError("Manifest file inventory must be a list")
-    seen: set[str] = set()
-    for record in records:
-        if not isinstance(record, dict):
-            raise ValidationError("Invalid manifest file record")
-        relative = _safe_relative(record.get("path"), context="manifest inventory")
-        name = relative.as_posix()
-        if name in seen or name == "manifest.json" or relative.name.endswith(".local.jbrowse"):
-            raise ValidationError(f"Invalid manifest inventory entry: {name}")
-        seen.add(name)
-        candidate = _contained_regular_file(root, relative, context="manifest inventory")
-        if type(record.get("size")) is not int or record["size"] < 0 or record["size"] != candidate.stat().st_size:
-            raise ValidationError(f"Size mismatch for {name}")
-        if not isinstance(record.get("sha256"), str) or not re.fullmatch(r"[0-9a-f]{64}", record["sha256"]):
-            raise ValidationError(f"Invalid SHA-256 provenance for {name}")
-
-    required = set(REQUIRED_FILES) | {"trix/assembly.ix", "trix/assembly.ixx", "trix/assembly_meta.json"}
-    if not required.issubset(seen):
-        raise ValidationError(f"Required assets missing from manifest: {sorted(required - seen)}")
-    config = _read_json(root / "config.json", label="config.json", maximum=MAX_CONFIG_BYTES)
-    if not isinstance(config, dict):
-        raise ValidationError("config.json must contain an object")
-    _validate_config_contract(config, manifest)
-    for group in manifest["read_groups"]:
-        if not set(group["files"]).issubset(seen):
-            raise ValidationError(f"Required track assets missing from manifest: {group['track_id']}")
-    uris = list(_config_uris(config))
-    if not uris:
-        raise ValidationError("config.json has no portable asset URIs")
-    for uri in uris:
-        relative = _safe_relative(uri, context="config.json")
-        if relative.as_posix() not in seen:
-            raise ValidationError(f"Config asset missing from manifest: {relative.as_posix()}")
-    template = _read_json(
-        root / "local.template.jbrowse", label="local.template.jbrowse", maximum=MAX_CONFIG_BYTES
-    )
-    if template != _localize_config(config):
-        raise ValidationError("Local template does not match localized portable config")
-    return manifest
-
-
-# ---- END PORTED ----
-
-
-@dataclass(frozen=True)
-class BundleTrack:
-    track_id: str
-    label: str
-    technology: str
-    layout: str
-    read1: str
-    read2: str | None
-    mapped: int = 0
-    total: int = 0
-
-
 def parse_flagstat(text: str) -> tuple[int, int]:
     """Return (mapped, total) from samtools flagstat text (quickalign 0.1.0 rule)."""
     total = mapped = 0
@@ -425,65 +187,252 @@ def parse_flagstat(text: str) -> tuple[int, int]:
     return mapped, total
 
 
+def load_contigs(path: Path) -> dict[str, int]:
+    return {name: int(length) for name, length in json.loads(path.read_text(encoding="utf-8"))}
+
+
+@dataclass(frozen=True)
+class Window:
+    contig: str
+    start: int
+    end: int
+    count: int
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"contig": self.contig, "start": self.start, "end": self.end, "count": self.count}
+
+
+@dataclass(frozen=True)
+class DisplayLevel:
+    """One --display_targets value for one track, as SAMTOOLS_DISPLAY recorded it."""
+    track_id: str
+    target: int
+    status: str                      # "built" or "not_needed"
+    ceiling: int
+    seed: int
+    source: Window                   # densest window of the full BAM
+    probability: float | None = None
+    records: int | None = None       # records in the display BAM
+    display: Window | None = None    # densest window of the display BAM
+
+    @property
+    def tag(self) -> str:
+        return level_tag(self.target)
+
+    @property
+    def display_track_id(self) -> str:
+        return f"{self.track_id}:display-{self.tag}"
+
+    @property
+    def files(self) -> tuple[str, str]:
+        bam = f"alignments/display/{self.track_id}.{self.tag}.bam"
+        return bam, f"{bam}.bai"
+
+
+@dataclass(frozen=True)
+class BundleTrack:
+    track_id: str
+    label: str
+    technology: str
+    layout: str
+    read1: str
+    read2: str | None
+    levels: tuple[DisplayLevel, ...]
+    mapped: int = 0
+    total: int = 0
+
+    @property
+    def name(self) -> str:
+        return f"{self.label} ({self.layout})"
+
+    @property
+    def densest(self) -> Window:
+        return self.levels[0].source
+
+    @property
+    def over_ceiling(self) -> bool:
+        return self.densest.count > self.levels[0].ceiling
+
+    @property
+    def built(self) -> tuple[DisplayLevel, ...]:
+        return tuple(level for level in self.levels if level.status == "built")
+
+    @property
+    def default_track_id(self) -> str:
+        first = self.levels[0]
+        return first.display_track_id if first.status == "built" else self.track_id
+
+    @property
+    def coverage_track_id(self) -> str:
+        return f"{self.track_id}:coverage"
+
+    @property
+    def coverage_file(self) -> str:
+        return f"coverage/{self.track_id}.bw"
+
+    @property
+    def full_files(self) -> tuple[str, str, str]:
+        return (f"alignments/{self.track_id}.bam", f"alignments/{self.track_id}.bam.bai",
+                f"alignments/{self.track_id}.flagstat.txt")
+
+    @property
+    def files(self) -> tuple[str, ...]:
+        return (*self.full_files, self.coverage_file, *(name for level in self.built for name in level.files))
+
+
+def _check_window(window: Window, where: str) -> None:
+    if not isinstance(window.contig, str) or not window.contig or window.start < 0 or window.end <= window.start \
+            or window.count < 0:
+        raise ValidationError(f"Invalid density window in {where}")
+
+
+def _check_level(level: DisplayLevel) -> None:
+    if not SAFE_TOKEN.match(level.track_id):
+        raise ValidationError(f"Unsafe track ID in display level: {level.track_id!r}")
+    where = f"display level {level.tag} of {level.track_id}"
+    if level.target < 1 or level.ceiling <= level.target or level.seed < 0:
+        raise ValidationError(f"Invalid target, ceiling or seed in {where}")
+    _check_window(level.source, where)
+    if level.status == "not_needed":
+        if level.source.count > level.target:
+            raise ValidationError(f"{where} is marked not needed but its densest window is above the target")
+        if (level.probability, level.records, level.display) != (None, None, None):
+            raise ValidationError(f"{where} is marked not needed but has sampling results")
+        return
+    if level.status != "built" or level.probability is None or level.records is None or level.display is None:
+        raise ValidationError(f"Invalid status in {where}")
+    if level.source.count <= level.target:
+        raise ValidationError(f"{where} was built but its densest window is not above the target")
+    if not 0 < level.probability < 1 or abs(level.probability - level.target / level.source.count) > 1e-9:
+        raise ValidationError(f"{where} has probability {level.probability}, expected target / densest")
+    _check_window(level.display, where)
+    if level.display.count > level.ceiling:
+        raise ValidationError(f"{where} exceeds the ceiling ({level.display.count} > {level.ceiling})")
+    if level.records < level.display.count:
+        raise ValidationError(f"{where} has more records in one window than in the file")
+
+
+def parse_level(text: str) -> DisplayLevel:
+    """Parse a SAMTOOLS_DISPLAY level record (key<TAB>value lines)."""
+    fields: dict[str, str] = {}
+    for line in text.splitlines():
+        key, sep, value = line.partition("\t")
+        if not sep or key in fields:
+            raise ValidationError(f"Malformed display level line: {line!r}")
+        fields[key] = value
+    expected = set(LEVEL_FIELDS) | (set(BUILT_FIELDS) if fields.get("status") == "built" else set())
+    if set(fields) != expected:
+        raise ValidationError(f"Display level fields {sorted(fields)} do not match status {fields.get('status')!r}")
+    try:
+        level = DisplayLevel(
+            track_id=fields["track_id"], target=int(fields["target"]), status=fields["status"],
+            ceiling=int(fields["ceiling"]), seed=int(fields["seed"]),
+            source=Window(fields["source_contig"], int(fields["source_start"]), int(fields["source_end"]),
+                          int(fields["source_count"])),
+        )
+        if level.status == "built":
+            level = replace(
+                level, probability=float(fields["probability"]), records=int(fields["display_records"]),
+                display=Window(fields["display_contig"], int(fields["display_start"]), int(fields["display_end"]),
+                               int(fields["display_count"])),
+            )
+    except ValueError as exc:
+        raise ValidationError(f"Display level has a non-numeric value: {exc}") from exc
+    _check_level(level)
+    return level
+
+
+def load_levels(texts: Iterable[str], track_ids: list[str], targets: list[int]) -> dict[str, tuple[DisplayLevel, ...]]:
+    """Exactly one level per (track, target); each track's levels in target order, sharing one density scan."""
+    found: dict[tuple[str, int], DisplayLevel] = {}
+    for text in texts:
+        level = parse_level(text)
+        key = (level.track_id, level.target)
+        if key in found:
+            raise ValidationError(f"Display level {level.tag} of {level.track_id} appears more than once")
+        found[key] = level
+    expected = {(track_id, target) for track_id in track_ids for target in targets}
+    if set(found) != expected:
+        raise ValidationError(f"Display levels do not match tracks x targets: missing {sorted(expected - set(found))}, "
+                              f"unexpected {sorted(set(found) - expected)}")
+    result = {track_id: tuple(found[(track_id, target)] for target in targets) for track_id in track_ids}
+    for track_id, levels in result.items():
+        if len({(level.source, level.ceiling, level.seed) for level in levels}) != 1:
+            raise ValidationError(f"Display levels of {track_id} disagree on the density scan, ceiling or seed")
+    return result
+
+
+def levels_from_dir(directory: Path, inputs: dict) -> dict[str, tuple[DisplayLevel, ...]]:
+    texts = [path.read_text(encoding="utf-8") for path in sorted(Path(directory).glob("*.level.tsv"))]
+    return load_levels(texts, [item["track_id"] for item in inputs["tracks"]], inputs["run"]["display_targets"])
+
+
+def _alignments_track(track_id: str, name: str, category: list[str], metadata: dict[str, Any], bam: str) -> dict[str, Any]:
+    return {
+        "type": "AlignmentsTrack", "trackId": track_id, "name": name, "assemblyNames": [ASSEMBLY],
+        "category": category, "metadata": metadata,
+        "adapter": {"type": "BamAdapter", "bamLocation": _location(bam),
+                    "index": {"indexType": "BAI", "location": _location(f"{bam}.bai")}},
+    }
+
+
 def make_config(contigs: dict[str, int], annotation_display: str | None,
                 tracks: tuple[BundleTrack, ...]) -> dict[str, Any]:
-    """Portable config.json; same structure as quickalign 0.1.0 _config() when annotated.
-
-    Without an annotation (annotation_display is None) the annotation track is omitted
-    and the default view shows the reference and the first BAM.
-    """
+    """Portable config.json (before JBROWSE_TEXT_INDEX adds text search for annotated bundles)."""
     if not contigs:
         raise ValidationError("The reference has no contigs")
-    assembly_name = "assembly"
-    ref_track_id = "assembly-ReferenceSequenceTrack"
+    if not tracks:
+        raise ValidationError("A bundle needs at least one track")
+    annotated = annotation_display is not None
     jbrowse_tracks: list[dict[str, Any]] = []
-    if annotation_display is not None:
+    if annotated:
         jbrowse_tracks.append({
-            "type": "FeatureTrack",
-            "trackId": ANNOTATION_TRACK_ID,
-            "name": annotation_display,
-            "assemblyNames": [assembly_name],
+            "type": "FeatureTrack", "trackId": ANNOTATION_TRACK_ID, "name": annotation_display,
+            "assemblyNames": [ASSEMBLY],
             "adapter": {
                 "type": "Gff3TabixAdapter",
-                "gffGzLocation": _location("annotation/features.gff3.gz"),
-                "index": {"indexType": "TBI", "location": _location("annotation/features.gff3.gz.tbi")},
+                "gffGzLocation": _location(ANNOTATION_FILES[0]),
+                "index": {"indexType": "TBI", "location": _location(ANNOTATION_FILES[1])},
             },
         })
+    jbrowse_tracks.append({
+        "type": "MultiQuantitativeTrack", "trackId": OVERLAY_TRACK_ID, "name": "Coverage (all read groups)",
+        "assemblyNames": [ASSEMBLY], "category": ["Coverage"],
+        "adapter": {"type": "MultiWiggleAdapter", "subadapters": [
+            {"type": "BigWigAdapter", "name": track.name, "bigWigLocation": _location(track.coverage_file)}
+            for track in tracks
+        ]},
+        "displays": [{"type": "MultiLinearWiggleDisplay", "displayId": f"{OVERLAY_TRACK_ID}-MultiLinearWiggleDisplay",
+                      "defaultRendering": "multiline"}],
+    })
     for track in tracks:
+        category = ["Alignments", track.technology.title(), track.label]
+        metadata = {"technology": track.technology, "layout": track.layout, "read1": track.read1,
+                    "read2": track.read2, "readGroupId": track.track_id}
+        jbrowse_tracks.append(_alignments_track(
+            track.track_id, f"{track.name} · full" + (TOO_DENSE if track.over_ceiling else ""), category, metadata,
+            track.full_files[0]))
+        for level in track.built:
+            jbrowse_tracks.append(_alignments_track(
+                level.display_track_id, f"{track.name} · display ≤{level.tag}/100 kb", category,
+                {**metadata, "displayTarget": level.target, "samplingProbability": level.probability,
+                 "samplingSeed": level.seed},
+                level.files[0]))
         jbrowse_tracks.append({
-            "type": "AlignmentsTrack",
-            "trackId": track.track_id,
-            "name": f"{track.label} ({track.layout})",
-            "assemblyNames": [assembly_name],
-            "category": ["Alignments", track.technology.title()],
-            "metadata": {
-                "technology": track.technology,
-                "layout": track.layout,
-                "read1": track.read1,
-                "read2": track.read2,
-                "readGroupId": track.track_id,
-            },
-            "adapter": {
-                "type": "BamAdapter",
-                "bamLocation": _location(f"alignments/{track.track_id}.bam"),
-                "index": {"indexType": "BAI", "location": _location(f"alignments/{track.track_id}.bam.bai")},
-            },
+            "type": "QuantitativeTrack", "trackId": track.coverage_track_id,
+            "name": f"{track.name} · coverage (all reads)", "assemblyNames": [ASSEMBLY], "category": category,
+            "adapter": {"type": "BigWigAdapter", "bigWigLocation": _location(track.coverage_file)},
         })
     first_contig, first_length = next(iter(contigs.items()))
-    visible = [ref_track_id] + ([ANNOTATION_TRACK_ID] if annotation_display is not None else [])
-    if tracks:
-        visible.append(tracks[0].track_id)
+    visible = [REFERENCE_TRACK_ID, *([ANNOTATION_TRACK_ID] if annotated else []), OVERLAY_TRACK_ID,
+               tracks[0].default_track_id]
     return {
         "assemblies": [{
-            "name": assembly_name,
+            "name": ASSEMBLY,
             "sequence": {
-                "type": "ReferenceSequenceTrack",
-                "trackId": ref_track_id,
-                "adapter": {
-                    "type": "IndexedFastaAdapter",
-                    "fastaLocation": _location("reference/assembly.fasta"),
-                    "faiLocation": _location("reference/assembly.fasta.fai"),
-                },
+                "type": "ReferenceSequenceTrack", "trackId": REFERENCE_TRACK_ID,
+                "adapter": {"type": "IndexedFastaAdapter", "fastaLocation": _location(REFERENCE_FILES[0]),
+                            "faiLocation": _location(REFERENCE_FILES[1])},
             },
         }],
         "configuration": {"disableAnalytics": True},
@@ -491,63 +440,77 @@ def make_config(contigs: dict[str, int], annotation_display: str | None,
         "defaultSession": {
             "name": "quickalign default",
             "views": [{
-                "id": "linearGenomeView",
-                "type": "LinearGenomeView",
-                "init": {
-                    "assembly": assembly_name,
-                    "loc": f"{first_contig}:1..{min(first_length, 100_000)}",
-                    "tracks": visible,
-                },
+                "id": "linearGenomeView", "type": "LinearGenomeView",
+                "init": {"assembly": ASSEMBLY, "loc": f"{first_contig}:1..{min(first_length, WINDOW_BP)}",
+                         "tracks": visible},
             }],
         },
     }
+
+
+def _policy_record(targets: list[int], ceiling: int, seed: int) -> dict[str, Any]:
+    return {"targets": targets, "ceiling": ceiling, "seed": seed, "window_bp": WINDOW_BP,
+            "window_step_bp": WINDOW_STEP_BP, "long_contig_window_bp": WINDOW_BP + WINDOW_STEP_BP,
+            "count": DENSITY_COUNT, "method": SAMPLING_METHOD}
+
+
+def _level_record(level: DisplayLevel) -> dict[str, Any]:
+    record: dict[str, Any] = {"target": level.target, "tag": level.tag, "status": level.status}
+    if level.status == "built":
+        record.update(track_id=level.display_track_id, files=list(level.files), probability=level.probability,
+                      records=level.records, densest_window=level.display.as_dict())
+    return record
+
+
+def _read_group_record(track: BundleTrack) -> dict[str, Any]:
+    return {
+        "label": track.label, "technology": track.technology, "layout": track.layout, "track_id": track.track_id,
+        "input_display_names": [track.read1, *([track.read2] if track.read2 else [])],
+        "preset": "bwa-mem2 mem" if track.technology == "illumina" else "minimap2 map-ont",
+        "counts": {"mapped": track.mapped, "total": track.total},
+        "files": list(track.files),
+        "full": {"track_id": track.track_id, "densest_window": track.densest.as_dict(),
+                 "over_ceiling": track.over_ceiling},
+        "coverage": {"track_id": track.coverage_track_id, "file": track.coverage_file, "tool": "mosdepth",
+                     "flag_filter": COVERAGE_FLAG_FILTER, "semantics": COVERAGE_SEMANTICS},
+        "display_levels": [_level_record(level) for level in track.levels],
+        "default_track_id": track.default_track_id,
+    }
+
+
+def _shared_policy(tracks: tuple[BundleTrack, ...]) -> tuple[list[int], int, int]:
+    first = tracks[0].levels[0]
+    targets = [level.target for level in tracks[0].levels]
+    for track in tracks:
+        if [level.target for level in track.levels] != targets or any(
+                (level.ceiling, level.seed) != (first.ceiling, first.seed) for level in track.levels):
+            raise ValidationError(f"Track {track.track_id} was sampled with a different display policy")
+    return targets, first.ceiling, first.seed
 
 
 def make_manifest(
     root: Path, *, sample_name: str, reference_id: str, reference_display: str, annotation_display: str | None,
     contigs: dict[str, int], tracks: tuple[BundleTrack, ...], tool_versions: dict[str, str], run: dict[str, Any],
 ) -> dict[str, Any]:
-    """manifest.json with Nextflow run provenance: schema 1 when annotated, schema 2 (annotation null) otherwise."""
     annotated = annotation_display is not None
     return {
         "schema": "quickalign-bundle",
-        "schema_version": SCHEMA_VERSION if annotated else UNANNOTATED_SCHEMA_VERSION,
+        "schema_version": SCHEMA_VERSION,
         "application": {"name": "quickalign", "version": run.get("pipeline_version", "unknown"), "engine": "nextflow"},
         "sample_name": sample_name,
-        "reference": {
-            "id": reference_id,
-            "display_name": reference_display,
-            "files": ["reference/assembly.fasta", "reference/assembly.fasta.fai"],
-            "contigs": [{"name": name, "length": length} for name, length in contigs.items()],
-        },
-        "annotation": {
-            "display_name": annotation_display,
-            "track_id": ANNOTATION_TRACK_ID,
-            "files": ["annotation/features.gff3.gz", "annotation/features.gff3.gz.tbi"],
-        } if annotated else None,
-        "read_groups": [
-            {
-                "label": track.label,
-                "technology": track.technology,
-                "layout": track.layout,
-                "track_id": track.track_id,
-                "input_display_names": [track.read1, *([track.read2] if track.read2 else [])],
-                "files": [
-                    f"alignments/{track.track_id}.bam",
-                    f"alignments/{track.track_id}.bam.bai",
-                    f"alignments/{track.track_id}.flagstat.txt",
-                ],
-                "counts": {"mapped": track.mapped, "total": track.total},
-                "preset": "bwa-mem2 mem" if track.technology == "illumina" else "minimap2 map-ont",
-            }
-            for track in tracks
-        ],
+        "reference": {"id": reference_id, "display_name": reference_display, "files": list(REFERENCE_FILES),
+                      "contigs": [{"name": name, "length": length} for name, length in contigs.items()]},
+        "annotation": {"display_name": annotation_display, "track_id": ANNOTATION_TRACK_ID,
+                       "files": list(ANNOTATION_FILES)} if annotated else None,
+        "display_policy": _policy_record(*_shared_policy(tracks)),
+        "coverage_overlay_track_id": OVERLAY_TRACK_ID,
+        "read_groups": [_read_group_record(track) for track in tracks],
         "warnings": [],
         "tool_versions": dict(sorted(tool_versions.items())),
         "run": dict(sorted(run.items())),
         "jbrowse": {
-            "cli_version": tool_versions.get("jbrowse", "unknown" if annotated else "not used"),
-            "compatibility": "JBrowse 2 Desktop",
+            "cli_version": tool_versions.get("jbrowse", "not used"),
+            "compatibility": "JBrowse 2 Desktop 4.3.0",
             "annotation_track_id": ANNOTATION_TRACK_ID if annotated else None,
             "text_index_attributes": TEXT_ATTRIBUTES.split(",") if annotated else [],
         },
@@ -555,47 +518,53 @@ def make_manifest(
     }
 
 
-UNANNOTATED_SCHEMA_VERSION = 2
-REQUIRED_FILES_UNANNOTATED = tuple(name for name in REQUIRED_FILES if not name.startswith("annotation/"))
+README_TEMPLATE = """quickalign JBrowse Desktop bundle: {sample}
+
+Opening the bundle
+1. Keep this entire directory together.
+2. On Linux/macOS, run bash resolve-local.sh from a terminal (Bash required; no Python needed).
+3. On Windows, double-click resolve-local.cmd (prefers PowerShell 7/pwsh, falls back to Windows PowerShell),
+   or run resolve-local.ps1 in PowerShell.
+4. Open the generated {sample}.local.jbrowse file in JBrowse Desktop 4.3.0.
+   If the folder was renamed, the generated filename uses its current name.
+
+The initial view shows the reference{annotation}, the coverage overlay and the first read group's default
+alignment track at the first contig (up to 100,000 bases). Every other track is in the track selector.
+
+The tracks
+- "Coverage (all read groups)": every read group's full-data coverage, one line each (coverage/<track>.bw).
+  Switch it to a log scale with the track menu: Score > Scale type > Log scale.
+- "<label> (<layout>) · display <=N/100 kb": a sampled copy of the alignments with at most about N records in
+  any 100 kb window, so JBrowse can draw it. A sampled read's mate and other alignments are always kept.
+  manifest.json records the sampling probability and seed.
+- "<label> (<layout>) · full": every alignment (alignments/<track>.bam). When its name says dense regions will
+  not render, JBrowse cannot draw it in those regions at any zoom; use the display and coverage tracks there.
+  The full BAM stays complete for downloads and command-line tools.
+- "<label> (<layout>) · coverage (all reads)": one read group's coverage on its own.
+- "Max layout height reached" on a deep alignment track is normal: JBrowse draws the rows that fit.
+
+config.json stays portable and unchanged; local.template.jbrowse uses a bundle-root token.
+The generated local file contains paths for the bundle's current location. Run the resolver
+again after moving the directory. Browser-downloaded archives may be blocked by Windows
+Mark-of-the-Web; unblock the archive or scripts in Windows Properties if necessary.
+"""
 
 
 def write_readmes(root: Path, sample: str, *, annotated: bool) -> None:
-    """The d9cea0f README verbatim when annotated; one sentence adjusted when not."""
-    _write_readmes(root, sample, ())
-    if annotated:
-        return
-    for name in ("README.txt", "README.html"):
-        path = root / name
-        text = path.read_text(encoding="utf-8")
-        adjusted = text.replace("the reference, annotation and first BAM", "the reference and first BAM")
-        if adjusted == text:
-            raise ValidationError("README template changed; update write_readmes")
-        path.write_text(adjusted, encoding="utf-8", newline="\n")
-
-
-def validate_bundle(path: Path) -> dict[str, Any]:
-    """Dispatch on schema_version: 1 = annotated (verbatim d9cea0f contract), 2 = unannotated."""
-    root = Path(path)
-    if not root.is_dir() or root.is_symlink():
-        raise ValidationError("Bundle path must be a non-symlink directory")
-    manifest = _read_json(
-        _contained_regular_file(root.resolve(strict=True), PurePosixPath("manifest.json"), context="manifest"),
-        label="manifest.json", maximum=MAX_MANIFEST_BYTES,
+    text = README_TEMPLATE.format(sample=sample, annotation=", the annotation" if annotated else "")
+    (root / "README.txt").write_text(text, encoding="utf-8", newline="\n")
+    escaped = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    (root / "README.html").write_text(
+        f"<!doctype html><meta charset=\"utf-8\"><title>quickalign bundle</title><pre>{escaped}</pre>\n",
+        encoding="utf-8", newline="\n",
     )
-    if isinstance(manifest, dict) and manifest.get("schema_version") == UNANNOTATED_SCHEMA_VERSION:
-        return _validate_bundle_v2(root.resolve(strict=True), manifest)
-    return _validate_bundle_v1(root)
 
 
-def _validate_bundle_v2(root: Path, manifest: dict[str, Any]) -> dict[str, Any]:
-    """Schema 2: the schema 1 contract minus annotation track/files and the Trix index."""
-    if manifest.get("schema") != "quickalign-bundle" or manifest.get("annotation") is not None:
-        raise ValidationError("Unsupported quickalign bundle manifest")
-    records = manifest.get("files")
+def _inventory(root: Path, records: Any) -> set[str]:
     if not isinstance(records, list):
         raise ValidationError("Manifest file inventory must be a list")
     seen: set[str] = set()
-    for record in records:  # same inventory rules as schema 1
+    for record in records:
         if not isinstance(record, dict):
             raise ValidationError("Invalid manifest file record")
         relative = _safe_relative(record.get("path"), context="manifest inventory")
@@ -604,63 +573,117 @@ def _validate_bundle_v2(root: Path, manifest: dict[str, Any]) -> dict[str, Any]:
             raise ValidationError(f"Invalid manifest inventory entry: {name}")
         seen.add(name)
         candidate = _contained_regular_file(root, relative, context="manifest inventory")
-        if type(record.get("size")) is not int or record["size"] != candidate.stat().st_size:
+        if type(record.get("size")) is not int or record["size"] < 0 or record["size"] != candidate.stat().st_size:
             raise ValidationError(f"Size mismatch for {name}")
         if not isinstance(record.get("sha256"), str) or not re.fullmatch(r"[0-9a-f]{64}", record["sha256"]):
             raise ValidationError(f"Invalid SHA-256 provenance for {name}")
-    if not set(REQUIRED_FILES_UNANNOTATED).issubset(seen):
-        raise ValidationError(f"Required assets missing from manifest: {sorted(set(REQUIRED_FILES_UNANNOTATED) - seen)}")
-    if any(name.startswith(("annotation/", "trix/")) for name in seen):
+    return seen
+
+
+def _window(value: Any) -> Window:
+    if not isinstance(value, dict) or set(value) != {"contig", "start", "end", "count"} or not all(
+            type(value[key]) is int for key in ("start", "end", "count")):
+        raise ValidationError("Invalid densest_window in manifest")
+    return Window(value["contig"], value["start"], value["end"], value["count"])
+
+
+def tracks_from_manifest(manifest: dict[str, Any]) -> tuple[BundleTrack, ...]:
+    """Rebuild the tracks from a manifest; validate_bundle then requires the manifest to equal their records."""
+    try:
+        policy = manifest["display_policy"]
+        tracks = []
+        for group in manifest["read_groups"]:
+            source = _window(group["full"]["densest_window"])
+            levels = []
+            for record in group["display_levels"]:
+                level = DisplayLevel(group["track_id"], record["target"], record["status"], policy["ceiling"],
+                                     policy["seed"], source)
+                if record["status"] == "built":
+                    level = replace(level, probability=record["probability"], records=record["records"],
+                                    display=_window(record["densest_window"]))
+                _check_level(level)
+                levels.append(level)
+            names = group["input_display_names"]
+            tracks.append(BundleTrack(group["track_id"], group["label"], group["technology"], group["layout"],
+                                      names[0], names[1] if len(names) > 1 else None, tuple(levels),
+                                      group["counts"]["mapped"], group["counts"]["total"]))
+    except (KeyError, TypeError, IndexError, AttributeError) as exc:
+        raise ValidationError(f"Manifest read groups are malformed: {exc!r}") from exc
+    if not tracks or len({track.track_id for track in tracks}) != len(tracks) or any(not track.levels for track in tracks):
+        raise ValidationError("Manifest needs read groups with unique track IDs and display levels")
+    return tuple(tracks)
+
+
+def _check_trix(search: Any) -> None:
+    def uri(value: Any) -> Any:
+        return value.get("uri") if isinstance(value, dict) else None
+
+    if not isinstance(search, list) or len(search) != 1 or not isinstance(search[0], dict) \
+            or search[0].get("type") != "TrixTextSearchAdapter":
+        raise ValidationError("config.json is missing its Trix text-search adapter")
+    adapter = search[0]
+    if (uri(adapter.get("ixFilePath")), uri(adapter.get("ixxFilePath")), uri(adapter.get("metaFilePath"))) != TRIX_FILES:
+        raise ValidationError("config.json Trix paths do not match the bundle contract")
+
+
+def validate_bundle(path: Path) -> dict[str, Any]:
+    """Check a finished bundle: inventory safety and sizes, the schema-3 manifest, and that config.json and
+    local.template.jbrowse are exactly what the manifest implies. Hashes are creation provenance; payloads are
+    not re-read, and untracked additions are tolerated."""
+    root = Path(path)
+    if not root.is_dir() or root.is_symlink():
+        raise ValidationError("Bundle path must be a non-symlink directory")
+    try:
+        root = root.resolve(strict=True)
+    except OSError as exc:
+        raise ValidationError(f"Could not resolve bundle path: {exc}") from exc
+    manifest = _read_json(_contained_regular_file(root, PurePosixPath("manifest.json"), context="manifest"),
+                          label="manifest.json", maximum=MAX_MANIFEST_BYTES)
+    if not isinstance(manifest, dict) or manifest.get("schema") != "quickalign-bundle" \
+            or manifest.get("schema_version") != SCHEMA_VERSION:
+        raise ValidationError("Unsupported quickalign bundle manifest (expected schema_version 3)")
+    seen = _inventory(root, manifest.get("files"))
+    annotation = manifest.get("annotation")
+    annotated = annotation is not None
+    required = set(BASE_FILES) | (set(ANNOTATION_FILES) | set(TRIX_FILES) if annotated else set())
+    if not required <= seen:
+        raise ValidationError(f"Required assets missing from manifest: {sorted(required - seen)}")
+    if not annotated and any(name.startswith(("annotation/", "trix/")) for name in seen):
         raise ValidationError("Unannotated bundles must not contain annotation or Trix files")
+    try:
+        reference = manifest["reference"]
+        contigs = {contig["name"]: contig["length"] for contig in reference["contigs"]}
+        annotation_display = annotation["display_name"] if annotated else None
+        if reference["files"] != list(REFERENCE_FILES) or (annotated and annotation != {
+                "display_name": annotation_display, "track_id": ANNOTATION_TRACK_ID, "files": list(ANNOTATION_FILES)}):
+            raise ValidationError("Manifest reference or annotation files do not match the bundle contract")
+    except (KeyError, TypeError) as exc:
+        raise ValidationError("Manifest reference or annotation is malformed") from exc
+    if not contigs or not all(isinstance(name, str) and type(length) is int and length > 0
+                              for name, length in contigs.items()):
+        raise ValidationError("Manifest reference contigs are invalid")
+    tracks = tracks_from_manifest(manifest)
+    for group, track in zip(manifest["read_groups"], tracks, strict=True):
+        if group != _read_group_record(track):
+            raise ValidationError(f"Manifest read group {track.track_id} is inconsistent")
+        if not set(track.files) <= seen:
+            raise ValidationError(f"Track files missing from manifest: {track.track_id}")
+    if manifest.get("display_policy") != _policy_record(*_shared_policy(tracks)):
+        raise ValidationError("Manifest display_policy is inconsistent with its read groups")
+    if manifest.get("coverage_overlay_track_id") != OVERLAY_TRACK_ID:
+        raise ValidationError("Manifest coverage_overlay_track_id is wrong")
 
     config = _read_json(root / "config.json", label="config.json", maximum=MAX_CONFIG_BYTES)
     if not isinstance(config, dict):
         raise ValidationError("config.json must contain an object")
-    if "aggregateTextSearchAdapters" in config:
+    portable = dict(config)
+    search = portable.pop("aggregateTextSearchAdapters", None)
+    if portable != make_config(contigs, annotation_display, tracks):
+        raise ValidationError("config.json does not match the manifest")
+    if annotated:
+        _check_trix(search)
+    elif search is not None:
         raise ValidationError("Unannotated bundles must not configure text search")
-    assemblies = config.get("assemblies")
-    if not isinstance(assemblies, list) or len(assemblies) != 1 or not isinstance(assemblies[0], dict):
-        raise ValidationError("config.json must contain one assembly")
-    sequence = assemblies[0].get("sequence")
-    adapter = sequence.get("adapter") if isinstance(sequence, dict) else None
-    if (not isinstance(adapter, dict) or adapter.get("type") != "IndexedFastaAdapter"
-            or (adapter.get("fastaLocation") or {}).get("uri") != "reference/assembly.fasta"
-            or (adapter.get("faiLocation") or {}).get("uri") != "reference/assembly.fasta.fai"):
-        raise ValidationError("config.json reference adapter paths do not match the bundle contract")
-
-    tracks = config.get("tracks")
-    groups = manifest.get("read_groups")
-    if not isinstance(tracks, list) or not all(isinstance(t, dict) for t in tracks):
-        raise ValidationError("config.json tracks must be a list of objects")
-    if not isinstance(groups, list) or not groups or not all(isinstance(g, dict) for g in groups):
-        raise ValidationError("Manifest read_groups must be a non-empty list of objects")
-    if any((t.get("adapter") or {}).get("type") != "BamAdapter" for t in tracks):
-        raise ValidationError("Unannotated bundles may contain only BAM tracks")
-    track_ids = [t.get("trackId") for t in tracks]
-    group_ids = [g.get("track_id") for g in groups]
-    if track_ids != group_ids or len(set(track_ids)) != len(track_ids):
-        raise ValidationError("config.json alignment tracks do not match manifest read groups")
-    for track, group in zip(tracks, groups):
-        track_id = group["track_id"]
-        expected = [f"alignments/{track_id}.bam", f"alignments/{track_id}.bam.bai", f"alignments/{track_id}.flagstat.txt"]
-        if group.get("files") != expected or not set(expected).issubset(seen):
-            raise ValidationError(f"Manifest files do not match track {track_id}")
-        bam_adapter = track["adapter"]
-        if ((bam_adapter.get("bamLocation") or {}).get("uri") != expected[0]
-                or ((bam_adapter.get("index") or {}).get("location") or {}).get("uri") != expected[1]):
-            raise ValidationError(f"config.json BAM paths do not match track {track_id}")
-
-    views = (config.get("defaultSession") or {}).get("views")
-    contigs = (manifest.get("reference") or {}).get("contigs")
-    if not isinstance(views, list) or len(views) != 1 or not isinstance(contigs, list) or not contigs:
-        raise ValidationError("config.json must initialize one defaultSession.views entry")
-    init = views[0].get("init") if isinstance(views[0], dict) else None
-    first = contigs[0]
-    if (not isinstance(init, dict) or init.get("assembly") != assemblies[0].get("name")
-            or init.get("loc") != f"{first['name']}:1..{min(first['length'], 100_000)}"
-            or init.get("tracks") != [sequence.get("trackId"), group_ids[0]]):
-        raise ValidationError("config.json default view must initialize the bounded locus and visible track IDs")
-
     for uri in _config_uris(config):
         if _safe_relative(uri, context="config.json").as_posix() not in seen:
             raise ValidationError(f"Config asset missing from manifest: {uri}")
@@ -671,7 +694,7 @@ def _validate_bundle_v2(root: Path, manifest: dict[str, Any]) -> dict[str, Any]:
 
 
 def check_inputs(inputs: dict) -> None:
-    """Shared by both bundle CLIs: safe prefix, unique IDs, tracks in samplesheet order."""
+    """Shared by both bundle CLIs: safe prefix, unique IDs, tracks in samplesheet order, a display policy."""
     if not SAFE_TOKEN.match(inputs["prefix"]):
         raise ValidationError(f"Unsafe bundle prefix: {inputs['prefix']!r}")
     ids = [item["track_id"] for item in inputs["tracks"]]
@@ -682,18 +705,21 @@ def check_inputs(inputs: dict) -> None:
         raise ValidationError(f"Track ID {ANNOTATION_TRACK_ID!r} is reserved for the annotation track")
     if orders != sorted(set(orders)):
         raise ValidationError("Tracks must arrive sorted by samplesheet order")
+    targets = inputs["run"].get("display_targets")
+    if not isinstance(targets, list) or not targets or len(set(targets)) != len(targets) or any(
+            type(target) is not int or target < 1 for target in targets):
+        raise ValidationError("Bundle inputs need distinct positive integer run.display_targets")
 
 
-def load_contigs(path: Path) -> dict[str, int]:
-    return {name: int(length) for name, length in json.loads(path.read_text(encoding="utf-8"))}
-
-
-def config_from_inputs(inputs: dict, contigs: dict[str, int]) -> dict[str, Any]:
-    """The portable config (without text search) implied by one bundle's inputs."""
-    annotation = inputs["annotation"]
-    tracks = tuple(
-        BundleTrack(item["track_id"], item["label"], item["technology"], item["layout"],
-                    item["read_names"][0], item["read_names"][1] if len(item["read_names"]) > 1 else None)
+def tracks_from_inputs(inputs: dict, levels: dict[str, tuple[DisplayLevel, ...]]) -> tuple[BundleTrack, ...]:
+    return tuple(
+        BundleTrack(item["track_id"], item["label"], item["technology"], item["layout"], item["read_names"][0],
+                    item["read_names"][1] if len(item["read_names"]) > 1 else None, levels[item["track_id"]])
         for item in inputs["tracks"]
     )
-    return make_config(contigs, annotation["display_name"] if annotation else None, tracks)
+
+
+def config_from_inputs(inputs: dict, contigs: dict[str, int], levels: dict[str, tuple[DisplayLevel, ...]]) -> dict[str, Any]:
+    """The portable config (without text search) implied by one bundle's inputs and display levels."""
+    annotation = inputs["annotation"]
+    return make_config(contigs, annotation["display_name"] if annotation else None, tracks_from_inputs(inputs, levels))
