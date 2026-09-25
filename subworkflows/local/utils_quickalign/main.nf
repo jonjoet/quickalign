@@ -37,15 +37,19 @@ def validateParams() {
     }
 }
 
+// Strict syntax has no for/while loops: iterate with each/eachWithIndex/collect/find.
+
 def safeId(String value, String fallback) {
     def cleaned = value.trim().replaceAll(/[^A-Za-z0-9_.-]+/, '-').replaceAll(/^[-._]+|[-._]+$/, '').toLowerCase()
     return cleaned ?: fallback
 }
 
 def trackIds(List labels) {
+    // 'annotation' is the bundle's built-in annotation track (qa_common.RESERVED_TRACK_IDS).
     def used = ['annotation'] as Set
     return labels.collect { label ->
         def base = safeId(label.toString(), 'track')
+        // At most used.size() earlier IDs can collide, so a free suffix exists in this range.
         def candidate = !(base in used) ? base
             : (2..(used.size() + 2)).collect { n -> "${base}-${n}".toString() }.find { name -> !(name in used) }
         used << candidate
@@ -135,7 +139,9 @@ def parseReferences() {
         if (gff != null && !(gff.name.toLowerCase() ==~ /.+\.(gff|gff3)(\.gz)?$/)) {
             error("ERROR: reference '${id}': annotation must end in .gff, .gff3, .gff.gz or .gff3.gz (${gff.name})")
         }
+        // Only facts about this reference row: planRun() adds the assignment-dependent ones to `bundles`.
         def meta = [id: id, fasta_name: fasta.name, gff_name: gff?.name, has_gff: gff != null]
+        // [] is the nf-core idiom for "no file" on an optional path input.
         references << [meta, fasta, gff ?: []]
     }
     return references
@@ -151,7 +157,7 @@ def parseReadGroups(String location, List referenceIds) {
         error("ERROR: ${sheet.name} has no 'reference' column; add one when more than one reference is defined (${known})")
     }
     def valid = [['illumina', 'single'], ['illumina', 'paired'], ['illumina', 'interleaved'], ['nanopore', 'single']]
-    def groupsByLabel = [:]
+    def groupsByLabel = [:]   // insertion-ordered: first appearance defines track order
     def assigned = [] as Set
     parsed[1].eachWithIndex { row, index ->
         def where = "${sheet.name} row ${index + 1}"
@@ -218,6 +224,20 @@ def parseReadGroups(String location, List referenceIds) {
     }
 }
 
+/*
+ * Nextflow hashes every val() input, so a meta map handed to a process must hold only what
+ * determines that task's result. Anything that depends on the assignment as a whole (track
+ * counts, samplesheet order, bundle names, the BWA decision) lives in `assignments`, `bundles`
+ * and `track_order`, which only routing and the bundle stage read. Changing an assignment or
+ * --sample_name then leaves reference preparation, indexing, read checks and every unchanged
+ * alignment CACHED under -resume.
+ *
+ *   references  [[rmeta{id, fasta_name, gff_name, has_gff}, fasta, gff | []]]          process inputs
+ *   groups      [[gmeta{id, track_id, label, technology, layout, read_names}, reads]]   process inputs
+ *   assignments [[track_id, reference id]]                                              routing
+ *   bundles     [bmeta{rmeta + prefix, order, n_tracks, needs_bwa}]                      bundle stage
+ *   track_order [track_id: samplesheet order]                                           bundle stage
+ */
 def planRun() {
     def references = parseReferences()
     def parsed = parseReadGroups(params.input.toString(), references.collect { ref -> ref[0].id })

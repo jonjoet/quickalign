@@ -20,18 +20,20 @@ fn --input "$FIX/reads-reduced.csv" --references "$FIX/references.csv" --sample_
 fn --input "$FIX/read-groups.tsv" --fasta "$FIX/refA.fasta" --gff "$FIX/refA.gff3" --out single.json > single.log 2>&1
 fn --input "$FIX/read-groups.tsv" --fasta "$FIX/refC.fasta" --out nogff.json > nogff.log 2>&1
 
+# Excel-style sheet: BOM + CRLF + trailing blank line; path with glob characters.
 mkdir -p crlf && cp "$FIX/nanopore.fastq" "crlf/r[1].fastq"
 printf '\xef\xbb\xbflabel,technology,layout,read1,read2\r\nShort reads,illumina,single,r[1].fastq,\r\nLong reads,nanopore,single,r[1].fastq,\r\n\r\n' > crlf/reads.csv
 fn --input crlf/reads.csv "${SINGLE[@]}" --out crlf.json > crlf.log 2>&1
 
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_functions.py" "$RUN"
 
-expect_fail() {
+expect_fail() {  # expect_fail NAME MESSAGE -- ARGS...
     local name=$1 message=$2; shift 3
     if fn "$@" --out "$name.json" > "$name.log" 2>&1; then echo "FAIL $name: succeeded" >&2; exit 1; fi
     grep -qF -- "$message" "$name.log" || { echo "FAIL $name: missing '$message' (see $RUN/$name.log)" >&2; exit 1; }
     echo "ok   $name"
 }
+# sheet DIR BODY [HEADER]: DIR/reads.csv (legacy 5-column header by default) plus DIR/n.fastq and DIR/m.fastq
 sheet() {
     mkdir -p "$1"
     printf '%s\n' "${3:-label,technology,layout,read1,read2}" > "$1/reads.csv"
@@ -40,6 +42,7 @@ sheet() {
 }
 H6='label,technology,layout,read1,read2,reference'
 
+# ---- read samplesheet ----
 sheet hdr 'x,nanopore,single,n.fastq,\n' 'name,technology,layout,read1,read2'
 expect_fail hdr "header must be exactly" -- --input hdr/reads.csv "${SINGLE[@]}"
 sheet dup 'x,nanopore,single,n.fastq,\nx,nanopore,single,n.fastq,\n'
@@ -57,6 +60,7 @@ expect_fail same "uses the same file for both mates" -- --input same/reads.csv "
 sheet sfx 'x,nanopore,single,n.txt,\n'; cp sfx/n.fastq sfx/n.txt
 expect_fail sfx "unsupported FASTQ suffix" -- --input sfx/reads.csv "${SINGLE[@]}"
 
+# ---- assignment rules ----
 sheet noref 'x,nanopore,single,n.fastq,\n'
 expect_fail noref "has no 'reference' column" -- --input noref/reads.csv --references "$FIX/references.csv"
 sheet blankref 'x,nanopore,single,n.fastq,,\n' "$H6"
@@ -66,6 +70,7 @@ expect_fail unknownref "unknown reference 'refX' (known: refA, refB, refC)" -- -
 sheet unused 'x,nanopore,single,n.fastq,,refA\n' "$H6"
 expect_fail unused "no read groups are assigned to reference(s) refB, refC" -- --input unused/reads.csv --references "$FIX/references.csv"
 
+# ---- reference samplesheet ----
 mkdir -p refs && gzip -c "$FIX/refA.fasta" > refs/refA.fasta.gz
 printf 'id,fasta,gff\nrefA,refA.fasta.gz,%s\n' "$FIX/refA.gff3" > refs/gz.csv
 expect_fail gzref "compressed FASTA is not supported" -- --input "$FIX/read-groups.tsv" --references refs/gz.csv
@@ -77,6 +82,7 @@ cp "$FIX/refA.gff3" refs/genes.txt
 printf 'id,fasta,gff\nrefA,%s,genes.txt\n' "$FIX/refA.fasta" > refs/badgff.csv
 expect_fail badgff "annotation must end in .gff" -- --input "$FIX/read-groups.tsv" --references refs/badgff.csv
 
+# ---- output directory guard ----
 mkdir -p foreign/jbrowse/other.jbrowse
 expect_fail foreign "already holds outputs this run would not produce: other.jbrowse" -- \
     --input "$FIX/reads.csv" --references "$FIX/references.csv" --outdir foreign

@@ -26,6 +26,7 @@ def main(run_dir):
 
     multi = load(run, "multi")
     assert [g["track_id"] for g in multi["groups"]] == IDS
+    # Process inputs carry only per-task facts, so assignment changes do not invalidate cached tasks.
     assert all(set(g) == GROUP_KEYS for g in multi["groups"]), [sorted(g) for g in multi["groups"]]
     assert all(set(r) == REFERENCE_KEYS for r in multi["references"]), [sorted(r) for r in multi["references"]]
     assert multi["track_order"] == {tid: i for i, tid in enumerate(IDS)}
@@ -48,6 +49,7 @@ def main(run_dir):
         ("refC", "fixture_refC", 2, False, True, 3),
     ], bundles
 
+    # reads-reduced.csv drops (Long reads, refA) and the run is renamed: only bundle metadata may change.
     reduced = load(run, "reduced")
     assert reduced["references"] == multi["references"]
     assert reduced["groups"] == multi["groups"]
