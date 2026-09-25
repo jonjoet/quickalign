@@ -31,14 +31,14 @@ process BWAMEM2_MEM {
     def bam = "${meta.track_id}.bam"
     """
     set -euo pipefail
-    bwa-mem2 mem -t ${alignThreads} -R ${shellQuote(rg)} ${interleaved} ${args} bwamem2/reference ${readArgs} \
+    bwa-mem2 mem -t ${alignThreads} -R ${shellQuote(rg)} ${interleaved} ${args} bwamem2/reference ${readArgs} \\
         | samtools sort -@ ${sortThreads} ${args2} -T sort_tmp -o ${bam} -
     samtools index -b ${bam} ${bam}.bai
     samtools quickcheck -v ${bam}
     samtools view -H ${bam} > header.sam
-    awk -F'\\t' '\$1 == "@HD" { for (i = 2; i <= NF; i++) if (\$i == "SO:coordinate") ok = 1 } END { exit !ok }' header.sam \
+    awk -F'\\t' '\$1 == "@HD" { for (i = 2; i <= NF; i++) if (\$i == "SO:coordinate") ok = 1 } END { exit !ok }' header.sam \\
         || { echo "quickalign: ${bam} is not coordinate sorted" >&2; exit 1; }
-    awk -F'\\t' '\$1 == "@RG" && \$2 == "ID:${meta.track_id}" { ok = 1 } END { exit !ok }' header.sam \
+    awk -F'\\t' '\$1 == "@RG" && \$2 == "ID:${meta.track_id}" { ok = 1 } END { exit !ok }' header.sam \\
         || { echo "quickalign: ${bam} lacks its @RG ID:${meta.track_id} header" >&2; exit 1; }
 
     cat <<-END_VERSIONS > versions.yml

@@ -21,7 +21,7 @@ process CHECK_READS {
     def files = reads instanceof List ? reads : [reads]
     def read2 = files.size() > 1 ? "--read2 ${shellQuote(files[1])}" : ''
     """
-    qa_check_reads.py --layout ${meta.layout} --name ${meta.track_id} \
+    qa_check_reads.py --layout ${meta.layout} --name ${meta.track_id} \\
         --read1 ${shellQuote(files[0])} ${read2} --out ${meta.track_id}.reads.json
 
     cat <<-END_VERSIONS > versions.yml
