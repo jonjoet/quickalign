@@ -36,5 +36,10 @@ for bw in "$RUN"/multi/intermediates/display/*/*.bw; do
 done
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_coverage.py" "$RUN/coverage" | tee "$RUN/check_coverage.log"
 
+for bundle in "$RUN"/multi/jbrowse/*.jbrowse "$RUN"/single/jbrowse/*.jbrowse; do
+    run_name=$(basename "$(dirname "$(dirname "$bundle")")")
+    qa_in_browser "$bundle" "$RUN/browser/$run_name-$(basename "$bundle" .jbrowse)" | tee -a "$RUN/browser.log"
+done
+
 printf 'PASS %s\n' "$(date -Iseconds)" > "$RUN/RESULTS.txt"
 echo "Artifacts: $RUN"

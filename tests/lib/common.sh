@@ -31,3 +31,16 @@ qa_in_utils() { qa_in_image "${QUICKALIGN_UTILS_IMAGE:-localhost/quickalign-util
 # Pinned single-tool image used by test scripts that need samtools output.
 QA_SAMTOOLS_IMAGE='quay.io/biocontainers/samtools:1.22.1--h96c455f_0@sha256:23dc2c29f457a448a0d341fb97b2632a2c8004925214cb6420562a5b12adf8a2'
 QA_BIGWIGTOBEDGRAPH_IMAGE='quay.io/biocontainers/ucsc-bigwigtobedgraph:482--h0b57e2e_0@sha256:e9f8df6c78f78f2958175fff4368bdce34fc42de7ba0977c1eb41ab31e9c4464'
+
+# qa_in_browser BUNDLE ARTIFACTS [render_bundle.mjs flags] -> render BUNDLE in pinned JBrowse Web 4.3.0
+# (localhost/quickalign-browser-test:4.3.0; build it from containers/quickalign-browser-test).
+qa_in_browser() {
+    local bundle=$1 artifacts=$2 repo
+    shift 2
+    repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+    mkdir -p "$artifacts"
+    docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp \
+        -v "$repo:$repo:ro" -v "$bundle:/bundle:ro" -v "$artifacts:/artifacts" -w "$repo/tests/browser" \
+        "${QUICKALIGN_BROWSER_IMAGE:-localhost/quickalign-browser-test:4.3.0}" \
+        node render_bundle.mjs --bundle /bundle --artifacts /artifacts "$@"
+}
