@@ -791,7 +791,7 @@ git commit -m "feat: scaffold quickalign Nextflow pipeline and utility image (Cl
   - `SAFE_TOKEN: re.Pattern`
   - `MAX_CONTIG_LENGTH = 1 << 29`
   - `safe_id(value: str, *, default="track") -> str`
-  - `RESERVED_TRACK_IDS = frozenset({"annotation"})`, which must equal `{qa_bundle.ANNOTATION_TRACK_ID}` (asserted in `test_common.py`)
+  - `RESERVED_TRACK_IDS = frozenset({"annotation"})`, which must equal `{qa_bundle.ANNOTATION_TRACK_ID}` (asserted in Task 7's `test_build_bundle.py`, once `qa_bundle` exists)
   - `track_ids(labels: list[str]) -> list[str]`, which never allocates a reserved ID
   - `open_text(path: Path)`
   - `validate_gff_fields(fields: list[str], line_number: int) -> None`
@@ -807,7 +807,7 @@ git commit -m "feat: scaffold quickalign Nextflow pipeline and utility image (Cl
 ```python
 import pytest
 
-from qa_common import RESERVED_TRACK_IDS, safe_id, track_ids
+from qa_common import safe_id, track_ids
 
 
 @pytest.mark.parametrize("label, expected", [
@@ -828,11 +828,6 @@ def test_track_ids_suffix_collisions_in_input_order():
 def test_track_ids_never_allocate_the_annotation_track_id():
     # quickalign 0.1.0 gave "Annotation" the ID "annotation", duplicating the annotation track.
     assert track_ids(["Annotation", "Annotation-2", "annotation"]) == ["annotation-2", "annotation-2-2", "annotation-3"]
-
-
-def test_reserved_ids_match_the_bundle_contract():
-    import qa_bundle
-    assert RESERVED_TRACK_IDS == {qa_bundle.ANNOTATION_TRACK_ID}
 ```
 
 `tests/unit/test_prepare_reference.py`:
@@ -2983,8 +2978,8 @@ from pathlib import Path
 import pytest
 
 import qa_build_bundle
-from qa_bundle import _localize_config, config_from_inputs, validate_bundle
-from qa_common import ValidationError
+from qa_bundle import ANNOTATION_TRACK_ID, _localize_config, config_from_inputs, validate_bundle
+from qa_common import RESERVED_TRACK_IDS, ValidationError
 
 BIN = Path(__file__).resolve().parents[2] / "bin"
 ASSETS = BIN.parent / "assets" / "jbrowse"
@@ -3181,6 +3176,11 @@ def test_label_annotation_gets_a_distinct_track_id_and_validates(tmp_path):
     config = json.loads((out / "config.json").read_text())
     assert [t["trackId"] for t in config["tracks"]] == ["annotation", "annotation-2", "annotation-2-2"]
     assert [g["label"] for g in manifest["read_groups"]] == ["Annotation", "Annotation-2"]
+
+
+def test_reserved_ids_match_the_bundle_contract():
+    # qa_common (Task 2) reserves the ID; qa_bundle (Task 7) owns the annotation track that needs it.
+    assert RESERVED_TRACK_IDS == {ANNOTATION_TRACK_ID}
 
 
 def test_rejects_reserved_annotation_track_id(tmp_path):
