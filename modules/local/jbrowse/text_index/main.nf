@@ -9,7 +9,7 @@ process JBROWSE_TEXT_INDEX {
 
     output:
     tuple val(meta), path('indexed/config.json'), path('indexed/trix'), emit: index
-    path 'versions.yml',                                                emit: versions
+    tuple val(meta), path('versions.yml'),                              emit: versions
 
     script:
     def args = task.ext.args ?: ''

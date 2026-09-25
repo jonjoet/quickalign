@@ -8,7 +8,7 @@ process TABIX_BGZIPTABIX {
 
     output:
     tuple val(meta), path('features.gff3.gz'), path('features.gff3.gz.tbi'), emit: gz_tbi
-    path 'versions.yml',                                                     emit: versions
+    tuple val(meta), path('versions.yml'),                                   emit: versions
 
     script:
     """

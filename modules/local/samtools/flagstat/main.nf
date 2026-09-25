@@ -8,7 +8,7 @@ process SAMTOOLS_FLAGSTAT {
 
     output:
     tuple val(meta), path("${meta.track_id}.flagstat.txt"), emit: flagstat
-    path 'versions.yml',                                    emit: versions
+    tuple val(meta), path('versions.yml'),                  emit: versions
 
     script:
     """

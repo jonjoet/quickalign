@@ -26,22 +26,19 @@ workflow QUICKALIGN {
         PREPARE_REFERENCES.out.bwa_index
     )
 
-    // Bundles record upstream tool versions only (their own would be circular).
-    ch_upstream_versions = PREPARE_REFERENCES.out.versions.mix(ALIGN_READS.out.versions)
-
     BUILD_BUNDLES(
         PREPARE_REFERENCES.out.assets,
         ALIGN_READS.out.tracks,
-        ch_upstream_versions,
         file("${projectDir}/assets/jbrowse", glob: false),
         plan.bundles,
         plan.track_order
     )
+
     MAPPING_SUMMARY(BUILD_BUNDLES.out.counts.map { _bmeta, counts -> counts }.collect())
 
     DUMP_SOFTWARE_VERSIONS(
-        ch_upstream_versions
-            .mix(BUILD_BUNDLES.out.versions, MAPPING_SUMMARY.out.versions)
+        PREPARE_REFERENCES.out.versions
+            .mix(ALIGN_READS.out.versions, BUILD_BUNDLES.out.versions, MAPPING_SUMMARY.out.versions)
             .collectFile(name: 'collated_versions.yml', newLine: true, sort: true)
     )
 }

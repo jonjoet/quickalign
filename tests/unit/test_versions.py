@@ -33,3 +33,12 @@ def test_render_is_deterministic_and_reparseable():
     text = qa_versions.render(merged)
     assert qa_versions.parse_versions(text) == merged
     assert text.index("BWAMEM2_MEM") < text.index("TABIX_BGZIPTABIX")
+
+
+def test_merge_versions_combines_processes_across_files():
+    merged = qa_versions.merge_versions([
+        '"A":\n    samtools: 1.22.1\n',
+        '"B":\n    samtools: 1.23.1\n    minimap2: 2.31\n',
+        '"A":\n    samtools: 1.22.1\n',
+    ])
+    assert qa_versions.tool_versions(merged) == {"minimap2": "2.31", "samtools": "1.22.1, 1.23.1"}

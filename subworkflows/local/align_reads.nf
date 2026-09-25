@@ -20,36 +20,52 @@ workflow ALIGN_READS {
     main:
     CHECK_READS(ch_read_groups)
     ch_checked = ch_read_groups
-        .join(CHECK_READS.out.report)
-        .map { gmeta, reads, _report -> [gmeta.track_id, gmeta, reads] }
+        .join(CHECK_READS.out.report, failOnMismatch: true, failOnDuplicate: true)
+        .join(CHECK_READS.out.versions, failOnMismatch: true, failOnDuplicate: true)
+        .map { gmeta, reads, _report, versions -> [gmeta.track_id, gmeta, reads, versions] }
 
-    // One element per (read group, assigned reference).
+    // One element per (read group, assigned reference). A read group's check versions go with each of its tracks.
     ch_pairs = ch_assignments
         .combine(ch_checked, by: 0)
-        .map { _trackId, refId, gmeta, reads -> [refId, gmeta, reads] }
+        .map { _trackId, refId, gmeta, reads, versions -> [refId, gmeta, reads, versions] }
         .combine(ch_fasta.map { rmeta, fasta -> [rmeta.id, fasta] }, by: 0)
-        .map { refId, gmeta, reads, fasta ->
-            [gmeta + [id: "${refId}.${gmeta.track_id}".toString(), reference: refId], reads, fasta]
+        .map { refId, gmeta, reads, versions, fasta ->
+            [gmeta + [id: "${refId}.${gmeta.track_id}".toString(), reference: refId], reads, fasta, versions]
         }
+    ch_check_versions = ch_pairs.map { tmeta, _reads, _fasta, versions -> [tmeta.id, versions] }
+    ch_branched = ch_pairs
+        .map { tmeta, reads, fasta, _versions -> [tmeta, reads, fasta] }
         .branch { tmeta, _reads, _fasta ->
             illumina: tmeta.technology == 'illumina'
             nanopore: true
         }
 
-    ch_bwa_input = ch_pairs.illumina
+    ch_bwa_input = ch_branched.illumina
         .map { tmeta, reads, _fasta -> [tmeta.reference, tmeta, reads] }
         .combine(ch_bwa_index.map { rmeta, index -> [rmeta.id, index] }, by: 0)
         .map { _refId, tmeta, reads, index -> [tmeta, reads, index] }
     BWAMEM2_MEM(ch_bwa_input)
-    MINIMAP2_ALIGN(ch_pairs.nanopore)
+    MINIMAP2_ALIGN(ch_branched.nanopore)
 
     ch_bam = BWAMEM2_MEM.out.bam.mix(MINIMAP2_ALIGN.out.bam)
     SAMTOOLS_FLAGSTAT(ch_bam)
+    ch_aligner_versions = BWAMEM2_MEM.out.versions.mix(MINIMAP2_ALIGN.out.versions)
+
+    ch_tracks = ch_bam
+        .map { tmeta, bam, bai -> [tmeta.id, tmeta, bam, bai] }
+        .join(SAMTOOLS_FLAGSTAT.out.flagstat.map { tmeta, flagstat -> [tmeta.id, flagstat] }, failOnMismatch: true, failOnDuplicate: true)
+        .join(ch_check_versions, failOnMismatch: true, failOnDuplicate: true)
+        .join(ch_aligner_versions.map { tmeta, versions -> [tmeta.id, versions] }, failOnMismatch: true, failOnDuplicate: true)
+        .join(SAMTOOLS_FLAGSTAT.out.versions.map { tmeta, versions -> [tmeta.id, versions] }, failOnMismatch: true, failOnDuplicate: true)
+        .map { _id, tmeta, bam, bai, flagstat, checkVersions, alignVersions, flagstatVersions ->
+            [tmeta, bam, bai, flagstat, [checkVersions, alignVersions, flagstatVersions]]
+        }
 
     ch_versions = CHECK_READS.out.versions
         .mix(BWAMEM2_MEM.out.versions, MINIMAP2_ALIGN.out.versions, SAMTOOLS_FLAGSTAT.out.versions)
+        .map { _meta, versions -> versions }
 
     emit:
-    tracks   = ch_bam.join(SAMTOOLS_FLAGSTAT.out.flagstat)   // [tmeta, bam, bai, flagstat]
-    versions = ch_versions
+    tracks   = ch_tracks     // [tmeta, bam, bai, flagstat, [versions.yml]]
+    versions = ch_versions   // versions.yml files (run-wide collation only)
 }

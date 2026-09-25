@@ -16,7 +16,7 @@ from qa_bundle import (
     load_contigs, make_manifest, parse_flagstat, validate_bundle, write_readmes,
 )
 from qa_common import ValidationError, run_cli
-from qa_versions import parse_versions, tool_versions
+from qa_versions import merge_versions, tool_versions
 
 RESOLVERS = ("resolve-local.sh", "resolve-local.ps1", "resolve-local.cmd")
 ANNOTATION_FILES = ("annotation/features.gff3.gz", "annotation/features.gff3.gz.tbi")
@@ -87,7 +87,10 @@ def build(inputs: dict, staged: Path, outdir: Path) -> dict:
         shutil.copyfile(staged / "jbrowse_assets" / name, outdir / name)
     os.chmod(outdir / "resolve-local.sh", 0o755)
     write_readmes(outdir, inputs["prefix"], annotated=annotated)
-    versions = tool_versions(parse_versions((staged / "upstream_versions.yml").read_text(encoding="utf-8")))
+    version_files = sorted((staged / "versions").glob("*.yml"))
+    if not version_files:
+        raise ValidationError("No versions.yml files were staged for this bundle")
+    versions = tool_versions(merge_versions(path.read_text(encoding="utf-8") for path in version_files))
     _write_json(outdir / "manifest.json", make_manifest(
         outdir, sample_name=inputs["prefix"], reference_id=inputs["reference"]["id"],
         reference_display=inputs["reference"]["display_name"],

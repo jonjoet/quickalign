@@ -14,6 +14,10 @@ from fixture_expectations import ANNOTATED, REF_TRACKS, REPO, TRACKS, ZERO_MAPPE
 sys.path.insert(0, str(REPO / "bin"))
 from qa_bundle import validate_bundle  # noqa: E402
 
+# M1: a bundle lists only tools that touched its reference (refB is Nanopore-only; refC is Illumina-only and unannotated).
+MUST_LIST = {"refA": {"bwa-mem2", "minimap2", "jbrowse"}, "refB": {"minimap2", "jbrowse"}, "refC": {"bwa-mem2"}}
+MUST_NOT_LIST = {"refA": set(), "refB": {"bwa-mem2"}, "refC": {"minimap2", "jbrowse"}}
+
 
 def check_bundle(bundle: Path, prefix: str, reference_id: str, tracks: list[str], annotated: bool,
                  zero: set[str]) -> dict:
@@ -75,7 +79,12 @@ def main(run_dir):
         f"fixture_{ref}.jbrowse{suffix}" for ref in REF_TRACKS for suffix in ("", ".zip"))
     for ref, tracks in REF_TRACKS.items():
         bundle = jb / f"fixture_{ref}.jbrowse"
-        check_bundle(bundle, f"fixture_{ref}", ref, tracks, ref in ANNOTATED, ZERO_MAPPED[ref])
+        manifest = check_bundle(bundle, f"fixture_{ref}", ref, tracks, ref in ANNOTATED, ZERO_MAPPED[ref])
+        tools = set(manifest["tool_versions"])
+        assert MUST_LIST[ref] <= tools and not (MUST_NOT_LIST[ref] & tools), (ref, sorted(tools))
+        if ref == "refC":
+            assert manifest["jbrowse"]["cli_version"] == "not used", manifest["jbrowse"]
+            assert manifest["tool_versions"]["samtools"] == "1.22.1", manifest["tool_versions"]
         check_zip(bundle)
     with (run / "multi" / "summary" / "mapping_summary.tsv").open() as handle:
         rows = list(csv.DictReader(handle, delimiter="\t"))

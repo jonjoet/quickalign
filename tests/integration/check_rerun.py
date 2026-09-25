@@ -37,6 +37,10 @@ def main(outdir):
     assert not recomputed and cached == Counter(CACHED), (recomputed, cached)
     configs = {name.split(" (")[1].rstrip(")"): status for process, name, status in rows if process == "JBROWSE_CONFIG"}
     assert configs == {"refA": "COMPLETED", "refB": "CACHED", "refC": "CACHED"}, configs
+    # M2: each bundle depends only on its own reference, so refB's and refC's bundles and ZIPs are reused.
+    for process in ("JBROWSE_BUNDLE", "ZIP_BUNDLE"):
+        statuses = {name.split(" (")[1].rstrip(")"): status for proc, name, status in rows if proc == process}
+        assert statuses == {"refA": "COMPLETED", "refB": "CACHED", "refC": "CACHED"}, (process, statuses)
     print("check_rerun: OK")
 
 

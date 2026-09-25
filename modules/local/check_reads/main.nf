@@ -15,7 +15,7 @@ process CHECK_READS {
 
     output:
     tuple val(meta), path("${meta.track_id}.reads.json"), emit: report
-    path 'versions.yml',                                  emit: versions
+    tuple val(meta), path('versions.yml'),                emit: versions
 
     script:
     def files = reads instanceof List ? reads : [reads]

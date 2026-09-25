@@ -18,7 +18,7 @@ process PREPARE_REFERENCE {
     tuple val(meta), path('assembly.fasta'),       emit: fasta
     tuple val(meta), path('features.sorted.gff3'), emit: gff, optional: true
     tuple val(meta), path('contigs.json'),         emit: contigs
-    path 'versions.yml',                           emit: versions
+    tuple val(meta), path('versions.yml'),         emit: versions
 
     script:
     def gffArg = gff ? "--gff ${shellQuote(gff)}" : ''

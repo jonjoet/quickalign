@@ -14,8 +14,8 @@ process JBROWSE_BUNDLE {
           path(trix,      stageAs: 'inputs/trix'),             // [] when unannotated
           path(bams,      stageAs: 'inputs/alignments/*'),
           path(bais,      stageAs: 'inputs/alignments/*'),
-          path(flagstats, stageAs: 'inputs/alignments/*')
-    path(upstream_versions, stageAs: 'inputs/upstream_versions.yml')
+          path(flagstats, stageAs: 'inputs/alignments/*'),
+          path(versions,  stageAs: 'inputs/versions/v*.yml')
     path(assets,            stageAs: 'inputs/jbrowse_assets')
 
     output:

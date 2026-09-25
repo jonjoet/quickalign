@@ -63,9 +63,9 @@ def stage(tmp_path: Path, inputs=INPUTS, symlinks=False) -> Path:
         files["annotation/features.gff3.gz.tbi"] = "tbi"
         config, trix = fake_text_index(config)
         files.update(trix)
-        versions += '"Q:JBROWSE_TEXT_INDEX":\n    jbrowse: 4.3.0\n'
+        files["versions/v2.yml"] = '"Q:JBROWSE_TEXT_INDEX":\n    jbrowse: 4.3.0\n'
     files["config.json"] = json.dumps(config)
-    files["upstream_versions.yml"] = versions
+    files["versions/v1.yml"] = versions
     for track in inputs["tracks"]:
         for suffix, text in ((".bam", "bam"), (".bam.bai", "bai"), (".flagstat.txt", FLAGSTAT)):
             files[f"alignments/{track['track_id']}{suffix}"] = text
@@ -88,6 +88,11 @@ def build(tmp_path, inputs=INPUTS, **kwargs):
     staged = stage(tmp_path, inputs, **kwargs)
     out = tmp_path / f"{inputs['prefix']}.jbrowse"
     return out, qa_build_bundle.build(inputs, staged, out)
+
+
+def test_manifest_tool_versions_merge_every_staged_file(tmp_path):
+    out, _ = build(tmp_path)
+    assert validate_bundle(out)["tool_versions"] == {"bwa-mem2": "2.2.1", "jbrowse": "4.3.0", "samtools": "1.22.1"}
 
 
 def test_config_cli_writes_the_expected_portable_config(tmp_path):

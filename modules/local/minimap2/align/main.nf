@@ -16,7 +16,7 @@ process MINIMAP2_ALIGN {
 
     output:
     tuple val(meta), path("${meta.track_id}.bam"), path("${meta.track_id}.bam.bai"), emit: bam
-    path 'versions.yml',                                                             emit: versions
+    tuple val(meta), path('versions.yml'),                                           emit: versions
 
     script:
     def args  = task.ext.args  ?: ''

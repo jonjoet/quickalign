@@ -8,7 +8,7 @@ process SAMTOOLS_FAIDX {
 
     output:
     tuple val(meta), path("${fasta}.fai"), emit: fai
-    path 'versions.yml',                   emit: versions
+    tuple val(meta), path('versions.yml'), emit: versions
 
     script:
     def args = task.ext.args ?: ''

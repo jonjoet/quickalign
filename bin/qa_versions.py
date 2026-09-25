@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterable
 from pathlib import Path
 
 from qa_common import run_cli
@@ -20,6 +21,15 @@ def parse_versions(text: str) -> dict[str, dict[str, str]]:
         elif current is not None:
             key, _, value = raw.strip().partition(":")
             merged[current][key.strip()] = value.strip().strip('"')
+    return merged
+
+
+def merge_versions(texts: Iterable[str]) -> dict[str, dict[str, str]]:
+    """Merge versions.yml texts: one entry per process, tools unioned."""
+    merged: dict[str, dict[str, str]] = {}
+    for text in texts:
+        for process, tools in parse_versions(text).items():
+            merged.setdefault(process, {}).update(tools)
     return merged
 
 
@@ -46,10 +56,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--nextflow-version", required=True)
     parser.add_argument("inputs", type=Path, nargs="+")
     args = parser.parse_args(argv)
-    merged: dict[str, dict[str, str]] = {}
-    for path in args.inputs:
-        for process, tools in parse_versions(path.read_text(encoding="utf-8")).items():
-            merged.setdefault(process, {}).update(tools)
+    merged = merge_versions(path.read_text(encoding="utf-8") for path in args.inputs)
     merged["Workflow"] = {"quickalign": args.workflow_version, "Nextflow": args.nextflow_version}
     args.out.write_text(render(merged), encoding="utf-8")
     return 0

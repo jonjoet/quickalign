@@ -28,17 +28,33 @@ workflow PREPARE_REFERENCES {
             .map { meta, _fasta -> [meta, [], []] }
     )
 
+    // Each reference's preparation versions, as one list: PREPARE_REFERENCE and SAMTOOLS_FAIDX always,
+    // TABIX_BGZIPTABIX when annotated, BWAMEM2_INDEX when it receives Illumina reads. A wrong count
+    // would drop the group, and the failOnMismatch join below turns that into a failed run.
+    ch_ref_versions = PREPARE_REFERENCE.out.versions
+        .mix(SAMTOOLS_FAIDX.out.versions, TABIX_BGZIPTABIX.out.versions, BWAMEM2_INDEX.out.versions)
+        .map { meta, versions ->
+            [groupKey(meta.id, 2 + (meta.has_gff ? 1 : 0) + (meta.id in bwa_references ? 1 : 0)), versions]
+        }
+        .groupTuple()
+        .map { key, versions -> [key.toString(), versions] }
+
     ch_assets = PREPARE_REFERENCE.out.fasta
         .join(SAMTOOLS_FAIDX.out.fai)
         .join(ch_annotation)
         .join(PREPARE_REFERENCE.out.contigs)
+        .map { meta, fasta, fai, gff, tbi, contigs -> [meta.id, meta, fasta, fai, gff, tbi, contigs] }
+        .join(ch_ref_versions, failOnMismatch: true, failOnDuplicate: true)
+        .map { _id, meta, fasta, fai, gff, tbi, contigs, versions -> [meta, fasta, fai, gff, tbi, contigs, versions] }
 
     ch_versions = PREPARE_REFERENCE.out.versions
         .mix(SAMTOOLS_FAIDX.out.versions, TABIX_BGZIPTABIX.out.versions, BWAMEM2_INDEX.out.versions)
+        .map { _meta, versions -> versions }
 
     emit:
     fasta     = PREPARE_REFERENCE.out.fasta   // [rmeta, assembly.fasta]
+    fai       = SAMTOOLS_FAIDX.out.fai        // [rmeta, assembly.fasta.fai]
     bwa_index = BWAMEM2_INDEX.out.index       // [rmeta, bwamem2/]
-    assets    = ch_assets                     // [rmeta, fasta, fai, gff.gz|[], tbi|[], contigs.json]
-    versions  = ch_versions
+    assets    = ch_assets                     // [rmeta, fasta, fai, gff.gz|[], tbi|[], contigs.json, [versions.yml]]
+    versions  = ch_versions                   // versions.yml files (run-wide collation only)
 }
