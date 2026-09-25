@@ -8,7 +8,7 @@ source "$REPO/tests/lib/common.sh"
 NF="${NEXTFLOW_BIN:-nextflow}"
 RUN="$(qa_start_run 'capstone: multi + single reference, -resume rerun, acceptance checks' capstone)"
 cd "$RUN"
-"$NF" run "$REPO/main.nf" -profile test,docker --outdir "$RUN/multi" 2>&1 | tee "$RUN/multi.log"
+"$NF" run "$REPO/main.nf" -profile test,docker --outdir "$RUN/multi" --save_intermediates true 2>&1 | tee "$RUN/multi.log"
 
 # A bare -resume resumes the most recent session launched from this directory, so the re-run
 # must come straight after `multi`, before any other run is launched here.
@@ -20,6 +20,7 @@ cp -a "$RUN/multi" "$RUN/rerun"
 
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_bundles.py" "$RUN" | tee "$RUN/check_bundles.log"
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_rerun.py" "$RUN/rerun" | tee "$RUN/check_rerun.log"
+qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_display.py" "$RUN/multi" | tee "$RUN/check_display.log"
 
 printf 'PASS %s\n' "$(date -Iseconds)" > "$RUN/RESULTS.txt"
 echo "Artifacts: $RUN"

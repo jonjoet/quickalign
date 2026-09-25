@@ -3,9 +3,10 @@
  * references, align each read group to its assigned references, and build one
  * bundle per reference.
  */
-include { planRun; checkOutdir } from '../subworkflows/local/utils_quickalign'
+include { planRun; checkOutdir; displayPolicy } from '../subworkflows/local/utils_quickalign'
 include { PREPARE_REFERENCES     } from '../subworkflows/local/prepare_references'
 include { ALIGN_READS            } from '../subworkflows/local/align_reads'
+include { DISPLAY_TRACKS         } from '../subworkflows/local/display_tracks'
 include { BUILD_BUNDLES          } from '../subworkflows/local/build_bundles'
 include { MAPPING_SUMMARY        } from '../modules/local/mapping_summary/main'
 include { DUMP_SOFTWARE_VERSIONS } from '../modules/local/dump_software_versions/main'
@@ -26,9 +27,12 @@ workflow QUICKALIGN {
         PREPARE_REFERENCES.out.bwa_index
     )
 
+    def display = displayPolicy()
+    DISPLAY_TRACKS(ALIGN_READS.out.tracks, PREPARE_REFERENCES.out.windows, display.targets)
+
     BUILD_BUNDLES(
         PREPARE_REFERENCES.out.assets,
-        ALIGN_READS.out.tracks,
+        DISPLAY_TRACKS.out.tracks.map { tmeta, bam, bai, flagstat, _levels, _displays, versions -> [tmeta, bam, bai, flagstat, versions] },
         file("${projectDir}/assets/jbrowse", glob: false),
         plan.bundles,
         plan.track_order
@@ -38,7 +42,7 @@ workflow QUICKALIGN {
 
     DUMP_SOFTWARE_VERSIONS(
         PREPARE_REFERENCES.out.versions
-            .mix(ALIGN_READS.out.versions, BUILD_BUNDLES.out.versions, MAPPING_SUMMARY.out.versions)
+            .mix(ALIGN_READS.out.versions, DISPLAY_TRACKS.out.versions, BUILD_BUNDLES.out.versions, MAPPING_SUMMARY.out.versions)
             .collectFile(name: 'collated_versions.yml', newLine: true, sort: true)
     )
 }

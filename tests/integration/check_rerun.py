@@ -14,7 +14,8 @@ from qa_bundle import validate_bundle  # noqa: E402
 
 # Every preparation, check and alignment task of the reduced run, all unchanged by the edit.
 CACHED = {"PREPARE_REFERENCE": 3, "SAMTOOLS_FAIDX": 3, "TABIX_BGZIPTABIX": 2, "BWAMEM2_INDEX": 2,
-          "CHECK_READS": 4, "BWAMEM2_MEM": 6, "MINIMAP2_ALIGN": 1, "SAMTOOLS_FLAGSTAT": 7}
+          "CHECK_READS": 4, "BWAMEM2_MEM": 6, "MINIMAP2_ALIGN": 1, "SAMTOOLS_FLAGSTAT": 7,
+          "DISPLAY_WINDOWS": 3, "SAMTOOLS_DENSITY": 7, "SAMTOOLS_DISPLAY": 14}
 
 
 def main(outdir):

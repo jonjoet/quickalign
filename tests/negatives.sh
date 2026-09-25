@@ -75,6 +75,17 @@ fi
 [[ -d "$RUN/ontonly-out/jbrowse/refa.jbrowse" ]] || { echo "FAIL ontonly: no bundle" >&2; exit 1; }
 echo "ok   ontonly"
 
+# ---- edge positive: contig names with ':' and braces never reach a region string (bedcov over a BED) ----
+mkdir -p "$RUN/in/colon"
+sed 's/^>chr1$/>chr1:alt{1}/' "$FIX/refA.fasta" > "$RUN/in/colon/colon.fasta"
+grep -q '^>chr1:alt{1}$' "$RUN/in/colon/colon.fasta" || { echo "FAIL colon_contig: fixture rename" >&2; exit 1; }
+run_nf colon_contig --input "$RUN/in/ontonly/reads.csv" --fasta "$RUN/in/colon/colon.fasta" --display_targets 1 \
+    --save_intermediates true || { echo "FAIL colon_contig (see $RUN/colon_contig.log)" >&2; exit 1; }
+awk -F'\t' '$1 == "chr1:alt{1}" && $4 > 0 { ok = 1 } END { exit !ok }' \
+    "$RUN/colon_contig-out/intermediates/display/colon/long-reads.windows.tsv" \
+    || { echo "FAIL colon_contig: no records counted on chr1:alt{1}" >&2; exit 1; }
+echo "ok   colon_contig"
+
 # ---- edge positive: command-line booleans arrive as strings; 'false' must mean false ----
 run_nf cli_flags --input "$RUN/in/ontonly/reads.csv" "${REF[@]}" --zip --save_intermediates false \
     || { echo "FAIL cli_flags (see $RUN/cli_flags.log)" >&2; exit 1; }
