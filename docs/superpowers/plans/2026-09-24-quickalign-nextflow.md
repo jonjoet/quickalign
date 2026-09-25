@@ -38,10 +38,58 @@ Implementers should read both the Design section and that source.
 
 ## Pre-execution verification status (2026-09-24, read before starting)
 
-The plan text was executed once as a probe before any implementation, so some gates are known-good and others have never run.
-**Nothing is implemented yet: `~/qbk-code/quickalign` holds only this file and is not a git repo.** Task 1 Step 1 creates the repo.
+The plan text was executed as a probe before any implementation, so some gates are known-good and others have never run.
+**Nothing is implemented yet.** `~/qbk-code/quickalign` is a git repo (initialized at `4692aaf` with this plan and a
+`.gitignore`); Task 1 Step 1 only verifies that.
 
-**Already verified.** Evidence: `~/qbk-code/tmp/quickalign-plan-probe-20260924T222717Z/`. It is not a git checkout, so its `RUN.txt` says `commit: none`; treat it as a reference, not as evidence for the implemented tree.
+**Review round (2026-09-24, Codex review of `4692aaf`).** Codex's review, reproductions and provenance are in
+`~/qbk-code/tmp/quickalign-plan-review-20260924T231106Z/` (`review.md`, `probe.py`, `probe-results.json`, `RUN.txt`).
+This revision makes these changes:
+
+1. **The track ID `annotation` is reserved** in both allocators (`qa_common.track_ids`, Groovy `trackIds`), and
+   `check_inputs` rejects it. Previously the label `Annotation` got the ID `annotation`, which duplicates the built-in
+   annotation track, and schema-1 validation rejected the bundle. quickalign 0.1.0 had the same defect. This is the
+   one deliberate change to its slug rule (Design, Inputs).
+2. **Process meta maps hold only per-task facts** (Global Constraints). Before, `CHECK_READS`, `PREPARE_REFERENCE`,
+   `BWAMEM2_INDEX` and the aligners received `references`, `n_tracks`, `prefix` and `order`. Any assignment change
+   therefore invalidated their cache. `planRun()` now returns the assignment-dependent data separately
+   (`assignments`, `bundles`, `track_order`). `tests/pipeline.sh` now asserts `CACHED` statuses from the re-run's
+   trace.
+3. **Every FASTQ header is checked for conflicting mate designators**, single-end input included, as `d9cea0f` did.
+4. **The unit runner keeps its output:** a `RUN.txt` directory with `pytest.log` and `--basetemp`.
+
+Verifying these changes found three more bugs, also fixed here:
+
+5. **`tests/pipeline.sh` never tested `-resume`.** A bare `-resume` resumes the most recent session launched from the
+   directory, and the single-reference run came between `multi` and `rerun`. The probe's re-run trace shows 0 of 50
+   tasks `CACHED`. The re-run now comes straight after `multi`.
+6. **Command-line booleans are strings in Nextflow 26.04.** A bare `--zip` arrives as `'true'`, and `--zip false`
+   arrives as the string `'false'`, which Groovy treats as true. The old `instanceof Boolean` gate therefore rejected
+   `--zip` and `--save_intermediates` given on the command line, and `tests/run_stage.sh` failed at launch. Both
+   flags are now compared with `.toString() == 'true'` everywhere. `tests/negatives.sh` covers this (`zip_value`,
+   `cli_flags`).
+7. **`tests/functions.sh` expected `'refA'` in the `dup` message.** Single-reference mode lowercases the id to `refa`.
+
+**Verified for this revision:** evidence is in `~/qbk-code/tmp/quickalign-review-fixes-20260924T231857Z/`, whose
+`RUN.txt` pins plan commit `4692aaf` + these edits. `pipe/` is the earlier probe's assembled pipeline with every code
+block changed here applied. `port_blocks.py` wrote the whole-file blocks back into this plan from `pipe/`, after
+asserting that each replaced block equalled the earlier probed file. Every stage below passed on `pipe/`; the run
+directories are under `runs/`:
+- `nextflow lint .`: 27 files, no errors and no warnings.
+- `tests/unit/run_unit.sh`: 75 passed (`runs/20260924T232714Z-unit-2045347`).
+- `tests/functions.sh`: `check_functions: OK` and all 17 negatives (`runs/20260924T232714Z-functions-2045547`).
+- `tests/run_stage.sh`: `check_references: OK` (`runs/20260924T232758Z-references-2052290`) and `check_alignments: OK`
+  (`runs/20260924T232818Z-alignments-2066025`). This was their first run.
+- `tests/negatives.sh`: all 17 cases (`runs/20260924T232840Z-negatives-2079823`). This was its first run.
+- `tests/pipeline.sh`: `check_bundles: OK`, `check_rerun: OK` (`runs/20260924T232945Z-capstone-2102069`). The re-run
+  trace shows all 28 preparation, check and alignment tasks `CACHED`. Only refA's `JBROWSE_CONFIG` and
+  `JBROWSE_TEXT_INDEX` re-ran, plus the per-run bundle, zip and summary steps.
+
+`runs/` also holds earlier runs from before findings 5–7 were fixed: `functions-1974452` failed on `dup`, and
+`references-2039531`/`alignments-2039787` failed on `--save_intermediates`. They are records of those bugs, not evidence
+for this revision.
+
+**Earlier probe (superseded where the code changed).** Evidence: `~/qbk-code/tmp/quickalign-plan-probe-20260924T222717Z/`. It is not a git checkout, so its `RUN.txt` says `commit: none`; treat it as a reference, not as evidence for the implemented tree.
 - `nextflow lint` is clean for all 27 `.nf`/`.config` files as written here (`lintall/`, `pipe/`).
 - The Task 4 planner (`planRun`) gives the expected results on the fixture, and its negative messages reach the console (`repo/`, `multi.json`, `neg/`).
 - All 69 unit tests pass in the plan's `quickalign/utils` image (`py/`), with `bin/qa_bundle.py` assembled exactly as Task 7 Step 5 instructs from `d9cea0f`.
@@ -52,9 +100,6 @@ The plan text was executed once as a probe before any implementation, so some ga
 - `jbrowse text-index` in the jbrowse2 BioContainer only adds `aggregateTextSearchAdapters` to `config.json`, and it works without the BAMs present (`ti/`).
 
 **Never run yet:**
-- `tests/functions.sh` (the planner and its negatives were exercised only piecemeal)
-- `tests/run_stage.sh` for Tasks 5 and 6
-- `tests/negatives.sh` (Task 9)
 - **`tests/parity.sh` (Task 10)**, the key gate. Open question: whether samtools 1.23.1 in the minimap2 mulled image changes the nanopore BAM's sorted records or `@HD/@SQ/@RG` relative to the old tool (samtools 1.22.1). If it does, report it to the user; do not loosen the comparison.
 
 **Probe side effect:** a local Docker tag `quickalign/utils:0.1.0` exists, built from this plan's Dockerfile. Task 1 rebuilds it from the same file.
@@ -92,7 +137,13 @@ The plan text was executed once as a probe before any implementation, so some ga
 - Relative paths resolve against the samplesheet's own directory, as in the old tool.
 - At least 2 CPUs per alignment task. The thread split matches the old `allocate_threads`: for `total == 2` it is aligner 1 / sort 0; otherwise sort = `max(1, total // 3)` and aligner = `max(1, total - 1 - sort)`.
 - Pipelines run in Docker with `docker.runOptions = '-u $(id -u):$(id -g)'`. Every test runs in Docker or in Nextflow on the host, with no host package installs. Test output goes to `~/qbk-code/tmp/quickalign/<UTC stamp>-<slug>-<pid>/` with `RUN.txt` written before the first command. Never use `/tmp`. Test outputs are not deleted.
-- Commit messages name the model, e.g. `feat: ... (Claude Opus 5.5)`, and end with the `Co-Authored-By` trailer the harness supplies.
+- Commit messages name the model that actually did the work, e.g. `feat: ... (Claude Opus 5.5)`. The model name in this plan's commit commands is a placeholder, so substitute your own. End each message with the `Co-Authored-By` trailer your harness supplies, if any.
+- **A process's `val(meta)` holds only facts that determine that task's result.** Nextflow hashes every input value,
+  so a meta map carrying assignment-wide data (a reference's track count, samplesheet order, the bundle prefix,
+  the other references a read group goes to) makes every assignment edit re-run reference preparation, indexing,
+  read checks and alignments under `-resume`. `planRun()` keeps that data in `assignments`, `bundles` and
+  `track_order`, which only routing and the bundle stage (`JBROWSE_CONFIG` onward, where it *is* an input) read.
+  `check_functions.py` pins the allowed meta keys, and `check_rerun.py` asserts the `CACHED` statuses.
 - Out of scope: the Streamlit UI, the job reservation/status lifecycle, and upload/download limits.
 
 ## Review Focus
@@ -106,7 +157,7 @@ in the task that owns the code.
    - the builder's order guard, `test_build_bundle.py::test_rejects_unsorted_tracks` (Task 7)
    - the per-reference track lists for refA/refB/refC in `check_bundles.py` (Task 8)
 3. **Labels and filenames with shell metacharacters** (`'`, `$`, spaces, parentheses, commas). Users expect them to reach JBrowse and `@RG SM:` unchanged, with no shell breakage. The fixture uses the label `Paired 'lane' $1 (O'Brien)`, the file `short read's (lane 1).fastq` and the CSV-quoted label `Long reads, ONT`. `check_alignments.py` (Task 6) and `check_bundles.py` (Task 8) assert them.
-4. **Re-running into the same `--outdir` with `-resume` and a changed assignment.** With `-resume`, Nextflow defaults `publishDir` to `overwrite: false`, which could silently keep an old bundle that still contains the removed track. Test: the `rerun` stage of `tests/pipeline.sh` plus `check_rerun.py` (Task 8), and the foreign-bundle refusal case in `tests/functions.sh` (Task 4).
+4. **Re-running into the same `--outdir` with `-resume` and a changed assignment.** With `-resume`, Nextflow defaults `publishDir` to `overwrite: false`, which could silently keep an old bundle that still contains the removed track. The user also expects the expensive work that the edit did not touch to stay cached: reference preparation, BWA indexing, read checks and the other alignments. Tests: the `rerun` stage of `tests/pipeline.sh` plus `check_rerun.py` (Task 8), which checks both the published files and the trace's `CACHED` statuses; the invariance case (`reduced`) in `check_functions.py` (Task 4); and the foreign-bundle refusal case in `tests/functions.sh` (Task 4).
 5. **Staging-name collisions.** Examples: R1 and R2 with the same basename in different directories (`mates1/pair.fastq`, `mates2/pair.fastq`), or a reference FASTA literally named `assembly.fasta`, which is also the name of the prepared output. Both are in the committed fixture. `check_references.py` (Task 5) and `check_alignments.py` (Task 6) assert both.
 
 ---
@@ -148,6 +199,7 @@ The nf-core/modules **code** is not vendored, for three reasons:
 | Streamlit UI, uploads/downloads | **Removed** |
 | Truncated unpaired FASTQ recovered with warnings | **Fail closed**: any truncated or corrupt FASTQ fails the run (`CHECK_READS`). The manifest `warnings` list is always `[]` |
 | Direct CLI read flags (`--illumina-single` …) | Samplesheet only (`.csv`/`.tsv`; the old 5-column `.tsv` still works with one reference) |
+| A label slugging to `annotation` got track ID `annotation`, duplicating the annotation track (invalid bundle) | `annotation` is reserved; such a label gets `annotation-2` (label unchanged) |
 
 ### Inputs
 
@@ -187,6 +239,10 @@ Long reads,nanopore,single,nanopore.fastq.gz,,refB
   - `-._` are stripped at the ends
   - an empty result becomes `track`
   - collisions get `-2`, `-3`, and so on
+  - `annotation` is **reserved** for the bundle's annotation track, so a label such as `Annotation` gets
+    `annotation-2`. This is the one deliberate change to the old rule. quickalign 0.1.0 allocated `annotation` and
+    wrote a config with two `annotation` tracks, which its own validator rejects. It applies to unannotated bundles
+    too, so that IDs do not depend on the reference.
 
   A read group therefore has the same track ID and BAM name in every bundle.
 - Within a bundle, tracks follow the same first-appearance order, restricted to that reference's read groups.
@@ -198,7 +254,7 @@ Content validation is ported from `inputs.py`/`annotation.py` and runs in tasks:
 
 - FASTA: no empty, duplicate or headerless records, no empty sequences, and every contig `<= 2^29` bp.
 - GFF (when given): exactly 9 columns, seqid present in the FASTA, `1 <= start <= end <= contig length`, and valid score/strand/phase. Directives before the first feature are kept, `##FASTA` and everything after it is dropped, and rows are stably sorted by (FASTA contig order, start, end, input order).
-- FASTQ: every record is well formed (`@` header with a non-empty id, `+` separator, equal sequence and quality lengths); blank lines are allowed only at EOF; truncated input is fatal. Paired and interleaved inputs must have equal record counts and compatible mate names, using the old `normalize_mate_name` rule.
+- FASTQ: every record is well formed (`@` header with a non-empty id, `+` separator, equal sequence and quality lengths); blank lines are allowed only at EOF; truncated input is fatal. Every header, single-end included, must pass the old `normalize_mate_name` rule, so `@r/1 2:N:0:1` (conflicting mate designators) is rejected as `d9cea0f` did. Paired and interleaved inputs must also have equal record counts and compatible mate names.
 
 ### Outputs
 
@@ -242,16 +298,20 @@ old tool's "don't mix jobs" rule without blocking a same-configuration re-run.
 
 ```text
 planRun(): parseReferences() + parseReadGroups(--input, ref ids)      (eager, before any channel)
-   refs   [rmeta{id,prefix,order,has_gff,needs_bwa,n_tracks}, fasta, gff|[]]
-   groups [gmeta{id=track_id,label,technology,layout,order,read_names,references[]}, reads]
+   references  [rmeta{id,fasta_name,gff_name,has_gff}, fasta, gff|[]]              process inputs: per-task facts only
+   groups      [gmeta{id=track_id,track_id,label,technology,layout,read_names}, reads]
+   assignments [track_id, reference id]                                             routing
+   bundles     [bmeta = rmeta + {prefix,order,n_tracks,needs_bwa}]                   bundle stage
+   track_order {track_id: samplesheet order}                                        bundle stage
 
-refs ─► PREPARE_REFERENCE ─► SAMTOOLS_FAIDX
+references ─► PREPARE_REFERENCE ─► SAMTOOLS_FAIDX
                           ─► TABIX_BGZIPTABIX (only has_gff)      ─► assets [rmeta, fasta, fai, gz|[], tbi|[], contigs]
-                          ─► BWAMEM2_INDEX    (only needs_bwa)
-groups ─► CHECK_READS (once per read group) ─► flatMap over gmeta.references ─► combine(by: reference id) with fasta
+                          ─► BWAMEM2_INDEX    (only ids with bmeta.needs_bwa)
+groups ─► CHECK_READS (once per read group) ─► combine(by: track_id) with assignments ─► combine(by: reference id) with fasta
+       ─► tmeta = gmeta + {id: "<ref>.<track>", reference}
        ─► branch: illumina ─► BWAMEM2_MEM (+ that reference's index) | nanopore ─► MINIMAP2_ALIGN
        ─► SAMTOOLS_FLAGSTAT ─► [tmeta, bam, bai, flagstat]
-       ─► groupTuple on groupKey(reference, rmeta.n_tracks) ─► join assets
+       ─► groupTuple on groupKey(reference, bmeta.n_tracks), order from track_order ─► join assets, switch to bmeta
        ─► JBROWSE_CONFIG (python) ─► JBROWSE_TEXT_INDEX (jbrowse2; only has_gff) ─► JBROWSE_BUNDLE (python; per reference)
        ─► ZIP_BUNDLE (--zip), MAPPING_SUMMARY (all), DUMP_SOFTWARE_VERSIONS
 ```
@@ -332,7 +392,8 @@ quickalign/
 ### Task 1: Repository scaffold, utility image, config skeleton, lint and param gates
 
 **Files:**
-- Create: `.gitignore`, `.gitattributes`, `nextflow.config`, `conf/base.config`, `conf/modules.config`, `main.nf`, `workflows/quickalign.nf`, `subworkflows/local/utils_quickalign/main.nf`
+- Keep: `.gitignore` (committed at `4692aaf`; do not replace it)
+- Create: `.gitattributes`, `nextflow.config`, `conf/base.config`, `conf/modules.config`, `main.nf`, `workflows/quickalign.nf`, `subworkflows/local/utils_quickalign/main.nf`
 - Create: `containers/quickalign-utils/Dockerfile`
 - Create: `tests/lib/common.sh`, `tests/lint.sh`, `tests/unit/run_unit.sh`, `tests/unit/conftest.py`
 - Test: `tests/unit/test_image.py`
@@ -344,28 +405,22 @@ quickalign/
   - the shell functions `qa_start_run PURPOSE SLUG` (prints the run dir), `qa_in_image IMAGE REPO RUN CMD...` and `qa_in_utils REPO RUN CMD...`
   - the shell variable `QA_SAMTOOLS_IMAGE`
 
-- [ ] **Step 1: Initialise the repo and commit the plan**
+- [ ] **Step 1: Confirm the repo and ignore rules**
 
+The repo already exists: `4692aaf` holds this plan and a `.gitignore`. Do not re-run `git init` and do not overwrite
+`.gitignore`. It already covers everything this pipeline creates (`work/`, `.nextflow/`, `.nextflow.log*`,
+`results/`, `__pycache__/`, `*.pyc`, `.pytest_cache/`, `.playwright-mcp/`) plus the agents' local directories.
+If a later step needs another pattern, append it.
 ```bash
 cd ~/qbk-code/quickalign
-git init -b main
-git add docs/superpowers/plans/2026-09-24-quickalign-nextflow.md
-git commit -m "docs: quickalign Nextflow implementation plan (Claude Opus 5.5)"
+git status --short   # expect a clean tree (or only this plan's own revisions)
+for p in work/ .nextflow/ '.nextflow.log*' results/ __pycache__/ '*.pyc' .pytest_cache/ .playwright-mcp/; do
+    grep -qxF -- "$p" .gitignore || echo "missing from .gitignore: $p"
+done
 ```
+Expected: no `missing` lines.
 
 - [ ] **Step 2: Write repository hygiene files**
-
-`.gitignore`:
-```text
-work/
-.nextflow/
-.nextflow.log*
-results/
-__pycache__/
-*.pyc
-.pytest_cache/
-.playwright-mcp/
-```
 
 `.gitattributes` (`resolve-local.cmd` must keep its CRLF bytes):
 ```text
@@ -443,13 +498,17 @@ cd "$REPO"
 ```bash
 #!/usr/bin/env bash
 # Run the pytest suite inside the utility image as the caller (no host installs).
+# Output, pytest's tmp_path trees and the log are kept in a RUN.txt directory.
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "$REPO/tests/lib/common.sh"
 targets=(tests/unit)
 [[ $# -gt 0 ]] && targets=("$@")
-exec docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 \
-    -v "$REPO:/work" -w /work "${QUICKALIGN_UTILS_IMAGE:-quickalign/utils:0.1.0}" \
-    python3 -m pytest -q -p no:cacheprovider "${targets[@]}"
+RUN="$(qa_start_run "unit: pytest ${targets[*]}" unit)"
+echo "Artifacts: $RUN"
+docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 \
+    -v "$REPO:/work" -v "$RUN:$RUN" -w /work "${QUICKALIGN_UTILS_IMAGE:-quickalign/utils:0.1.0}" \
+    python3 -m pytest -q -p no:cacheprovider --basetemp "$RUN/pytest" "${targets[@]}" 2>&1 | tee "$RUN/pytest.log"
 ```
 
 `tests/unit/conftest.py`:
@@ -481,7 +540,8 @@ def test_utility_image_is_python_only():
 - [ ] **Step 6: Run it to verify it fails**
 
 Run: `bash tests/unit/run_unit.sh tests/unit/test_image.py`
-Expected: FAIL, because Docker reports `Unable to find image 'quickalign/utils:0.1.0'`.
+Expected: FAIL, because Docker reports `Unable to find image 'quickalign/utils:0.1.0'`. The first line printed is
+`Artifacts: <run dir>`; every unit run leaves `RUN.txt`, `pytest.log` and pytest's `tmp_path` trees (`pytest/`) there.
 
 - [ ] **Step 7: Build the image and re-run**
 
@@ -646,10 +706,13 @@ def validateParams() {
     if (!(params.max_cpus.toString() ==~ /^[0-9]+$/) || (params.max_cpus as int) < 2) {
         error("ERROR: --max_cpus must be an integer >= 2 (each aligner runs concurrently with samtools sort)")
     }
-    if (!(params.zip instanceof Boolean)) {
+    // Command-line values arrive as strings (`--zip`, `--zip true`, `--zip false`); config and
+    // -params-file give booleans. Every use compares `.toString() == 'true'`, never Groovy truth,
+    // because the string 'false' is truthy.
+    if (!(params.zip.toString() in ['true', 'false'])) {
         error("ERROR: --zip must be true or false")
     }
-    if (!(params.save_intermediates instanceof Boolean)) {
+    if (!(params.save_intermediates.toString() in ['true', 'false'])) {
         error("ERROR: --save_intermediates must be true or false")
     }
 }
@@ -710,7 +773,7 @@ contains `ERROR: --max_cpus must be an integer >= 2`.
 - [ ] **Step 10: Commit**
 
 ```bash
-git add .gitignore .gitattributes nextflow.config conf main.nf workflows subworkflows containers tests
+git add .gitattributes nextflow.config conf main.nf workflows subworkflows containers tests
 git commit -m "feat: scaffold quickalign Nextflow pipeline and utility image (Claude Opus 5.5)"
 ```
 
@@ -728,7 +791,8 @@ git commit -m "feat: scaffold quickalign Nextflow pipeline and utility image (Cl
   - `SAFE_TOKEN: re.Pattern`
   - `MAX_CONTIG_LENGTH = 1 << 29`
   - `safe_id(value: str, *, default="track") -> str`
-  - `track_ids(labels: list[str]) -> list[str]`
+  - `RESERVED_TRACK_IDS = frozenset({"annotation"})`, which must equal `{qa_bundle.ANNOTATION_TRACK_ID}` (asserted in `test_common.py`)
+  - `track_ids(labels: list[str]) -> list[str]`, which never allocates a reserved ID
   - `open_text(path: Path)`
   - `validate_gff_fields(fields: list[str], line_number: int) -> None`
   - `run_cli(main: Callable[[list[str]], int]) -> int`
@@ -743,7 +807,7 @@ git commit -m "feat: scaffold quickalign Nextflow pipeline and utility image (Cl
 ```python
 import pytest
 
-from qa_common import safe_id, track_ids
+from qa_common import RESERVED_TRACK_IDS, safe_id, track_ids
 
 
 @pytest.mark.parametrize("label, expected", [
@@ -759,6 +823,16 @@ def test_safe_id_matches_old_slug_rule(label, expected):
 
 def test_track_ids_suffix_collisions_in_input_order():
     assert track_ids(["A b", "a-b", "A_b", "a b"]) == ["a-b", "a-b-2", "a_b", "a-b-3"]
+
+
+def test_track_ids_never_allocate_the_annotation_track_id():
+    # quickalign 0.1.0 gave "Annotation" the ID "annotation", duplicating the annotation track.
+    assert track_ids(["Annotation", "Annotation-2", "annotation"]) == ["annotation-2", "annotation-2-2", "annotation-3"]
+
+
+def test_reserved_ids_match_the_bundle_contract():
+    import qa_bundle
+    assert RESERVED_TRACK_IDS == {qa_bundle.ANNOTATION_TRACK_ID}
 ```
 
 `tests/unit/test_prepare_reference.py`:
@@ -903,6 +977,9 @@ from pathlib import Path
 
 MAX_CONTIG_LENGTH = 1 << 29
 SAFE_TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+# The bundle's built-in annotation track (qa_bundle.ANNOTATION_TRACK_ID). quickalign 0.1.0 did not
+# reserve it, so a label such as "Annotation" produced a duplicate trackId that its own validator rejects.
+RESERVED_TRACK_IDS = frozenset({"annotation"})
 
 
 class ValidationError(Exception):
@@ -916,8 +993,8 @@ def safe_id(value: str, *, default: str = "track") -> str:
 
 
 def track_ids(labels: list[str]) -> list[str]:
-    """Deterministic, collision-free IDs in input order."""
-    used: set[str] = set()
+    """Deterministic, collision-free IDs in input order; RESERVED_TRACK_IDS are never allocated."""
+    used: set[str] = set(RESERVED_TRACK_IDS)
     result: list[str] = []
     for label in labels:
         base = safe_id(label)
@@ -1114,7 +1191,7 @@ git commit -m "feat: port reference/annotation validation to bin scripts (Claude
 **Interfaces:**
 - Consumes: `qa_common.ValidationError`, `run_cli`
 - Produces:
-  - `iter_headers(path: Path) -> Iterator[bytes]`
+  - `iter_headers(path: Path) -> Iterator[bytes]`, which applies `normalize_mate_name` to every header, so conflicting mate designators fail in all three layouts
   - `normalize_mate_name(header: bytes) -> tuple[bytes, int | None]`
   - `check_single(path) -> dict`
   - `check_paired(read1, read2, name) -> dict`
@@ -1152,6 +1229,10 @@ def test_single_counts_records_including_zero_length_and_trailing_blanks(tmp_pat
     assert reads.check_single(fq) == {"records": 2}
 
 
+def test_single_accepts_consistent_mate_designators(tmp_path):
+    assert reads.check_single(write(tmp_path / "r.fq", rec("r/1 1:N:0:1") + rec("s 2:N:0:1"))) == {"records": 2}
+
+
 def test_gzip_single_is_read(tmp_path):
     assert reads.check_single(write(tmp_path / "r.fq.gz", rec("a"), gz=True)) == {"records": 1}
 
@@ -1164,6 +1245,7 @@ def test_gzip_single_is_read(tmp_path):
     ("a\nACGT\n+\nIIII\n", "header does not begin with '@'"),
     ("@\nACGT\n+\nIIII\n", "empty read identifier"),
     ("", "has no reads"),
+    ("@r/1 2:N:0:1\nACGT\n+\nIIII\n", "line 1: FASTQ header has conflicting mate designators"),
 ])
 def test_single_rejects_malformed(tmp_path, text, message):
     with pytest.raises(ValidationError, match=message):
@@ -1249,6 +1331,10 @@ def _check_record(path: Path, lines: list[bytes], last_line: int) -> bytes:
         raise ValidationError(f"FASTQ {path.name} line {last_line - 3}: header does not begin with '@'")
     if not header[1:].split(None, 1):
         raise ValidationError(f"FASTQ {path.name} line {last_line - 3}: empty read identifier")
+    try:
+        normalize_mate_name(header)  # every record, single-end too, as quickalign 0.1.0 _validated_record did
+    except ValidationError as exc:
+        raise ValidationError(f"FASTQ {path.name} line {last_line - 3}: {exc}") from exc
     if not separator.startswith(b"+"):
         raise ValidationError(f"FASTQ {path.name} line {last_line - 1}: separator does not begin with '+'")
     if len(sequence) != len(quality):
@@ -1393,10 +1479,15 @@ git commit -m "feat: fail-closed FASTQ and mate-pairing check (Claude Opus 5.5)"
   - `trackIds(List labels) -> List<String>`
   - `readSheet(String location, List allowedHeaders) -> [Path sheet, List<Map> rows, List header]`
   - `resolveInput(String value, sheet /*Path or null*/, String what) -> Path`
-  - `parseReferences() -> List<[Map rmeta, Path fasta, Path|[] gff]>`, where rmeta has `id, prefix, order, fasta_name, gff_name (null when absent), has_gff`
-  - `parseReadGroups(String location, List referenceIds) -> List<[Map gmeta, List<Path> reads]>`, one entry per read group (unique label). gmeta has `id, track_id, label, technology, layout, order, read_names, references` (reference ids in row order)
-  - `planRun() -> [references: List<[rmeta + {n_tracks, needs_bwa}, fasta, gff|[]]>, groups: <parseReadGroups result>]`, the only entry point QUICKALIGN uses
-  - `orderedTracks(List metas) -> List<Map>`, sorted by `order`, with keys `track_id, label, technology, layout, read_names, order`
+  - `parseReferences() -> List<[Map rmeta, Path fasta, Path|[] gff]>`, where rmeta has `id, fasta_name, gff_name (null when absent), has_gff`
+  - `parseReadGroups(String location, List referenceIds) -> List<[Map, List<Path> reads]>`, one entry per read group (unique label), with keys `id, track_id, label, technology, layout, order, read_names, references` (reference ids in row order). Only `planRun` reads this directly.
+  - `planRun()`, the only entry point QUICKALIGN uses. Process inputs get only per-task facts (see Global Constraints). It returns:
+    - `references: List<[rmeta, fasta, gff|[]]>`
+    - `groups: List<[gmeta{id, track_id, label, technology, layout, read_names}, reads]>`
+    - `assignments: List<[track_id, reference id]>`
+    - `bundles: List<bmeta>`, where bmeta = rmeta + `{prefix, order, n_tracks, needs_bwa}`, in reference-sheet order
+    - `track_order: Map track_id -> samplesheet order`
+  - `orderedTracks(List metas) -> List<Map>`, sorted by `order` (callers add it from `track_order`), with keys `track_id, label, technology, layout, read_names, order`
   - `checkOutdir(List prefixes) -> void`
 - Produces (fixture, relative to `tests/fixtures/`):
 
@@ -1579,9 +1670,12 @@ workflow {
             ref[0] + [fasta: ref[1].toString(), gff: ref[2] ? ref[2].toString() : null]
         }
         report.groups = plan.groups.collect { group -> group[0] + [reads: group[1].collect { path -> path.toString() }] }
-        def metas = plan.groups.collect { group -> group[0] }
+        report.assignments = plan.assignments
+        report.bundles = plan.bundles
+        report.track_order = plan.track_order
+        def metas = plan.groups.collect { group -> group[0] + [order: plan.track_order[group[0].track_id]] }
         report.ordered = orderedTracks(params.shuffle ? metas.reverse() : metas).collect { track -> track.track_id }
-        checkOutdir(plan.references.collect { ref -> ref[0].prefix })
+        checkOutdir(plan.bundles.collect { bmeta -> bmeta.prefix })
     }
     if (params.labels_file) {
         report.track_ids = trackIds(file(params.labels_file.toString()).readLines())
@@ -1604,6 +1698,8 @@ from qa_common import track_ids  # noqa: E402
 
 FIX = REPO / "tests" / "fixtures"
 IDS = ["short-reads", "paired-lane-1-o-brien", "interleaved-reads", "long-reads-ont"]
+GROUP_KEYS = {"id", "track_id", "label", "technology", "layout", "read_names", "reads"}
+REFERENCE_KEYS = {"id", "fasta_name", "gff_name", "has_gff", "fasta", "gff"}
 
 
 def load(run, name):
@@ -1618,27 +1714,41 @@ def main(run_dir):
 
     multi = load(run, "multi")
     assert [g["track_id"] for g in multi["groups"]] == IDS
-    assert [g["order"] for g in multi["groups"]] == [0, 1, 2, 3]
-    assert [g["references"] for g in multi["groups"]] == [["refA", "refC"], ["refA", "refC"], ["refA", "refC"], ["refA", "refB"]]
+    # Process inputs carry only per-task facts, so assignment changes do not invalidate cached tasks.
+    assert all(set(g) == GROUP_KEYS for g in multi["groups"]), [sorted(g) for g in multi["groups"]]
+    assert all(set(r) == REFERENCE_KEYS for r in multi["references"]), [sorted(r) for r in multi["references"]]
+    assert multi["track_order"] == {tid: i for i, tid in enumerate(IDS)}
+    assert multi["assignments"] == [[IDS[0], "refA"], [IDS[0], "refC"], [IDS[1], "refA"], [IDS[1], "refC"],
+                                    [IDS[2], "refA"], [IDS[2], "refC"], [IDS[3], "refA"], [IDS[3], "refB"]]
     paired = multi["groups"][1]
     assert paired["label"] == "Paired 'lane' $1 (O'Brien)"
     assert paired["reads"] == [str(FIX / "mates1/pair.fastq"), str(FIX / "mates2/pair.fastq")]
     assert paired["read_names"] == ["pair.fastq", "pair.fastq"]
     assert multi["groups"][3]["label"] == "Long reads, ONT"
     assert multi["ordered"] == IDS, "orderedTracks must restore samplesheet order from shuffled input"
-    refs = [(r["id"], r["prefix"], r["order"], r["fasta_name"], r["has_gff"], r["gff"] is not None,
-             r["needs_bwa"], r["n_tracks"]) for r in multi["references"]]
-    assert refs == [
-        ("refA", "fixture_refA", 0, "refA.fasta", True, True, True, 4),
-        ("refB", "fixture_refB", 1, "assembly.fasta", True, True, False, 1),
-        ("refC", "fixture_refC", 2, "refC.fasta", False, False, True, 3),
-    ], refs
+    refs = [(r["id"], r["fasta_name"], r["has_gff"], r["gff"] is not None) for r in multi["references"]]
+    assert refs == [("refA", "refA.fasta", True, True), ("refB", "assembly.fasta", True, True),
+                    ("refC", "refC.fasta", False, False)], refs
     assert multi["references"][2]["gff_name"] is None
+    bundles = [(b["id"], b["prefix"], b["order"], b["has_gff"], b["needs_bwa"], b["n_tracks"]) for b in multi["bundles"]]
+    assert bundles == [
+        ("refA", "fixture_refA", 0, True, True, 4),
+        ("refB", "fixture_refB", 1, True, False, 1),
+        ("refC", "fixture_refC", 2, False, True, 3),
+    ], bundles
+
+    # reads-reduced.csv drops (Long reads, refA) and the run is renamed: only bundle metadata may change.
+    reduced = load(run, "reduced")
+    assert reduced["references"] == multi["references"]
+    assert reduced["groups"] == multi["groups"]
+    assert [(b["prefix"], b["n_tracks"]) for b in reduced["bundles"]] == [("other_refA", 3), ("other_refB", 1), ("other_refC", 3)]
+    assert [IDS[3], "refA"] not in reduced["assignments"]
 
     single = load(run, "single")
-    assert [(r["id"], r["prefix"], r["n_tracks"], r["has_gff"]) for r in single["references"]] == [("refa", "refa", 4, True)]
+    assert [(r["id"], r["has_gff"]) for r in single["references"]] == [("refa", True)]
+    assert [(b["prefix"], b["n_tracks"]) for b in single["bundles"]] == [("refa", 4)]
     assert [g["track_id"] for g in single["groups"]] == IDS
-    assert all(g["references"] == ["refa"] for g in single["groups"])
+    assert single["assignments"] == [[tid, "refa"] for tid in IDS]
 
     nogff = load(run, "nogff")
     assert [(r["id"], r["has_gff"], r["gff"]) for r in nogff["references"]] == [("refc", False, None)]
@@ -1667,10 +1777,13 @@ cd "$RUN"
 fn() { "$NF" run "$REPO/tests/nf/functions.nf" "$@"; }
 SINGLE=(--fasta "$FIX/refA.fasta")
 
-printf '%s\n' "Short reads" "Paired 'lane' \$1 (O'Brien)" "A b" "a-b" "A_b" "  ..--  " "Ünïcode" "x/y\\z" > labels.txt
+printf '%s\n' "Short reads" "Paired 'lane' \$1 (O'Brien)" "A b" "a-b" "A_b" "  ..--  " "Ünïcode" "x/y\\z" \
+    "Annotation" "Annotation-2" "annotation" > labels.txt
 fn --labels_file labels.txt --out parity.json > parity.log 2>&1
 fn --input "$FIX/reads.csv" --references "$FIX/references.csv" --sample_name fixture --shuffle true \
    --outdir "$RUN/fresh" --out multi.json > multi.log 2>&1
+fn --input "$FIX/reads-reduced.csv" --references "$FIX/references.csv" --sample_name other \
+   --outdir "$RUN/fresh" --out reduced.json > reduced.log 2>&1
 fn --input "$FIX/read-groups.tsv" --fasta "$FIX/refA.fasta" --gff "$FIX/refA.gff3" --out single.json > single.log 2>&1
 fn --input "$FIX/read-groups.tsv" --fasta "$FIX/refC.fasta" --out nogff.json > nogff.log 2>&1
 
@@ -1700,7 +1813,7 @@ H6='label,technology,layout,read1,read2,reference'
 sheet hdr 'x,nanopore,single,n.fastq,\n' 'name,technology,layout,read1,read2'
 expect_fail hdr "header must be exactly" -- --input hdr/reads.csv "${SINGLE[@]}"
 sheet dup 'x,nanopore,single,n.fastq,\nx,nanopore,single,n.fastq,\n'
-expect_fail dup "read group 'x' is assigned to reference 'refA' more than once" -- --input dup/reads.csv "${SINGLE[@]}"
+expect_fail dup "read group 'x' is assigned to reference 'refa' more than once" -- --input dup/reads.csv "${SINGLE[@]}"
 sheet relabel "x,nanopore,single,n.fastq,,refA\nx,nanopore,single,m.fastq,,refB\n" "$H6"
 expect_fail relabel "label 'x' is used for different reads" -- --input relabel/reads.csv --references "$FIX/references.csv"
 sheet pr2 'x,illumina,paired,n.fastq,\n'
@@ -1760,7 +1873,8 @@ def safeId(String value, String fallback) {
 }
 
 def trackIds(List labels) {
-    def used = [] as Set
+    // 'annotation' is the bundle's built-in annotation track (qa_common.RESERVED_TRACK_IDS).
+    def used = ['annotation'] as Set
     return labels.collect { label ->
         def base = safeId(label.toString(), 'track')
         // At most used.size() earlier IDs can collide, so a free suffix exists in this range.
@@ -1843,7 +1957,7 @@ def parseReferences() {
         rows << [safeId(stem, 'sample'), fasta, gff]
     }
     def references = []
-    rows.eachWithIndex { row, index ->
+    rows.each { row ->
         def id = row[0]
         def fasta = row[1]
         def gff = row[2]
@@ -1853,9 +1967,8 @@ def parseReferences() {
         if (gff != null && !(gff.name.toLowerCase() ==~ /.+\.(gff|gff3)(\.gz)?$/)) {
             error("ERROR: reference '${id}': annotation must end in .gff, .gff3, .gff.gz or .gff3.gz (${gff.name})")
         }
-        def prefix = params.sample_name ? "${params.sample_name}_${id}".toString() : id
-        def meta = [id: id, prefix: prefix, order: index, fasta_name: fasta.name,
-                    gff_name: gff?.name, has_gff: gff != null]
+        // Only facts about this reference row: planRun() adds the assignment-dependent ones to `bundles`.
+        def meta = [id: id, fasta_name: fasta.name, gff_name: gff?.name, has_gff: gff != null]
         // [] is the nf-core idiom for "no file" on an optional path input.
         references << [meta, fasta, gff ?: []]
     }
@@ -1939,15 +2052,35 @@ def parseReadGroups(String location, List referenceIds) {
     }
 }
 
+/*
+ * Nextflow hashes every val() input, so a meta map handed to a process must hold only what
+ * determines that task's result. Anything that depends on the assignment as a whole (track
+ * counts, samplesheet order, bundle names, the BWA decision) lives in `assignments`, `bundles`
+ * and `track_order`, which only routing and the bundle stage read. Changing an assignment or
+ * --sample_name then leaves reference preparation, indexing, read checks and every unchanged
+ * alignment CACHED under -resume.
+ *
+ *   references  [[rmeta{id, fasta_name, gff_name, has_gff}, fasta, gff | []]]          process inputs
+ *   groups      [[gmeta{id, track_id, label, technology, layout, read_names}, reads]]   process inputs
+ *   assignments [[track_id, reference id]]                                              routing
+ *   bundles     [bmeta{rmeta + prefix, order, n_tracks, needs_bwa}]                      bundle stage
+ *   track_order [track_id: samplesheet order]                                           bundle stage
+ */
 def planRun() {
     def references = parseReferences()
-    def groups = parseReadGroups(params.input.toString(), references.collect { ref -> ref[0].id })
-    def planned = references.collect { ref ->
-        def id = ref[0].id
-        def mine = groups.findAll { group -> id in group[0].references }
-        [ref[0] + [n_tracks: mine.size(), needs_bwa: mine.any { group -> group[0].technology == 'illumina' }], ref[1], ref[2]]
+    def parsed = parseReadGroups(params.input.toString(), references.collect { ref -> ref[0].id })
+    def groups = parsed.collect { group ->
+        [group[0].subMap(['id', 'track_id', 'label', 'technology', 'layout', 'read_names']), group[1]]
     }
-    return [references: planned, groups: groups]
+    def assignments = parsed.collectMany { group -> group[0].references.collect { refId -> [group[0].track_id, refId] } }
+    def bundles = references.withIndex().collect { ref, index ->
+        def id = ref[0].id
+        def mine = parsed.findAll { group -> id in group[0].references }
+        ref[0] + [prefix: params.sample_name ? "${params.sample_name}_${id}".toString() : id, order: index,
+                  n_tracks: mine.size(), needs_bwa: mine.any { group -> group[0].technology == 'illumina' }]
+    }
+    def trackOrder = parsed.collectEntries { group -> [group[0].track_id, group[0].order] }
+    return [references: references, groups: groups, assignments: assignments, bundles: bundles, track_order: trackOrder]
 }
 
 def orderedTracks(List metas) {
@@ -1963,7 +2096,7 @@ def checkOutdir(List prefixes) {
         return
     }
     def allowed = prefixes.collect { prefix -> "${prefix}.jbrowse".toString() }
-    if (params.zip) {
+    if (params.zip.toString() == 'true') {
         allowed += prefixes.collect { prefix -> "${prefix}.jbrowse.zip".toString() }
     }
     def unexpected = dir.listFiles().collect { entry -> entry.name }.findAll { name -> !(name in allowed) }.sort()
@@ -2001,9 +2134,9 @@ git commit -m "feat: samplesheet planning with explicit read-group-to-reference 
 
 **Interfaces:**
 - Consumes: `planRun`, `checkOutdir` (Task 4); `qa_prepare_reference.py` (Task 2)
-- Produces: `PREPARE_REFERENCES(ch_references /*[rmeta{…,has_gff,needs_bwa,n_tracks}, fasta, gff|[]]*/)`, which emits:
+- Produces: `PREPARE_REFERENCES(ch_references /*[rmeta{id,fasta_name,gff_name,has_gff}, fasta, gff|[]]*/, bwa_references /*List<String> ids*/)`, which emits:
   - `fasta`: `[rmeta, assembly.fasta]`
-  - `bwa_index`: `[rmeta, bwamem2/]`, containing `bwamem2/reference.*`, only for refs with `needs_bwa`
+  - `bwa_index`: `[rmeta, bwamem2/]`, containing `bwamem2/reference.*`, only for the ids in `bwa_references`
   - `assets`: `[rmeta, assembly.fasta, assembly.fasta.fai, features.gff3.gz|[], features.gff3.gz.tbi|[], contigs.json]` (the `[]` entries are for refs without a GFF)
   - `versions`: `path versions.yml`
 
@@ -2261,8 +2394,10 @@ process BWAMEM2_INDEX {
 ```groovy
 /*
  * Validate and index every reference once. Annotation is prepared only for
- * references with a GFF (meta.has_gff); BWA-MEM2 indexing only for references
- * that receive Illumina read groups (meta.needs_bwa). Both are decided before launch.
+ * references with a GFF (meta.has_gff); BWA-MEM2 indexing only for the references
+ * in bwa_references (those that receive Illumina read groups). Both are decided
+ * before launch. rmeta holds only facts about the reference itself, so assignment
+ * changes leave these tasks cached.
  */
 include { PREPARE_REFERENCE } from '../../modules/local/prepare_reference/main'
 include { SAMTOOLS_FAIDX    } from '../../modules/local/samtools/faidx/main'
@@ -2271,19 +2406,20 @@ include { BWAMEM2_INDEX     } from '../../modules/local/bwamem2/index/main'
 
 workflow PREPARE_REFERENCES {
     take:
-    ch_references   // [rmeta, fasta, gff | []]
+    ch_references   // [rmeta{id, fasta_name, gff_name, has_gff}, fasta, gff | []]
+    bwa_references  // List<String>: reference ids that need a BWA-MEM2 index
 
     main:
     PREPARE_REFERENCE(ch_references)
     SAMTOOLS_FAIDX(PREPARE_REFERENCE.out.fasta)
     TABIX_BGZIPTABIX(PREPARE_REFERENCE.out.gff)
-    BWAMEM2_INDEX(PREPARE_REFERENCE.out.fasta.filter { meta, fasta -> meta.needs_bwa })
+    BWAMEM2_INDEX(PREPARE_REFERENCE.out.fasta.filter { meta, _fasta -> meta.id in bwa_references })
 
     // Every reference gets exactly one annotation entry: real files, or [] placeholders.
     ch_annotation = TABIX_BGZIPTABIX.out.gz_tbi.mix(
         PREPARE_REFERENCE.out.fasta
-            .filter { meta, fasta -> !meta.has_gff }
-            .map { meta, fasta -> [meta, [], []] }
+            .filter { meta, _fasta -> !meta.has_gff }
+            .map { meta, _fasta -> [meta, [], []] }
     )
 
     ch_assets = PREPARE_REFERENCE.out.fasta
@@ -2315,9 +2451,12 @@ include { PREPARE_REFERENCES } from '../subworkflows/local/prepare_references'
 workflow QUICKALIGN {
     main:
     def plan = planRun()
-    checkOutdir(plan.references.collect { ref -> ref[0].prefix })
+    checkOutdir(plan.bundles.collect { bmeta -> bmeta.prefix })
 
-    PREPARE_REFERENCES(channel.fromList(plan.references))
+    PREPARE_REFERENCES(
+        channel.fromList(plan.references),
+        plan.bundles.findAll { bmeta -> bmeta.needs_bwa }.collect { bmeta -> bmeta.id }
+    )
 }
 ```
 
@@ -2334,7 +2473,7 @@ process {
         publishDir = [
             path: { "${params.outdir}/intermediates/references/${meta.id}" },
             mode: params.publish_dir_mode,
-            enabled: params.save_intermediates,
+            enabled: params.save_intermediates.toString() == 'true',
             saveAs: { filename -> filename == 'versions.yml' ? null : filename }
         ]
     }
@@ -2370,9 +2509,9 @@ git commit -m "feat: reference preparation subworkflow (Claude Opus 5.5)"
 - Consumes:
   - `PREPARE_REFERENCES.out.fasta`: `[rmeta, fasta]`
   - `PREPARE_REFERENCES.out.bwa_index`: `[rmeta, bwamem2/]`
-  - the read groups, `plan.groups`: `[gmeta{…, references: [ref ids]}, [reads]]`
-- Produces: `ALIGN_READS(ch_read_groups, ch_fasta, ch_bwa_index)`, which aligns each read group to **its assigned references only** and emits:
-  - `tracks`: `[tmeta, <track>.bam, <track>.bam.bai, <track>.flagstat.txt]`. `tmeta` is gmeta plus `id: "<ref>.<track>"`, `reference: <ref id>`, `prefix: <bundle prefix>` and `n_tracks: <read groups assigned to that reference>`
+  - the read groups, `plan.groups`: `[gmeta, [reads]]`, and the routing, `plan.assignments`: `[track_id, ref id]`
+- Produces: `ALIGN_READS(ch_read_groups, ch_assignments, ch_fasta, ch_bwa_index)`, which aligns each read group to **its assigned references only** and emits:
+  - `tracks`: `[tmeta, <track>.bam, <track>.bam.bai, <track>.flagstat.txt]`. `tmeta` is gmeta plus `id: "<ref>.<track>"` and `reference: <ref id>`, and nothing assignment-wide, so an unchanged (read group, reference) pair stays cached
   - `versions`
 - Produces: the `ext.args` (aligner) and `ext.args2` (`samtools sort`, default `-m ${params.sort_memory}`) hooks on both aligners
 
@@ -2608,9 +2747,11 @@ process SAMTOOLS_FLAGSTAT {
 `subworkflows/local/align_reads.nf`:
 ```groovy
 /*
- * Check each read group once, then align it to each reference listed in
- * gmeta.references (the samplesheet's explicit assignment).
+ * Check each read group once, then align it to each reference that
+ * ch_assignments pairs it with (the samplesheet's explicit assignment).
  * Illumina -> BWA-MEM2, Nanopore -> minimap2 map-ont; both coordinate-sort and index.
+ * tmeta is gmeta plus the reference id only, so adding or removing another
+ * assignment leaves every existing alignment cached.
  */
 include { CHECK_READS       } from '../../modules/local/check_reads/main'
 include { BWAMEM2_MEM       } from '../../modules/local/bwamem2/mem/main'
@@ -2619,7 +2760,8 @@ include { SAMTOOLS_FLAGSTAT } from '../../modules/local/samtools/flagstat/main'
 
 workflow ALIGN_READS {
     take:
-    ch_read_groups  // [gmeta{…, references}, [reads]]
+    ch_read_groups  // [gmeta{id, track_id, label, technology, layout, read_names}, [reads]]
+    ch_assignments  // [track_id, reference id]
     ch_fasta        // [rmeta, assembly.fasta]
     ch_bwa_index    // [rmeta, bwamem2/]  (only references that receive Illumina reads)
 
@@ -2627,26 +2769,25 @@ workflow ALIGN_READS {
     CHECK_READS(ch_read_groups)
     ch_checked = ch_read_groups
         .join(CHECK_READS.out.report)
-        .map { gmeta, reads, report -> [gmeta, reads] }
+        .map { gmeta, reads, _report -> [gmeta.track_id, gmeta, reads] }
 
-    // One element per (read group, assigned reference), keyed by reference id.
-    ch_pairs = ch_checked
-        .flatMap { gmeta, reads -> gmeta.references.collect { refId -> [refId, gmeta, reads] } }
-        .combine(ch_fasta.map { rmeta, fasta -> [rmeta.id, rmeta, fasta] }, by: 0)
-        .map { refId, gmeta, reads, rmeta, fasta ->
-            def tmeta = gmeta + [id: "${refId}.${gmeta.track_id}".toString(), reference: refId,
-                                 prefix: rmeta.prefix, n_tracks: rmeta.n_tracks]
-            [tmeta, reads, fasta]
+    // One element per (read group, assigned reference).
+    ch_pairs = ch_assignments
+        .combine(ch_checked, by: 0)
+        .map { _trackId, refId, gmeta, reads -> [refId, gmeta, reads] }
+        .combine(ch_fasta.map { rmeta, fasta -> [rmeta.id, fasta] }, by: 0)
+        .map { refId, gmeta, reads, fasta ->
+            [gmeta + [id: "${refId}.${gmeta.track_id}".toString(), reference: refId], reads, fasta]
         }
-        .branch { tmeta, reads, fasta ->
+        .branch { tmeta, _reads, _fasta ->
             illumina: tmeta.technology == 'illumina'
             nanopore: true
         }
 
     ch_bwa_input = ch_pairs.illumina
-        .map { tmeta, reads, fasta -> [tmeta.reference, tmeta, reads] }
+        .map { tmeta, reads, _fasta -> [tmeta.reference, tmeta, reads] }
         .combine(ch_bwa_index.map { rmeta, index -> [rmeta.id, index] }, by: 0)
-        .map { refId, tmeta, reads, index -> [tmeta, reads, index] }
+        .map { _refId, tmeta, reads, index -> [tmeta, reads, index] }
     BWAMEM2_MEM(ch_bwa_input)
     MINIMAP2_ALIGN(ch_pairs.nanopore)
 
@@ -2667,7 +2808,12 @@ In `workflows/quickalign.nf`, add the include and the call after `PREPARE_REFERE
 include { ALIGN_READS        } from '../subworkflows/local/align_reads'
 ```
 ```groovy
-    ALIGN_READS(channel.fromList(plan.groups), PREPARE_REFERENCES.out.fasta, PREPARE_REFERENCES.out.bwa_index)
+    ALIGN_READS(
+        channel.fromList(plan.groups),
+        channel.fromList(plan.assignments),
+        PREPARE_REFERENCES.out.fasta,
+        PREPARE_REFERENCES.out.bwa_index
+    )
 ```
 
 Append inside `process { }` in `conf/modules.config`:
@@ -2680,7 +2826,7 @@ Append inside `process { }` in `conf/modules.config`:
         publishDir = [
             path: { "${params.outdir}/intermediates/alignments/${meta.reference}" },
             mode: params.publish_dir_mode,
-            enabled: params.save_intermediates,
+            enabled: params.save_intermediates.toString() == 'true',
             saveAs: { filename -> filename == 'versions.yml' ? null : filename }
         ]
     }
@@ -2688,7 +2834,7 @@ Append inside `process { }` in `conf/modules.config`:
         publishDir = [
             path: { "${params.outdir}/intermediates/read_checks" },
             mode: params.publish_dir_mode,
-            enabled: params.save_intermediates,
+            enabled: params.save_intermediates.toString() == 'true',
             saveAs: { filename -> filename == 'versions.yml' ? null : filename }
         ]
     }
@@ -3025,6 +3171,23 @@ def test_rejects_unsorted_tracks(tmp_path):
     shuffled = {**INPUTS, "tracks": list(reversed(TRACKS))}
     with pytest.raises(ValidationError, match="sorted by samplesheet order"):
         qa_build_bundle.build(shuffled, staged, tmp_path / "x.jbrowse")
+
+
+def test_label_annotation_gets_a_distinct_track_id_and_validates(tmp_path):
+    tracks = [{**TRACKS[0], "track_id": "annotation-2", "label": "Annotation", "order": 0},
+              {**TRACKS[1], "track_id": "annotation-2-2", "label": "Annotation-2", "order": 1}]
+    out, _ = build(tmp_path, {**INPUTS, "tracks": tracks})
+    manifest = validate_bundle(out)
+    config = json.loads((out / "config.json").read_text())
+    assert [t["trackId"] for t in config["tracks"]] == ["annotation", "annotation-2", "annotation-2-2"]
+    assert [g["label"] for g in manifest["read_groups"]] == ["Annotation", "Annotation-2"]
+
+
+def test_rejects_reserved_annotation_track_id(tmp_path):
+    staged = stage(tmp_path)
+    reserved = {**INPUTS, "tracks": [{**TRACKS[0], "track_id": "annotation"}]}
+    with pytest.raises(ValidationError, match="reserved for the annotation track"):
+        qa_build_bundle.build(reserved, staged, tmp_path / "x.jbrowse")
 
 
 def test_rejects_staged_bam_mismatch(tmp_path):
@@ -3497,6 +3660,8 @@ def check_inputs(inputs: dict) -> None:
     orders = [item["order"] for item in inputs["tracks"]]
     if not ids or len(set(ids)) != len(ids):
         raise ValidationError("A bundle needs at least one track and unique track IDs")
+    if ANNOTATION_TRACK_ID in ids:
+        raise ValidationError(f"Track ID {ANNOTATION_TRACK_ID!r} is reserved for the annotation track")
     if orders != sorted(set(orders)):
         raise ValidationError("Tracks must arrive sorted by samplesheet order")
 
@@ -3713,10 +3878,11 @@ git commit -m "feat: port bundle contract, builder CLI and resolvers from quicka
 **Interfaces:**
 - Consumes:
   - `PREPARE_REFERENCES.out.assets`: `[rmeta, fasta, fai, gff.gz|[], tbi|[], contigs]`
-  - `ALIGN_READS.out.tracks`: `[tmeta{…, reference, n_tracks}, bam, bai, flagstat]`
+  - `ALIGN_READS.out.tracks`: `[tmeta{…, reference}, bam, bai, flagstat]`
+  - `plan.bundles` and `plan.track_order` (Task 4)
   - `orderedTracks` (Task 4) and `qa_build_bundle.py` (Task 7)
 - Produces:
-  - `BUILD_BUNDLES(ch_assets, ch_tracks, ch_versions_in /*versions.yml queue*/, jbrowse_assets /*Path*/)`, which runs `JBROWSE_CONFIG` → `JBROWSE_TEXT_INDEX` (annotated only) → `JBROWSE_BUNDLE` and emits `bundle: [rmeta, <prefix>.jbrowse]`, `counts: [rmeta, <prefix>.counts.json]`, `zip` and `versions`
+  - `BUILD_BUNDLES(ch_assets, ch_tracks, ch_versions_in /*versions.yml queue*/, jbrowse_assets /*Path*/, bundles /*List<bmeta>*/, track_order /*Map*/)`, which runs `JBROWSE_CONFIG` → `JBROWSE_TEXT_INDEX` (annotated only) → `JBROWSE_BUNDLE` and emits `bundle: [bmeta, <prefix>.jbrowse]`, `counts: [bmeta, <prefix>.counts.json]`, `zip` and `versions`. From `JBROWSE_CONFIG` on, the meta is bmeta: these tasks depend on the assignment and must re-run when it changes
   - `qa_zip_bundle.zip_bundle(bundle: Path, archive: Path)`
   - `qa_mapping_summary.summarize(documents: list[dict]) -> list[list[str]]` and `HEADER`
 
@@ -3983,15 +4149,22 @@ if __name__ == "__main__":
 `tests/integration/check_rerun.py`:
 ```python
 #!/usr/bin/env python3
-"""After a -resume re-run that unassigns (Long reads, refA) into the same outdir, nothing stale may remain."""
+"""After a -resume re-run that unassigns (Long reads, refA) into the same outdir: nothing stale may
+remain, every task whose own inputs did not change must be CACHED, and only refA's bundle is rebuilt."""
+import csv
 import sys
 import zipfile
+from collections import Counter
 from pathlib import Path
 
 from fixture_expectations import REDUCED_REF_TRACKS, REPO
 
 sys.path.insert(0, str(REPO / "bin"))
 from qa_bundle import validate_bundle  # noqa: E402
+
+# Every preparation, check and alignment task of the reduced run, all unchanged by the edit.
+CACHED = {"PREPARE_REFERENCE": 3, "SAMTOOLS_FAIDX": 3, "TABIX_BGZIPTABIX": 2, "BWAMEM2_INDEX": 2,
+          "CHECK_READS": 4, "BWAMEM2_MEM": 6, "MINIMAP2_ALIGN": 1, "SAMTOOLS_FLAGSTAT": 7}
 
 
 def main(outdir):
@@ -4004,6 +4177,16 @@ def main(outdir):
         with zipfile.ZipFile(bundle.with_name(bundle.name + ".zip")) as z:
             zipped = {name.split("/")[2].split(".")[0] for name in z.namelist() if "/alignments/" in name}
         assert zipped == set(kept), (ref, zipped)
+
+    trace = Path(outdir) / "pipeline_info" / "execution_trace_rerun.txt"
+    with trace.open(newline="") as handle:
+        rows = [(row["name"].split(" (")[0].rsplit(":", 1)[-1], row["name"], row["status"])
+                for row in csv.DictReader(handle, delimiter="\t")]
+    cached = Counter(process for process, _, status in rows if process in CACHED and status == "CACHED")
+    recomputed = [name for process, name, status in rows if process in CACHED and status != "CACHED"]
+    assert not recomputed and cached == Counter(CACHED), (recomputed, cached)
+    configs = {name.split(" (")[1].rstrip(")"): status for process, name, status in rows if process == "JBROWSE_CONFIG"}
+    assert configs == {"refA": "COMPLETED", "refB": "CACHED", "refC": "CACHED"}, configs
     print("check_rerun: OK")
 
 
@@ -4015,8 +4198,8 @@ if __name__ == "__main__":
 ```bash
 #!/usr/bin/env bash
 # Capstone: multi-reference test profile (3 references, explicit assignment, one unannotated),
-# single-reference profile, -resume re-run with one assignment removed into the same outdir,
-# and every acceptance check. One RUN.txt directory.
+# a -resume re-run with one assignment removed into the same outdir, the single-reference
+# profile, and every acceptance check. One RUN.txt directory.
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$REPO/tests/lib/common.sh"
@@ -4024,12 +4207,16 @@ NF="${NEXTFLOW_BIN:-nextflow}"
 RUN="$(qa_start_run 'capstone: multi + single reference, -resume rerun, acceptance checks' capstone)"
 cd "$RUN"
 "$NF" run "$REPO/main.nf" -profile test,docker --outdir "$RUN/multi" 2>&1 | tee "$RUN/multi.log"
-"$NF" run "$REPO/main.nf" -profile test_single_reference,docker --outdir "$RUN/single" 2>&1 | tee "$RUN/single.log"
-qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_bundles.py" "$RUN" | tee "$RUN/check_bundles.log"
 
+# A bare -resume resumes the most recent session launched from this directory, so the re-run
+# must come straight after `multi`, before any other run is launched here.
 cp -a "$RUN/multi" "$RUN/rerun"
-"$NF" run "$REPO/main.nf" -profile test,docker --outdir "$RUN/rerun" \
+"$NF" run "$REPO/main.nf" -profile test,docker --outdir "$RUN/rerun" --trace_report_suffix rerun \
     --input "$REPO/tests/fixtures/reads-reduced.csv" -resume 2>&1 | tee "$RUN/rerun.log"
+
+"$NF" run "$REPO/main.nf" -profile test_single_reference,docker --outdir "$RUN/single" 2>&1 | tee "$RUN/single.log"
+
+qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_bundles.py" "$RUN" | tee "$RUN/check_bundles.log"
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_rerun.py" "$RUN/rerun" | tee "$RUN/check_rerun.log"
 
 printf 'PASS %s\n' "$(date -Iseconds)" > "$RUN/RESULTS.txt"
@@ -4231,8 +4418,10 @@ process DUMP_SOFTWARE_VERSIONS {
  * per step: JBROWSE_CONFIG (python) -> JBROWSE_TEXT_INDEX (jbrowse2; annotated
  * references only) -> JBROWSE_BUNDLE (python). References receive different
  * numbers of read groups, so each group's size comes from
- * groupKey(reference, tmeta.n_tracks). Tracks are re-sorted into samplesheet
- * order because groupTuple collects in completion order.
+ * groupKey(reference, bmeta.n_tracks). Tracks are re-sorted into samplesheet
+ * order (track_order) because groupTuple collects in completion order. From
+ * here on the meta is bmeta, which carries the assignment-dependent fields:
+ * these tasks must re-run when the assignment changes.
  */
 include { orderedTracks      } from './utils_quickalign'
 include { JBROWSE_CONFIG     } from '../../modules/local/jbrowse_config/main'
@@ -4246,45 +4435,51 @@ workflow BUILD_BUNDLES {
     ch_tracks       // [tmeta, bam, bai, flagstat]
     ch_versions_in  // versions.yml files from PREPARE_REFERENCES and ALIGN_READS
     jbrowse_assets  // Path: assets/jbrowse
+    bundles         // List<Map>: planRun().bundles, bmeta per reference
+    track_order     // Map: track_id -> samplesheet order
 
     main:
+    def bundleMeta = bundles.collectEntries { bmeta -> [bmeta.id, bmeta] }
     def run = [engine: 'nextflow', pipeline_version: workflow.manifest.version,
                nextflow_version: workflow.nextflow.version.toString(),
                sort_memory_per_worker: params.sort_memory.toString()]
 
     ch_grouped = ch_tracks
-        .map { tmeta, bam, bai, flagstat -> [groupKey(tmeta.reference, tmeta.n_tracks), tmeta, bam, bai, flagstat] }
+        .map { tmeta, bam, bai, flagstat ->
+            [groupKey(tmeta.reference, bundleMeta[tmeta.reference].n_tracks),
+             tmeta + [order: track_order[tmeta.track_id]], bam, bai, flagstat]
+        }
         .groupTuple()
         .map { _key, tmetas, bams, bais, flagstats -> [tmetas[0].reference, tmetas, bams, bais, flagstats] }
 
-    // [rmeta, inputs, fasta, fai, gff, tbi, contigs, bams, bais, flagstats]; `inputs` is the bundle inputs JSON.
+    // [bmeta, inputs, fasta, fai, gff, tbi, contigs, bams, bais, flagstats]; `inputs` is the bundle inputs JSON.
     ch_bundle = ch_assets
-        .map { rmeta, fasta, fai, gff, tbi, contigs -> [rmeta.id, rmeta, fasta, fai, gff, tbi, contigs] }
+        .map { rmeta, fasta, fai, gff, tbi, contigs -> [rmeta.id, bundleMeta[rmeta.id], fasta, fai, gff, tbi, contigs] }
         .join(ch_grouped, by: 0)
-        .map { _refId, rmeta, fasta, fai, gff, tbi, contigs, tmetas, bams, bais, flagstats ->
+        .map { _refId, bmeta, fasta, fai, gff, tbi, contigs, tmetas, bams, bais, flagstats ->
             def inputs = [
-                prefix    : rmeta.prefix,
-                reference : [id: rmeta.id, display_name: rmeta.fasta_name, order: rmeta.order],
-                annotation: rmeta.has_gff ? [display_name: rmeta.gff_name] : null,
+                prefix    : bmeta.prefix,
+                reference : [id: bmeta.id, display_name: bmeta.fasta_name, order: bmeta.order],
+                annotation: bmeta.has_gff ? [display_name: bmeta.gff_name] : null,
                 tracks    : orderedTracks(tmetas),
                 run       : run,
             ]
-            [rmeta, inputs, fasta, fai, gff, tbi, contigs, bams, bais, flagstats]
+            [bmeta, inputs, fasta, fai, gff, tbi, contigs, bams, bais, flagstats]
         }
 
-    JBROWSE_CONFIG(ch_bundle.map { rmeta, inputs, _fasta, _fai, _gff, _tbi, contigs, _bams, _bais, _flagstats ->
-        [rmeta, inputs, contigs]
+    JBROWSE_CONFIG(ch_bundle.map { bmeta, inputs, _fasta, _fai, _gff, _tbi, contigs, _bams, _bais, _flagstats ->
+        [bmeta, inputs, contigs]
     })
 
     ch_config = JBROWSE_CONFIG.out.config
-        .join(ch_bundle.map { rmeta, _inputs, _fasta, _fai, gff, tbi, _contigs, _bams, _bais, _flagstats -> [rmeta, gff, tbi] })
-        .branch { rmeta, _config, _gff, _tbi ->
-            annotated: rmeta.has_gff
+        .join(ch_bundle.map { bmeta, _inputs, _fasta, _fai, gff, tbi, _contigs, _bams, _bais, _flagstats -> [bmeta, gff, tbi] })
+        .branch { bmeta, _config, _gff, _tbi ->
+            annotated: bmeta.has_gff
             unannotated: true
         }
     JBROWSE_TEXT_INDEX(ch_config.annotated)
     ch_indexed = JBROWSE_TEXT_INDEX.out.index
-        .mix(ch_config.unannotated.map { rmeta, config, _gff, _tbi -> [rmeta, config, []] })
+        .mix(ch_config.unannotated.map { bmeta, config, _gff, _tbi -> [bmeta, config, []] })
 
     // Bundles record upstream tool versions, including the JBrowse CLI that built the index.
     ch_bundle_versions = ch_versions_in
@@ -4293,8 +4488,8 @@ workflow BUILD_BUNDLES {
         .first()
 
     JBROWSE_BUNDLE(
-        ch_bundle.join(ch_indexed).map { rmeta, inputs, fasta, fai, gff, tbi, contigs, bams, bais, flagstats, config, trix ->
-            [rmeta, inputs, fasta, fai, gff, tbi, contigs, config, trix, bams, bais, flagstats]
+        ch_bundle.join(ch_indexed).map { bmeta, inputs, fasta, fai, gff, tbi, contigs, bams, bais, flagstats, config, trix ->
+            [bmeta, inputs, fasta, fai, gff, tbi, contigs, config, trix, bams, bais, flagstats]
         },
         ch_bundle_versions,
         jbrowse_assets
@@ -4302,7 +4497,7 @@ workflow BUILD_BUNDLES {
 
     ch_zip = channel.empty()
     ch_versions = JBROWSE_CONFIG.out.versions.mix(JBROWSE_TEXT_INDEX.out.versions, JBROWSE_BUNDLE.out.versions)
-    if (params.zip) {
+    if (params.zip.toString() == 'true') {
         ZIP_BUNDLE(JBROWSE_BUNDLE.out.bundle)
         ch_zip = ZIP_BUNDLE.out.zip
         ch_versions = ch_versions.mix(ZIP_BUNDLE.out.versions)
@@ -4333,10 +4528,18 @@ include { DUMP_SOFTWARE_VERSIONS } from '../modules/local/dump_software_versions
 workflow QUICKALIGN {
     main:
     def plan = planRun()
-    checkOutdir(plan.references.collect { ref -> ref[0].prefix })
+    checkOutdir(plan.bundles.collect { bmeta -> bmeta.prefix })
 
-    PREPARE_REFERENCES(channel.fromList(plan.references))
-    ALIGN_READS(channel.fromList(plan.groups), PREPARE_REFERENCES.out.fasta, PREPARE_REFERENCES.out.bwa_index)
+    PREPARE_REFERENCES(
+        channel.fromList(plan.references),
+        plan.bundles.findAll { bmeta -> bmeta.needs_bwa }.collect { bmeta -> bmeta.id }
+    )
+    ALIGN_READS(
+        channel.fromList(plan.groups),
+        channel.fromList(plan.assignments),
+        PREPARE_REFERENCES.out.fasta,
+        PREPARE_REFERENCES.out.bwa_index
+    )
 
     // Bundles record upstream tool versions only (their own would be circular).
     ch_upstream_versions = PREPARE_REFERENCES.out.versions.mix(ALIGN_READS.out.versions)
@@ -4345,9 +4548,11 @@ workflow QUICKALIGN {
         PREPARE_REFERENCES.out.assets,
         ALIGN_READS.out.tracks,
         ch_upstream_versions,
-        file("${projectDir}/assets/jbrowse", glob: false)
+        file("${projectDir}/assets/jbrowse", glob: false),
+        plan.bundles,
+        plan.track_order
     )
-    MAPPING_SUMMARY(BUILD_BUNDLES.out.counts.map { rmeta, counts -> counts }.collect())
+    MAPPING_SUMMARY(BUILD_BUNDLES.out.counts.map { _bmeta, counts -> counts }.collect())
 
     DUMP_SOFTWARE_VERSIONS(
         ch_upstream_versions
@@ -4394,7 +4599,11 @@ defaults it to false (Review Focus 4):
 Run: `bash tests/lint.sh && bash tests/pipeline.sh`
 Expected: `check_bundles: OK`, `check_rerun: OK`, `Artifacts: ...`.
 
-Two fallbacks apply if the run does not pass:
+Three fallbacks apply if the run does not pass:
+
+- **`check_rerun` lists recomputed tasks** (not `CACHED`): a process's `val(meta)` picked up assignment-wide data again.
+  Do not loosen the assertion. Re-run both stages with `-dump-hashes` and compare the named task's hash entries to find
+  the input that changed, then move that key back into `bundles`/`track_order`.
 
 - **`check_rerun` fails** because stale `long-reads-ont.*` files remain: Nextflow merged the directory instead of replacing it. Extend `checkOutdir` to reject an existing same-prefix `.jbrowse` too, with the same error text. Replace the `rerun` stage in `tests/pipeline.sh` with an `expect_fail`-style assertion on that message. Re-run.
 - **`check_bundles` fails only on the executable bit:** add `onComplete:` logic in `main.nf` that runs `chmod 755` on `${params.outdir}/jbrowse/*.jbrowse/resolve-local.sh`, then re-run.
@@ -4452,6 +4661,7 @@ expect_fail gff_only      "provide --references <csv>, or --fasta (with optional
 expect_fail sample_name   "--sample_name must start" --input "$FIX/read-groups.tsv" "${REF[@]}" --sample_name 'a b'
 expect_fail sort_memory   "--sort_memory must be" --input "$FIX/read-groups.tsv" "${REF[@]}" --sort_memory lots
 expect_fail max_cpus      "--max_cpus must be an integer >= 2" --input "$FIX/read-groups.tsv" "${REF[@]}" --max_cpus 1
+expect_fail zip_value     "--zip must be true or false" --input "$FIX/read-groups.tsv" "${REF[@]}" --zip yes
 
 # ---- content validation inside tasks ----
 mkdir -p "$RUN/in/seqid" && printf 'chrX\tt\tgene\t1\t10\t.\t+\t.\tID=x\n' > "$RUN/in/seqid/bad.gff3"
@@ -4467,6 +4677,10 @@ expect_fail unequal_pairs "unequal record counts" --input "$RUN/in/unequal/reads
 sheet mates "pairs,illumina,paired,r1.fastq,r2.fastq\n"
 cp "$FIX/mates1/pair.fastq" "$RUN/in/mates/r1.fastq"; sed 's/^@pair\/2/@other\/2/' "$FIX/mates2/pair.fastq" > "$RUN/in/mates/r2.fastq"
 expect_fail bad_mates "incompatible mate identifiers" --input "$RUN/in/mates/reads.csv" "${REF[@]}"
+
+sheet conflict "single,illumina,single,conflict.fastq,\n"
+printf '@r/1 2:N:0:1\nACGT\n+\nIIII\n' > "$RUN/in/conflict/conflict.fastq"
+expect_fail conflict_mates "conflicting mate designators" --input "$RUN/in/conflict/reads.csv" "${REF[@]}"
 
 sheet trunc "cut,illumina,single,cut.fastq.gz,\n"
 head -c 60 "$FIX/interleaved.fastq.gz" > "$RUN/in/trunc/cut.fastq.gz"
@@ -4484,6 +4698,23 @@ if grep -q 'BWAMEM2_INDEX' "$RUN"/ontonly-out/pipeline_info/execution_trace_*.tx
 fi
 [[ -d "$RUN/ontonly-out/jbrowse/refa.jbrowse" ]] || { echo "FAIL ontonly: no bundle" >&2; exit 1; }
 echo "ok   ontonly"
+
+# ---- edge positive: command-line booleans arrive as strings; 'false' must mean false ----
+run_nf cli_flags --input "$RUN/in/ontonly/reads.csv" "${REF[@]}" --zip --save_intermediates false \
+    || { echo "FAIL cli_flags (see $RUN/cli_flags.log)" >&2; exit 1; }
+[[ -f "$RUN/cli_flags-out/jbrowse/refa.jbrowse.zip" && ! -e "$RUN/cli_flags-out/intermediates" ]] \
+    || { echo "FAIL cli_flags: --zip must zip and --save_intermediates false must not publish" >&2; exit 1; }
+echo "ok   cli_flags"
+
+# ---- edge positive: labels that slug to the reserved annotation track ID ----
+sheet reserved "Annotation,nanopore,single,$FIX/nanopore.fastq,\nAnnotation-2,nanopore,single,$FIX/nanopore.fastq,\n"
+run_nf reserved --input "$RUN/in/reserved/reads.csv" "${REF[@]}" || { echo "FAIL reserved (see $RUN/reserved.log)" >&2; exit 1; }
+qa_in_utils "$REPO" "$RUN" python3 -c '
+import json, sys
+ids = [t["trackId"] for t in json.load(open(sys.argv[1]))["tracks"]]
+assert ids == ["annotation", "annotation-2", "annotation-2-2"], ids
+' "$RUN/reserved-out/jbrowse/refa.jbrowse/config.json" || { echo "FAIL reserved: track IDs" >&2; exit 1; }
+echo "ok   reserved"
 
 printf 'PASS %s\n' "$(date -Iseconds)" > "$RUN/RESULTS.txt"
 echo "Artifacts: $RUN"
@@ -4787,6 +5018,8 @@ success. Also state that a handoff must cite the exact `Artifacts:` path each sc
 - **Frozen bundle contract:** the `PORTED` block of `bin/qa_bundle.py` and `assets/jbrowse/*` must not change without a parity decision.
 - **Strict syntax:** the `nextflow lint .` gate applies.
 - **Samplesheet errors** are raised only from the eager functions in `utils_quickalign/main.nf`, never inside channel operators. There are no `for`/`while` loops under strict syntax.
+- **Cache-stable meta maps:** a process's `val(meta)` holds only facts that determine its result. Assignment-wide data (track counts, order, bundle prefix, a read group's other references) lives in `planRun()`'s `assignments`/`bundles`/`track_order`, and only routing and the bundle stage read it. `check_functions.py` pins the key sets, and `check_rerun.py` asserts `CACHED` after an assignment edit.
+- **Boolean params:** command-line values are strings in Nextflow 26.04 (`--zip` arrives as `'true'`, and `--zip false` as the truthy string `'false'`). Test flags with `params.<name>.toString() == 'true'`, never with Groovy truth.
 - **Host rules:** use Docker, write test output to `~/qbk-code/tmp` with `RUN.txt`, and never use `/tmp`.
 
 - [ ] **Step 4: Verify every documented command and param**
@@ -4855,9 +5088,11 @@ git commit -m "docs: README, developer notes, examples and launcher (Claude Opus
 - **Placeholder scan.** Every code step contains its code. Ported code is specified as exact line ranges of a pinned commit, followed by a grep check. The one deliberate edit to that block is the `validate_bundle` → `_validate_bundle_v1` rename.
 - **Type and name consistency:**
   - These meta keys are used identically in `planRun`/`parseReadGroups`/`parseReferences` (Task 4), `PREPARE_REFERENCES` (Task 5), `ALIGN_READS` (Task 6), `BUILD_BUNDLES`/`JBROWSE_BUNDLE` (Task 8) and `qa_build_bundle.build` (Task 7):
-    - read groups: `track_id`, `order`, `read_names`, `references`
-    - per-assignment: `reference`, `prefix`, `n_tracks`
-    - references: `has_gff`, `needs_bwa`, `gff_name`
+    - gmeta (process input): `id`, `track_id`, `label`, `technology`, `layout`, `read_names`
+    - tmeta (process input): gmeta + `id` (`<ref>.<track>`), `reference`
+    - rmeta (process input): `id`, `fasta_name`, `gff_name`, `has_gff`
+    - bmeta (bundle stage only): rmeta + `prefix`, `order`, `n_tracks`, `needs_bwa`; track `order` comes from `track_order`
+  - `check_functions.py` pins the gmeta and rmeta key sets, so a new key cannot drift into a cached process input unnoticed.
   - `annotation: null` in the builder inputs corresponds to `has_gff == false` and to the absence of `inputs/annotation/*`, and the builder rejects any mismatch.
   - Staged names (`inputs/reference/assembly.fasta`, `inputs/alignments/<track>.*`, `inputs/contigs.json`, `inputs/upstream_versions.yml`, `inputs/jbrowse_assets/`) match between `JBROWSE_BUNDLE` (Task 8) and the builder tests (Task 7).
 - **Review Focus.** All five items have tests in their owning tasks (see the section at the top).
