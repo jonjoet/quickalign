@@ -21,6 +21,14 @@ cp -a "$RUN/multi" "$RUN/rerun"
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_bundles.py" "$RUN" | tee "$RUN/check_bundles.log"
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_rerun.py" "$RUN/rerun" | tee "$RUN/check_rerun.log"
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_display.py" "$RUN/multi" | tee "$RUN/check_display.log"
+mkdir -p "$RUN/coverage"
+for bw in "$RUN"/multi/intermediates/display/*/*.bw; do
+    ref=$(basename "$(dirname "$bw")"); track=$(basename "$bw" .bw)
+    qa_in_image "$QA_BIGWIGTOBEDGRAPH_IMAGE" "$REPO" "$RUN" bigWigToBedGraph "$bw" "$RUN/coverage/$ref.$track.bedgraph"
+    qa_in_image "$QA_SAMTOOLS_IMAGE" "$REPO" "$RUN" sh -c \
+        "samtools depth -aa -s '$RUN/multi/intermediates/alignments/$ref/$track.bam' > '$RUN/coverage/$ref.$track.depth'"
+done
+qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_coverage.py" "$RUN/coverage" | tee "$RUN/check_coverage.log"
 
 printf 'PASS %s\n' "$(date -Iseconds)" > "$RUN/RESULTS.txt"
 echo "Artifacts: $RUN"

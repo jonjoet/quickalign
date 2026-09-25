@@ -28,6 +28,8 @@ def main(outdir):
             assert [row[:3] for row in rows] == bed, (ref, track)
             densest = max(int(row[3]) for row in rows)
             assert (densest == 0) == (track in ZERO_MAPPED[ref]), (ref, track, densest)
+            bigwig = root / f"{track}.bw"
+            assert bigwig.read_bytes()[:4] == bytes.fromhex("26fc8f88"), bigwig  # BigWig magic 0x888FFC26, little-endian
             for target in TARGETS:
                 tag = level_tag(target)
                 level = read_level(root / f"{track}.{tag}.level.tsv")

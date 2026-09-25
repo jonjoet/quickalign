@@ -30,3 +30,4 @@ qa_in_utils() { qa_in_image "${QUICKALIGN_UTILS_IMAGE:-localhost/quickalign-util
 
 # Pinned single-tool image used by test scripts that need samtools output.
 QA_SAMTOOLS_IMAGE='quay.io/biocontainers/samtools:1.22.1--h96c455f_0@sha256:23dc2c29f457a448a0d341fb97b2632a2c8004925214cb6420562a5b12adf8a2'
+QA_BIGWIGTOBEDGRAPH_IMAGE='quay.io/biocontainers/ucsc-bigwigtobedgraph:482--h0b57e2e_0@sha256:e9f8df6c78f78f2958175fff4368bdce34fc42de7ba0977c1eb41ab31e9c4464'

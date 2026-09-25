@@ -28,11 +28,11 @@ workflow QUICKALIGN {
     )
 
     def display = displayPolicy()
-    DISPLAY_TRACKS(ALIGN_READS.out.tracks, PREPARE_REFERENCES.out.windows, display.targets)
+    DISPLAY_TRACKS(ALIGN_READS.out.tracks, PREPARE_REFERENCES.out.windows, PREPARE_REFERENCES.out.fai, display.targets)
 
     BUILD_BUNDLES(
         PREPARE_REFERENCES.out.assets,
-        DISPLAY_TRACKS.out.tracks.map { tmeta, bam, bai, flagstat, _levels, _displays, versions -> [tmeta, bam, bai, flagstat, versions] },
+        DISPLAY_TRACKS.out.tracks.map { tmeta, bam, bai, flagstat, _levels, _displays, _bigwig, versions -> [tmeta, bam, bai, flagstat, versions] },
         file("${projectDir}/assets/jbrowse", glob: false),
         plan.bundles,
         plan.track_order
