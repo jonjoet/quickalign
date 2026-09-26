@@ -210,7 +210,7 @@ def test_builds_a_valid_schema_3_bundle(tmp_path):
     by_id = {track["trackId"]: track for track in config["tracks"]}
     assert by_id["reads-one"]["name"] == "reads one (paired) · full"
     assert by_id["reads-one"]["category"] == ["Alignments", "Illumina", "reads one"]
-    assert by_id["reads-one:display-1k"]["name"] == "reads one (paired) · display ≤1k/100 kb"
+    assert by_id["reads-one:display-1k"]["name"] == "reads one (paired) · display ~1k/100 kb"
     assert by_id["reads-one:display-1k"]["adapter"]["bamLocation"]["uri"] == "alignments/display/reads-one.1k.bam"
     assert by_id["long-reads-ont:coverage"]["adapter"]["bigWigLocation"]["uri"] == "coverage/long-reads-ont.bw"
     first, second = manifest["read_groups"]

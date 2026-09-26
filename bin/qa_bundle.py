@@ -414,7 +414,7 @@ def make_config(contigs: dict[str, int], annotation_display: str | None,
             track.full_files[0]))
         for level in track.built:
             jbrowse_tracks.append(_alignments_track(
-                level.display_track_id, f"{track.name} · display ≤{level.tag}/100 kb", category,
+                level.display_track_id, f"{track.name} · display ~{level.tag}/100 kb", category,
                 {**metadata, "displayTarget": level.target, "samplingProbability": level.probability,
                  "samplingSeed": level.seed},
                 level.files[0]))
@@ -534,9 +534,9 @@ alignment track at the first contig (up to 100,000 bases). Every other track is 
 The tracks
 - "Coverage (all read groups)": every read group's full-data coverage, one line each (coverage/<track>.bw).
   Switch it to a log scale with the track menu: Score > Scale type > Log scale.
-- "<label> (<layout>) · display <=N/100 kb": a sampled copy of the alignments with at most about N records in
-  any 100 kb window, so JBrowse can draw it. A sampled read's mate and other alignments are always kept.
-  manifest.json records the sampling probability and seed.
+- "<label> (<layout>) · display ~N/100 kb": a sampled copy of the alignments with about N records in the densest
+  100 kb window, never more than --display_ceiling, so JBrowse can draw it. A sampled read's mate and other
+  alignments are always kept. manifest.json records the sampling probability and seed.
 - "<label> (<layout>) · full": every alignment (alignments/<track>.bam). When its name says dense regions will
   not render, JBrowse cannot draw it in those regions at any zoom; use the display and coverage tracks there.
   The full BAM stays complete for downloads and command-line tools.

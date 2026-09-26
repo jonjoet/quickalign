@@ -267,7 +267,7 @@ at about 3.2–4 million records in view, whatever the zoom. So each read group 
   "dense regions will not render; use a display track". JBrowse shows an error panel in those regions at
   any zoom, and the track's circular-arrow retry icon restores it after you move elsewhere. Other regions
   of the same track work normally. The file stays complete for downloads and command-line tools.
-- **Display** (`<label> (<layout>) · display ≤1M/100 kb`) is a sampled copy that JBrowse can draw. Every
+- **Display** (`<label> (<layout>) · display ~1M/100 kb`) is a sampled copy that JBrowse can draw. Every
   reference is cut into windows: a contig of up to 100 kb is one window, and longer contigs get 110 kb
   windows every 10 kb. The pipeline counts every record overlapping each window. For each value of
   `--display_targets` that the track's densest window exceeds, it keeps each read with probability
