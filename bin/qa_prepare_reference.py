@@ -57,10 +57,25 @@ def read_contigs(path: Path) -> dict[str, int]:
     return contigs
 
 
+def _marks_circular(attributes: str) -> bool:
+    return any(pair.strip() == "Is_circular=true" for pair in attributes.split(";"))
+
+
+def _check_bounds(seqid: str, start: int, end: int, length: int, circular: bool) -> None:
+    """GFF3: a feature crossing the origin of an Is_circular landmark ends at its end position + the length."""
+    if circular:
+        valid = 1 <= start <= length and start <= end and end - start < length
+    else:
+        valid = 1 <= start <= end <= length
+    if not valid:
+        raise ValidationError(f"Annotation coordinates {start}-{end} are outside {seqid}")
+
+
 def normalize_annotation(source: Path, destination: Path, contigs: dict[str, int]) -> None:
     """Write directives followed by stably coordinate-sorted feature rows."""
     directives: list[str] = []
     features: list[tuple[int, int, int, int, str]] = []
+    circular: set[str] = set()
     saw_feature = False
     order = {name: index for index, name in enumerate(contigs)}
     try:
@@ -85,9 +100,9 @@ def normalize_annotation(source: Path, destination: Path, contigs: dict[str, int
                     start, end = int(fields[3]), int(fields[4])
                 except ValueError as exc:
                     raise ValidationError(f"Annotation line {input_index + 1} has invalid coordinates") from exc
-                if start < 1 or end < start or end > contigs[seqid]:
-                    raise ValidationError(f"Annotation coordinates {start}-{end} are outside {seqid}")
                 validate_gff_fields(fields, input_index + 1)
+                if _marks_circular(fields[8]):
+                    circular.add(seqid)
                 features.append((order[seqid], start, end, input_index, "\t".join(fields)))
     except ValidationError:
         raise
@@ -95,6 +110,10 @@ def normalize_annotation(source: Path, destination: Path, contigs: dict[str, int
         raise ValidationError(f"Could not normalize annotation {source.name}: {exc}") from exc
     if not features:
         raise ValidationError("Annotation contains no feature rows before ##FASTA")
+    # Bounds are checked after the whole file is read: the Is_circular landmark may follow its features.
+    names = list(contigs)
+    for index, start, end, _, _ in features:
+        _check_bounds(names[index], start, end, contigs[names[index]], names[index] in circular)
     features.sort(key=lambda row: row[:4])
     destination.parent.mkdir(parents=True, exist_ok=True)
     with destination.open("wt", encoding="utf-8", newline="\n") as output:
