@@ -357,6 +357,12 @@ therefore overwrite each other's bundles without warning. This is what lets a re
 (for example with `-resume` after an assignment edit) update its own bundles. Give each experiment its own
 `--outdir`, or a distinct `--sample_name`.
 
+**Failed runs.** Each reference's bundle is built and published as soon as its own inputs are ready, so when a run
+fails, bundles of references the failure did not touch may already be published. With `--zip`, a bundle directory
+may have been replaced while its `.zip` was not: an older ZIP, or none, can sit beside a new directory. Treat every
+output of a failed run as incomplete: fix the problem and rerun (for example with `-resume`) before using the
+outdir.
+
 ## Parameters
 
 Every parameter defined in `nextflow.config`:
@@ -400,8 +406,8 @@ memory and time, and CPUs except for `process_single`, are multiplied by the att
 
 | Label | CPUs | Memory | Time | Processes |
 |---|---|---|---|---|
-| `process_single` | 1 | 6 GB | 4 h | `PREPARE_REFERENCE`, `SAMTOOLS_FAIDX`, `TABIX_BGZIPTABIX`, `CHECK_READS`, `JBROWSE_CONFIG`, `JBROWSE_TEXT_INDEX`, `ZIP_BUNDLE`, `MAPPING_SUMMARY`, `DUMP_SOFTWARE_VERSIONS` |
-| `process_low` | 2 | 12 GB | 4 h | `SAMTOOLS_FLAGSTAT`, `JBROWSE_BUNDLE` |
+| `process_single` | 1 | 6 GB | 4 h | `PREPARE_REFERENCE`, `SAMTOOLS_FAIDX`, `TABIX_BGZIPTABIX`, `CHECK_READS`, `DISPLAY_WINDOWS`, `UCSC_BEDGRAPHTOBIGWIG`, `JBROWSE_CONFIG`, `JBROWSE_TEXT_INDEX`, `ZIP_BUNDLE`, `MAPPING_SUMMARY`, `DUMP_SOFTWARE_VERSIONS` |
+| `process_low` | 2 | 12 GB | 4 h | `SAMTOOLS_FLAGSTAT`, `SAMTOOLS_DENSITY`, `SAMTOOLS_DISPLAY`, `MOSDEPTH`, `JBROWSE_BUNDLE` |
 | `process_high` | 12 | 72 GB | 16 h | `BWAMEM2_INDEX`, `BWAMEM2_MEM`, `MINIMAP2_ALIGN` |
 
 - **`resourceLimits`.** Every request is clamped to `--max_cpus`, `--max_memory` and `--max_time`. With the defaults
@@ -409,7 +415,7 @@ memory and time, and CPUs except for `process_single`, are multiplied by the att
   your machine.
 - **Retries.** A task killed with exit status 130-145, 104 or 175 (typically out of memory or time) is retried
   once with doubled requests (see the table), still clamped by the ceilings. Other failures stop the run after the running tasks
-  finish.
+  finish; see [Failed runs](#outputs) for what that leaves in the outdir.
 - **Thread split.** Each aligner runs concurrently with `samtools sort` inside one task, so an alignment task needs
   at least 2 CPUs (hence `--max_cpus >= 2`). The split is quickalign 0.1.0's `allocate_threads`: with 2 CPUs the
   aligner gets 1 thread and `samtools sort` no extra workers; otherwise sort gets `max(1, cpus // 3)` workers and
