@@ -168,7 +168,7 @@ and `RESULTS.txt`. The re-runs' traces are `rerun/pipeline_info/execution_trace_
 
 ### `tests/negatives.sh`
 
-Runs `main.nf -profile docker` on invalid inputs. **Proves** 25 cases:
+Runs `main.nf -profile docker` on invalid inputs. **Proves** 26 cases:
 
 - 21 must fail with their specific console message: missing `--input`; `--references` with `--fasta`; `--gff`
   alone; bad `--sample_name`, `--sort_memory` and `--max_cpus`; `--zip yes`; `--publish_dir_mode symlink`; a
@@ -176,10 +176,12 @@ Runs `main.nf -profile docker` on invalid inputs. **Proves** 25 cases:
   seqid missing from the FASTA; a duplicate FASTA contig; paired files with unequal record counts; incompatible
   mate names; conflicting mate designators in a single-end header; a truncated `.fastq.gz`; and an outdir holding
   a foreign bundle.
-- 4 edge positives must succeed: a Nanopore-only run builds no BWA index (`ontonly`); a contig named
-  `chr1:alt{1}` gets its records counted, because counting never builds a region string (`colon_contig`); `--zip` with
-  `--save_intermediates false` zips and publishes no intermediates (`cli_flags`); labels `Annotation` and
-  `Annotation-2` get the track IDs `annotation-2` and `annotation-2-2` (`reserved`).
+- 5 edge positives must succeed: a Nanopore-only run builds no BWA index (`ontonly`); a contig named
+  `chr1:alt{1}` gets its records counted, because counting never builds a region string (`colon_contig`); labels
+  `rep` and `rep.1` with `--display_targets 1200000,2000000` get four distinct level records (`rep.1200k`,
+  `rep.2M`, `rep.1.1200k`, `rep.1.2M`) and a bundle, because level tags never contain a dot (`tag_collision`);
+  `--zip` with `--save_intermediates false` zips and publishes no intermediates (`cli_flags`); labels `Annotation`
+  and `Annotation-2` get the track IDs `annotation-2` and `annotation-2-2` (`reserved`).
 
 **Artifacts:** `<stamp>-negatives-<pid>/` with `RUN.txt`, one `<case>.log` and `<case>-out/` per case, the
 generated inputs under `in/`, `work/` and `RESULTS.txt`.

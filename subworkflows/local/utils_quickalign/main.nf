@@ -76,14 +76,12 @@ def displayPolicy() {
     ]
 }
 
-// Display level tag for file names and track IDs; qa_common.level_tag must agree (tests/functions.sh).
+// Display level tag for file names and track IDs (1000000 -> 1M, 2500000 -> 2500k, 500000 -> 500k, 40 -> 40).
+// A tag never contains a dot, so "<track_id>.<tag>" names stay unique when track IDs contain dots.
+// qa_common.level_tag must agree (tests/functions.sh).
 def levelTag(Long target) {
     if (target % 1000000 == 0) {
         return "${target.intdiv(1000000)}M".toString()
-    }
-    if (target >= 1000000 && target % 100000 == 0) {
-        def tenths = target.intdiv(100000)
-        return "${tenths.intdiv(10)}.${tenths % 10}M".toString()
     }
     if (target % 1000 == 0) {
         return "${target.intdiv(1000)}k".toString()

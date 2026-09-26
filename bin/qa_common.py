@@ -33,15 +33,13 @@ def safe_id(value: str, *, default: str = "track") -> str:
 
 
 def level_tag(target: int) -> str:
-    """Display level tag for file names and track IDs (1000000 -> 1M, 2500000 -> 2.5M, 500000 -> 500k, 40 -> 40).
+    """Display level tag for file names and track IDs (1000000 -> 1M, 2500000 -> 2500k, 500000 -> 500k, 40 -> 40).
 
-    subworkflows/local/utils_quickalign levelTag() must agree; tests/functions.sh checks it.
+    A tag never contains a dot, so "<track_id>.<tag>" splits at its last dot and names stay unique even when
+    track IDs contain dots. subworkflows/local/utils_quickalign levelTag() must agree; tests/functions.sh checks it.
     """
     if target % 1_000_000 == 0:
         return f"{target // 1_000_000}M"
-    if target >= 1_000_000 and target % 100_000 == 0:
-        tenths = target // 100_000
-        return f"{tenths // 10}.{tenths % 10}M"
     if target % 1000 == 0:
         return f"{target // 1000}k"
     return str(target)

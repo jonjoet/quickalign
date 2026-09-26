@@ -25,8 +25,8 @@ def test_track_ids_never_allocate_the_annotation_track_id():
 
 @pytest.mark.parametrize("target, tag", [
     (1, "1"), (40, "40"), (999, "999"), (1000, "1k"), (1500, "1500"), (500_000, "500k"),
-    (1_000_000, "1M"), (1_100_000, "1.1M"), (2_500_000, "2.5M"), (12_300_000, "12.3M"),
-    (1_250_000, "1250k"), (999_999_999_999, "999999999999"),
+    (1_000_000, "1M"), (1_100_000, "1100k"), (1_200_000, "1200k"), (2_500_000, "2500k"), (12_300_000, "12300k"),
+    (1_250_000, "1250k"), (2_000_000, "2M"), (999_999_999_999, "999999999999"),
 ])
 def test_level_tag(target, tag):
     assert level_tag(target) == tag
@@ -36,6 +36,19 @@ def test_level_tags_are_one_to_one():
     targets = list(range(1, 3000)) + [n * 1000 for n in range(1, 5000)] + [n * 100_000 for n in range(1, 500)]
     tags = [level_tag(t) for t in set(targets)]
     assert len(tags) == len(set(tags))
+
+
+def test_level_tags_never_contain_a_dot():
+    # "<track>.<tag>" names split at the last dot only if no tag has one (review finding 1).
+    targets = list(range(1, 3000)) + [n * 1000 for n in range(1, 5000)] + [n * 100_000 for n in range(1, 500)]
+    assert [level_tag(t) for t in targets if "." in level_tag(t)] == []
+
+
+def test_track_and_tag_file_names_are_unique():
+    # Track IDs may contain dots: "rep" at 1200000 and "rep.1" at 2000000 must not share a file name.
+    pairs = [(track, target) for track in ["rep", "rep.1", "a.1k", "a"] for target in [1000, 1_200_000, 2_000_000, 2_500_000]]
+    names = [f"{track}.{level_tag(target)}" for track, target in pairs]
+    assert len(names) == len(set(names)), sorted(names)
 
 
 def test_window_constants():

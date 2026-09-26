@@ -86,6 +86,16 @@ awk -F'\t' '$1 == "chr1:alt{1}" && $4 > 0 { ok = 1 } END { exit !ok }' \
     || { echo "FAIL colon_contig: no records counted on chr1:alt{1}" >&2; exit 1; }
 echo "ok   colon_contig"
 
+# ---- edge positive: dotted labels never share a display file name ("rep" at 1200000 and "rep.1" at 2000000) ----
+sheet tagcoll "rep,nanopore,single,$FIX/nanopore.fastq,\nrep.1,nanopore,single,$FIX/nanopore.fastq,\n"
+run_nf tag_collision --input "$RUN/in/tagcoll/reads.csv" "${REF[@]}" --display_targets 1200000,2000000 \
+    --save_intermediates true || { echo "FAIL tag_collision (see $RUN/tag_collision.log)" >&2; exit 1; }
+levels="$(cd "$RUN/tag_collision-out/intermediates/display/refa" && ls -1 -- *.level.tsv | sort | tr '\n' ' ')"
+[[ "$levels" == "rep.1.1200k.level.tsv rep.1.2M.level.tsv rep.1200k.level.tsv rep.2M.level.tsv " ]] \
+    || { echo "FAIL tag_collision: level records are '$levels'" >&2; exit 1; }
+[[ -d "$RUN/tag_collision-out/jbrowse/refa.jbrowse" ]] || { echo "FAIL tag_collision: no bundle" >&2; exit 1; }
+echo "ok   tag_collision"
+
 # ---- edge positive: command-line booleans arrive as strings; 'false' must mean false ----
 run_nf cli_flags --input "$RUN/in/ontonly/reads.csv" "${REF[@]}" --zip --save_intermediates false \
     || { echo "FAIL cli_flags (see $RUN/cli_flags.log)" >&2; exit 1; }
