@@ -62,7 +62,7 @@ Runs `nextflow lint .` from the repository root. **Proves** every `.nf` and `.co
 
 ### `tests/unit/run_unit.sh [pytest targets]`
 
-Runs pytest (default target `tests/unit`, 151 tests) in `localhost/quickalign-utils:0.1.0` as the calling user.
+Runs pytest (default target `tests/unit`, 156 tests) in `localhost/quickalign-utils:0.1.0` as the calling user.
 **Proves** the `bin/` scripts: shared helpers, the track-ID rule and display level tags (`test_common.py`), density
 windows at the 100 kb boundaries (`test_windows.py`), the one-pass window counter against a brute-force count
 (window edges, every flag, reference spans, the long-CIGAR placeholder), its fail-closed BAM reading and the
