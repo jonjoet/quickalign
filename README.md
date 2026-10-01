@@ -44,7 +44,7 @@ the utility image, which is built locally and so has a tag but no digest:
 
 | Image | Tools | Steps |
 |---|---|---|
-| `quay.io/biocontainers/samtools:1.22.1--h96c455f_0` | samtools 1.22.1 | `SAMTOOLS_FAIDX`, `SAMTOOLS_FLAGSTAT`, `SAMTOOLS_DENSITY`, `SAMTOOLS_DISPLAY` |
+| `quay.io/biocontainers/samtools:1.22.1--h96c455f_0` | samtools 1.22.1 | `SAMTOOLS_FAIDX`, `SAMTOOLS_FLAGSTAT`, `SAMTOOLS_DISPLAY` |
 | `quay.io/biocontainers/htslib:1.22.1--h566b1c6_0` | bgzip, tabix 1.22.1 | `TABIX_BGZIPTABIX` |
 | `quay.io/biocontainers/bwa-mem2:2.3--he70b90d_0` | bwa-mem2 2.3 | `BWAMEM2_INDEX` |
 | `quay.io/biocontainers/mulled-v2-e5d375990341c5aef3c9aff74f96f66f65375ef6:8f3ad900103a4eb7fde71bb8b4841b1f18683f3f-0` | bwa-mem2 2.3 + samtools 1.22.1 | `BWAMEM2_MEM` (bwa-mem2 piped into `samtools sort`) |
@@ -52,7 +52,7 @@ the utility image, which is built locally and so has a tag but no digest:
 | `quay.io/biocontainers/mosdepth:0.3.14--h87be163_2` | mosdepth 0.3.14 | `MOSDEPTH` |
 | `quay.io/biocontainers/ucsc-bedgraphtobigwig:482--hdc0a859_0` | bedGraphToBigWig 482 | `UCSC_BEDGRAPHTOBIGWIG` |
 | `quay.io/biocontainers/jbrowse2:4.3.0--hdfd78af_0` | JBrowse CLI 4.3.0 | `JBROWSE_TEXT_INDEX` |
-| `localhost/quickalign-utils:0.1.0` (local build) | Python 3.12.12 | `PREPARE_REFERENCE`, `DISPLAY_WINDOWS`, `CHECK_READS`, `JBROWSE_CONFIG`, `JBROWSE_BUNDLE`, `ZIP_BUNDLE`, `MAPPING_SUMMARY`, `DUMP_SOFTWARE_VERSIONS` |
+| `localhost/quickalign-utils:0.1.0` (local build) | Python 3.12.12 | `PREPARE_REFERENCE`, `DISPLAY_WINDOWS`, `WINDOW_COUNTS`, `DISPLAY_LEVEL`, `CHECK_READS`, `JBROWSE_CONFIG`, `JBROWSE_BUNDLE`, `ZIP_BUNDLE`, `MAPPING_SUMMARY`, `DUMP_SOFTWARE_VERSIONS` |
 
 The digests of the BioContainers are in each module's `container` line under `modules/local/`. Each module runs one
 tool from one image. Mulled images are used only where an aligner's SAM stream is piped straight into
@@ -269,7 +269,10 @@ at about 3.2–4 million records in view, whatever the zoom. So each read group 
   of the same track work normally. The file stays complete for downloads and command-line tools.
 - **Display** (`<label> (<layout>) · display ~1M/100 kb`) is a sampled copy that JBrowse can draw. Every
   reference is cut into windows: a contig of up to 100 kb is one window, and longer contigs get 110 kb
-  windows every 10 kb. The pipeline counts every record overlapping each window. For each value of
+  windows every 10 kb. The pipeline counts every record overlapping each window, whatever its flags and
+  including unmapped mates placed beside their mapped mate: the records `samtools view -c` returns for the
+  window, which are the records JBrowse decodes. It does this in one pass over the coordinate-sorted BAM
+  (`WINDOW_COUNTS`, `bin/qa_window_counts.py`), and counts each display BAM the same way. For each value of
   `--display_targets` that the track's densest window exceeds, it keeps each read with probability
   `target / densest` (`samtools view --subsample-seed`), so the densest window holds about `target` records.
   - Selection hashes the read name, so a kept read keeps its mate and its other alignments.
@@ -316,7 +319,8 @@ Alignments, window counts and coverage are reused.
 intermediates are published as `intermediates/references/<reference id>/` (prepared FASTA, `.fai`,
 `contigs.json`, sorted GFF, bgzipped GFF and `.tbi`, and `bwamem2/`), `intermediates/alignments/<reference id>/`
 (`<track>.bam`, `.bam.bai` and `.flagstat.txt`) and `intermediates/read_checks/<track>.reads.json`.
-`intermediates/display/<reference id>/` holds `<track>.windows.tsv`, `<track>.<tag>.level.tsv`,
+`intermediates/display/<reference id>/` holds `<track>.windows.tsv` (contig, start, end and record count per
+window), `<track>.<tag>.level.tsv`,
 `display/<track>.<tag>.bam(.bai)`, the mosdepth outputs and `<track>.bw`.
 `intermediates/references/<reference id>/<reference id>.windows.bed` holds the windows.
 
@@ -406,8 +410,8 @@ memory and time, and CPUs except for `process_single`, are multiplied by the att
 
 | Label | CPUs | Memory | Time | Processes |
 |---|---|---|---|---|
-| `process_single` | 1 | 6 GB | 4 h | `PREPARE_REFERENCE`, `SAMTOOLS_FAIDX`, `TABIX_BGZIPTABIX`, `CHECK_READS`, `DISPLAY_WINDOWS`, `UCSC_BEDGRAPHTOBIGWIG`, `JBROWSE_CONFIG`, `JBROWSE_TEXT_INDEX`, `ZIP_BUNDLE`, `MAPPING_SUMMARY`, `DUMP_SOFTWARE_VERSIONS` |
-| `process_low` | 2 | 12 GB | 4 h | `SAMTOOLS_FLAGSTAT`, `SAMTOOLS_DENSITY`, `SAMTOOLS_DISPLAY`, `MOSDEPTH`, `JBROWSE_BUNDLE` |
+| `process_single` | 1 | 6 GB | 4 h | `PREPARE_REFERENCE`, `SAMTOOLS_FAIDX`, `TABIX_BGZIPTABIX`, `CHECK_READS`, `DISPLAY_WINDOWS`, `WINDOW_COUNTS`, `DISPLAY_LEVEL`, `UCSC_BEDGRAPHTOBIGWIG`, `JBROWSE_CONFIG`, `JBROWSE_TEXT_INDEX`, `ZIP_BUNDLE`, `MAPPING_SUMMARY`, `DUMP_SOFTWARE_VERSIONS` |
+| `process_low` | 2 | 12 GB | 4 h | `SAMTOOLS_FLAGSTAT`, `SAMTOOLS_DISPLAY`, `MOSDEPTH`, `JBROWSE_BUNDLE` |
 | `process_high` | 12 | 72 GB | 16 h | `BWAMEM2_INDEX`, `BWAMEM2_MEM`, `MINIMAP2_ALIGN` |
 
 - **`resourceLimits`.** Every request is clamped to `--max_cpus`, `--max_memory` and `--max_time`. With the defaults

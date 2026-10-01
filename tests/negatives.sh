@@ -75,7 +75,7 @@ fi
 [[ -d "$RUN/ontonly-out/jbrowse/refa.jbrowse" ]] || { echo "FAIL ontonly: no bundle" >&2; exit 1; }
 echo "ok   ontonly"
 
-# ---- edge positive: contig names with ':' and braces never reach a region string (bedcov over a BED) ----
+# ---- edge positive: contig names with ':' and braces never reach a region string (window counts over a BED) ----
 mkdir -p "$RUN/in/colon"
 sed 's/^>chr1$/>chr1:alt{1}/' "$FIX/refA.fasta" > "$RUN/in/colon/colon.fasta"
 grep -q '^>chr1:alt{1}$' "$RUN/in/colon/colon.fasta" || { echo "FAIL colon_contig: fixture rename" >&2; exit 1; }

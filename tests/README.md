@@ -52,7 +52,7 @@ The full verification runs these in order:
 
 ```bash
 bash tests/lint.sh && bash tests/unit/run_unit.sh && bash tests/functions.sh && bash tests/sampling.sh && \
-bash tests/pipeline.sh && bash tests/negatives.sh && bash tests/extreme.sh
+bash tests/window_counts.sh && bash tests/pipeline.sh && bash tests/negatives.sh && bash tests/extreme.sh
 ```
 
 ### `tests/lint.sh`
@@ -62,9 +62,11 @@ Runs `nextflow lint .` from the repository root. **Proves** every `.nf` and `.co
 
 ### `tests/unit/run_unit.sh [pytest targets]`
 
-Runs pytest (default target `tests/unit`, 120 tests) in `localhost/quickalign-utils:0.1.0` as the calling user.
+Runs pytest (default target `tests/unit`, 151 tests) in `localhost/quickalign-utils:0.1.0` as the calling user.
 **Proves** the `bin/` scripts: shared helpers, the track-ID rule and display level tags (`test_common.py`), density
-windows at the 100 kb boundaries (`test_windows.py`), reference preparation (`test_prepare_reference.py`), the
+windows at the 100 kb boundaries (`test_windows.py`), the one-pass window counter against a brute-force count
+(window edges, every flag, reference spans, the long-CIGAR placeholder), its fail-closed BAM reading and the
+display level record and ceiling message (`test_window_counts.py`), reference preparation (`test_prepare_reference.py`), the
 fail-closed FASTQ and mate-pairing check (`test_check_reads.py`), the schema-3 bundle builder, level records,
 config and manifest shape, the default-track and too-dense naming rules, and validator tamper detection
 (`test_build_bundle.py`), ZIP and mapping summary
@@ -123,6 +125,15 @@ levels are nested. This is the behaviour the display tracks rely on.
 **Artifacts:** `<stamp>-sampling-<pid>/` with `RUN.txt`, `source.sam`, `source.bam`, `p*.bam`, `*.tsv`,
 `check_sampling.log` and `RESULTS.txt`.
 
+### `tests/window_counts.sh`
+
+Writes a synthetic SAM on three contigs (one named `chr1:alt{1}`) with every flag class, placed and unplaced
+unmapped records, a CIGAR with reference length 0, D/N ops and a 65,536-op CIGAR, then sorts and indexes it in
+the pinned samtools 1.22.1 image. **Proves** (`check_window_counts.py`) that `qa_window_counts.py`'s count for
+every window equals `samtools view -c -L <that window>`, and its total equals `samtools view -c`. Takes seconds.
+**Artifacts:** `<stamp>-window-counts-<pid>/` with `RUN.txt`, `reads.sam`, `reads.bam(.bai)`, `windows.bed`,
+`expected.tsv`, `total.txt`, `check_window_counts.log` and `RESULTS.txt`.
+
 ### `tests/pipeline.sh`
 
 The capstone. In one run directory it runs:
@@ -149,7 +160,7 @@ The capstone. In one run directory it runs:
   track; and a relocated annotated and unannotated bundle resolves every location, including the overlay's nested
   BigWig locations, with `resolve-local.sh` from a path containing shell metacharacters.
 - `check_rerun.py`: no stale track remains in the re-run's bundles or ZIPs; the trace shows every preparation,
-  indexing, read-check, alignment, flagstat, window, density, display and coverage task `CACHED`; only refA's
+  indexing, read-check, alignment, flagstat, window, window-count, display, display-level and coverage task `CACHED`; only refA's
   `JBROWSE_CONFIG`, whose track list changed, re-runs; and refB's and refC's `JBROWSE_BUNDLE` and `ZIP_BUNDLE`
   stay `CACHED` (#1 M2).
 - `check_retarget.py`: after the targets edit, every task up to and including the target-1 display levels is

@@ -40,7 +40,8 @@ COVERAGE_SEMANTICS = (
     "(flag 1796); counts supplementary records; counts overlapping mates of a pair once; does not count deletions "
     "(equals samtools depth -a -s)"
 )
-DENSITY_COUNT = "records overlapping the window, every flag (samtools bedcov -c -g 0x704)"
+DENSITY_COUNT = ("records overlapping the window, every flag, including placed unmapped records "
+                 "(one-pass BAM scan; equals samtools view -c over the window)")
 SAMPLING_METHOD = (
     "samtools view --subsample-seed SEED --subsample P, with P = target / densest window count: selection hashes the "
     "read name, so every record of a template is kept or dropped together, and levels sampled with one seed are nested"
@@ -204,7 +205,7 @@ class Window:
 
 @dataclass(frozen=True)
 class DisplayLevel:
-    """One --display_targets value for one track, as SAMTOOLS_DISPLAY recorded it."""
+    """One --display_targets value for one track, as SAMTOOLS_DISPLAY and DISPLAY_LEVEL recorded it."""
     track_id: str
     target: int
     status: str                      # "built" or "not_needed"
@@ -313,7 +314,7 @@ def _check_level(level: DisplayLevel) -> None:
 
 
 def parse_level(text: str) -> DisplayLevel:
-    """Parse a SAMTOOLS_DISPLAY level record (key<TAB>value lines)."""
+    """Parse a DISPLAY_LEVEL level record (key<TAB>value lines)."""
     fields: dict[str, str] = {}
     for line in text.splitlines():
         key, sep, value = line.partition("\t")

@@ -48,7 +48,7 @@ TRIX_ADAPTER = {
 
 
 def level_text(track_id, target, densest, *, ceiling=2_500_000, seed=42):
-    """A level record exactly as SAMTOOLS_DISPLAY writes it; a built level keeps `target` records."""
+    """A level record exactly as DISPLAY_LEVEL writes it; a built level keeps `target` records."""
     lines = [f"track_id\t{track_id}", f"target\t{target}", f"ceiling\t{ceiling}", f"seed\t{seed}",
              "source_contig\tctg", "source_start\t0", "source_end\t4", f"source_count\t{densest}"]
     if densest <= target:
