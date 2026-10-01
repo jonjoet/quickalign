@@ -203,7 +203,9 @@ Content validation is ported from quickalign 0.1.0 and runs in tasks:
 
 - FASTA: no empty, duplicate or headerless records, no empty sequences, and every contig `<= 2^29` bp.
 - GFF (when given): exactly 9 columns, seqid present in the FASTA, `1 <= start <= end <= contig length`, and valid
-  score/strand/phase. Directives before the first feature are kept, `##FASTA` and everything after it is dropped,
+  score/strand/phase. On a contig with an `Is_circular=true` row (the GFF3 landmark), a feature that crosses the
+  origin ends at its end position + the contig length, as the GFF3 spec requires: `1 <= start <= contig length`,
+  `start <= end` and `end - start < contig length`. Directives before the first feature are kept, `##FASTA` and everything after it is dropped,
   and rows are stably sorted by (FASTA contig order, start, end, input order).
 - FASTQ: every record is well formed (`@` header with a non-empty id, `+` separator, equal sequence and quality
   lengths); blank lines are allowed only at EOF; truncated input is fatal. Every header, single-end included, must

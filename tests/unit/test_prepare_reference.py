@@ -84,6 +84,34 @@ def test_annotation_rejects_bad_rows(tmp_path, row, message):
         prep.normalize_annotation(source, tmp_path / "o.gff3", {"chr1": 10})
 
 
+def test_annotation_accepts_origin_spanning_feature_on_circular_landmark(tmp_path):
+    # GFF3 spec, "Circular Genomes": end = end position + landmark length. The landmark may follow its features.
+    source = _write(tmp_path / "a.gff3", (
+        "p1\ts\tCDS\t8\t12\t.\t+\t0\tID=wrap\n"
+        "p1\ts\tregion\t1\t10\t.\t+\t.\tID=p1;Is_circular=true\n"
+    ))
+    out = tmp_path / "out.gff3"
+    prep.normalize_annotation(source, out, {"p1": 10})
+    assert out.read_text().splitlines() == [
+        "p1\ts\tregion\t1\t10\t.\t+\t.\tID=p1;Is_circular=true",
+        "p1\ts\tCDS\t8\t12\t.\t+\t0\tID=wrap",
+    ]
+
+
+@pytest.mark.parametrize("row", [
+    "p1\ts\tCDS\t11\t12\t.\t+\t.\tID=a",   # start past the end of the landmark
+    "p1\ts\tCDS\t8\t18\t.\t+\t.\tID=a",    # longer than the circle
+    "p1\ts\tCDS\t8\t7\t.\t+\t.\tID=a",     # end before start
+    "p2\ts\tCDS\t8\t12\t.\t+\t.\tID=a",    # p2 is not marked Is_circular
+])
+def test_annotation_circular_bounds_still_enforced(tmp_path, row):
+    source = _write(tmp_path / "a.gff3", (
+        "p1\ts\tregion\t1\t10\t.\t+\t.\tID=p1;Is_circular=true\n" + row + "\n"
+    ))
+    with pytest.raises(ValidationError, match="are outside p"):
+        prep.normalize_annotation(source, tmp_path / "o.gff3", {"p1": 10, "p2": 10})
+
+
 def test_annotation_without_features_is_rejected(tmp_path):
     source = _write(tmp_path / "a.gff3", "##gff-version 3\n##FASTA\n>chr1\nAC\n")
     with pytest.raises(ValidationError, match="no feature rows"):
