@@ -3,7 +3,7 @@
 
 A contig of at most WINDOW_BP is one window. A longer contig gets WINDOW_BP + WINDOW_STEP_BP windows every
 WINDOW_STEP_BP, clipped at its end, so every WINDOW_BP view lies inside one window and a window's count never
-undercounts a view. SAMTOOLS_DENSITY and SAMTOOLS_DISPLAY count records over these windows.
+undercounts a view. WINDOW_COUNTS and DISPLAY_LEVEL count records over these windows (bin/qa_window_counts.py).
 """
 from __future__ import annotations
 

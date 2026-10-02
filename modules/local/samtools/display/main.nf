@@ -5,11 +5,12 @@ process SAMTOOLS_DISPLAY {
 
     input:
     // meta = tmeta + [target: Long, tag: levelTag(target)]; the seed and ceiling come from task.ext.
-    tuple val(meta), path(bam), path(bai), path(windows, stageAs: 'input/windows.bed'), path(counts, stageAs: 'input/windows.tsv')
+    tuple val(meta), path(bam), path(bai), path(counts, stageAs: 'input/windows.tsv')
 
     output:
-    tuple val(meta), path("${meta.track_id}.${meta.tag}.level.tsv"), path('display/*', arity: '0..*'), emit: level
-    tuple val(meta), path('versions.yml'),                                                              emit: versions
+    // A partial level record; DISPLAY_LEVEL counts the display BAM, checks the ceiling and completes it.
+    tuple val(meta), path("${meta.track_id}.${meta.tag}.sampled.tsv"), path('display/*', arity: '0..*'), emit: sampled
+    tuple val(meta), path('versions.yml'),                                                                emit: versions
 
     script:
     def threads = Math.max(0, (task.cpus as int) - 1)
@@ -34,19 +35,9 @@ process SAMTOOLS_DISPLAY {
         # levels sampled with one seed are nested (tests/sampling.sh).
         samtools view -@ ${threads} --subsample-seed ${task.ext.seed} --subsample "\$p" -b -o "\$out" ${bam}
         samtools index "\$out" "\$out.bai"
-        samtools bedcov -c -g 0x704 input/windows.bed "\$out" | cut -f1-3,5 > display.windows.tsv
-        IFS=\$'\\t' read -r d_contig d_start d_end d_count <<< "\$(densest display.windows.tsv)"
-        if [ "\$d_count" -gt ${task.ext.ceiling} ]; then
-            echo "quickalign: display level ${meta.tag} of ${meta.track_id} (reference ${meta.reference}) has \$d_count records in \$d_contig:\$((d_start + 1))-\$d_end, above --display_ceiling ${task.ext.ceiling}; lower --display_targets" >&2
-            exit 1
-        fi
-        {
-            printf 'status\\tbuilt\\nprobability\\t%s\\ndisplay_records\\t%s\\n' "\$p" "\$(samtools view -c "\$out")"
-            printf 'display_contig\\t%s\\ndisplay_start\\t%s\\ndisplay_end\\t%s\\ndisplay_count\\t%s\\n' \\
-                "\$d_contig" "\$d_start" "\$d_end" "\$d_count"
-        } >> level.tmp
+        printf 'status\\tbuilt\\nprobability\\t%s\\n' "\$p" >> level.tmp
     fi
-    mv level.tmp ${prefix}.level.tsv
+    mv level.tmp ${prefix}.sampled.tsv
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

@@ -13,6 +13,9 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
 - `docs/superpowers/plans/2026-09-25-display-density.md` holds issue #2's design (display tracks, coverage,
   manifest schema 3, #1 M1/M2) and the evidence behind its thresholds. It supersedes the 2026-09-24 plan's bundle
   contract. Do not edit it either.
+- `docs/superpowers/plans/2026-10-01-window-counts.md` holds issue #12's design: one-pass window counts
+  (`WINDOW_COUNTS`, `DISPLAY_LEVEL`, `bin/qa_window_counts.py`) replace `samtools bedcov`. It supersedes the
+  2026-09-25 plan's counting method and rule (placed unmapped records now count).
 
 ## Conventions (nf-core shape, as in cc_gcev)
 - One process per `modules/local/<tool>/main.nf` (UPPER_SNAKE_CASE). `subworkflows/local/{prepare_references,
@@ -80,7 +83,7 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
 ## Cache-stable meta maps
 - A process's `val(meta)` holds only facts that determine its result (Nextflow hashes every input value):
   gmeta `{id, track_id, label, technology, layout, read_names}`, rmeta `{id, fasta_name, gff_name, has_gff}`,
-  tmeta = gmeta + `{id: "<ref>.<track>", reference}`, lmeta = tmeta + `{target, tag}` (SAMTOOLS_DISPLAY only).
+  tmeta = gmeta + `{id: "<ref>.<track>", reference}`, lmeta = tmeta + `{target, tag}` (SAMTOOLS_DISPLAY and DISPLAY_LEVEL only).
   The display seed and ceiling reach tasks through `task.ext`, never meta.
 - Assignment-wide data (track counts, samplesheet order, bundle prefix, a read group's other references, the BWA
   decision) lives in `planRun()`'s `assignments` / `bundles` / `track_order`. Only routing and the bundle stage
@@ -105,6 +108,6 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
 
 ## Verify
 `bash tests/lint.sh && bash tests/unit/run_unit.sh && bash tests/functions.sh && bash tests/sampling.sh &&
-bash tests/pipeline.sh && bash tests/negatives.sh && bash tests/extreme.sh`. Build the images first:
-`docker build -t localhost/quickalign-utils:0.1.0 containers/quickalign-utils` and
+bash tests/window_counts.sh && bash tests/pipeline.sh && bash tests/negatives.sh && bash tests/extreme.sh`.
+Build the images first: `docker build -t localhost/quickalign-utils:0.1.0 containers/quickalign-utils` and
 `docker build -t localhost/quickalign-browser-test:4.3.0 containers/quickalign-browser-test`.
