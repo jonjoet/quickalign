@@ -34,14 +34,16 @@ def record(*, chrom='chr:1', pos=10, ref='A', alts='C', qual='0', filt='PASS',
     return '\t'.join(map(str, [chrom, pos, '.', ref, alts, qual, filt, info, fmt, sample])) + '\n'
 
 
-def derive(tmp_path, records='', *, header=HEADER, stderr='', policy=None, sample='safe-track'):
-    (tmp_path / 'assembly.fasta').write_text('>chr:1\n' + 'A' * 100 + '\n>second\n' + 'C' * 20 + '\n')
+def derive(tmp_path, records='', *, header=HEADER, stderr='', policy=None, sample='safe-track', fasta=None):
+    (tmp_path / 'assembly.fasta').write_text(fasta if fasta is not None else '>chr:1\n' + 'A' * 100 + '\n>second\n' + 'C' * 20 + '\n')
     (tmp_path / 'native.vcf').write_text(header + records)
     (tmp_path / 'native.stderr.log').write_text(stderr)
     before = sha256(tmp_path / 'native.vcf')
-    counts = summarize(tmp_path / 'native.vcf', tmp_path / 'native.stderr.log', tmp_path / 'assembly.fasta',
-        sample, DERIVED if policy is None else policy, tmp_path / 'derived')
-    assert sha256(tmp_path / 'native.vcf') == before
+    try:
+        counts = summarize(tmp_path / 'native.vcf', tmp_path / 'native.stderr.log', tmp_path / 'assembly.fasta',
+            sample, DERIVED if policy is None else policy, tmp_path / 'derived')
+    finally:
+        assert sha256(tmp_path / 'native.vcf') == before
     with gzip.open(tmp_path / 'derived/alleles.tsv.gz', 'rt') as handle:
         lines = [line.rstrip('\n').split('\t') for line in handle]
     rows = [dict(zip(lines[0], row)) for row in lines[1:]]
@@ -83,13 +85,21 @@ def test_complex_and_nonparsimonious_identity(tmp_path, ref, alts):
     assert [r['source_alt'] for r in rows] == [str(i) for i in range(1, n + 1)]
 
 
-@pytest.mark.parametrize('dp,ao,fraction,passes', [(20, 1, '0.05', True), (21, 1, '0.05', False),
+@pytest.mark.parametrize('dp,ao,fraction,passes', [(100, 7, '0.07', True), (20, 1, '0.05', True), (21, 1, '0.05', False),
     (3, 1, '0.333333333333', True), (1000000000001, 1, '0.000000000001', False),
     (1000000000000, 1, '0.000000000001', True)])
 def test_exact_fraction_cutoffs(tmp_path, dp, ao, fraction, passes):
     _, rows, _ = derive(tmp_path, record(info=f'SAF={ao};SAR=0', sample=f'0/1:{dp}:0:{ao}'),
         policy=dict(DERIVED, min_depth=1, min_alt_count=1, min_alt_fraction=fraction))
     assert rows[0]['accepted'] == str(passes).lower()
+
+
+def test_zero_alt_with_positive_depth(tmp_path):
+    counts, rows, accepted = derive(tmp_path, record(info='SAF=0;SAR=0', sample='./.:100:100:0'))
+    assert counts == dict(native_records=1, native_alts=1, accepted_alts=0)
+    assert rows[0]['observed_alt_fraction'] == '0'
+    assert rows[0]['reasons'] == 'alt_count;alt_fraction'
+    assert accepted == []
 
 
 def test_zero_depth_and_deterministic_reasons(tmp_path):
@@ -124,20 +134,46 @@ def test_bad_header_fails_even_without_records(tmp_path, header):
         derive(tmp_path, header=header)
 
 
-@pytest.mark.parametrize('change', [
-    dict(info='SAF=4;SAR=2'), dict(info='SAF=3;SAR=2,0'), dict(info='SAF=3'),
-    dict(info='SAF=3;SAR=2;SAF=3'), dict(info='SAF=-3;SAR=8'), dict(info='SAF=3.0;SAR=2'),
-    dict(sample='0/1:100:20:NaN'), dict(sample='0/1:100:20:-1'), dict(sample='0/1:100:20:5.0'),
-    dict(sample='0/1:100:20:101'), dict(sample='0/1:100:101:5'), dict(sample='0/1:100:20:5,0'),
-    dict(sample='0/1:100:20'), dict(fmt='GT:DP:DP:AO'), dict(fmt='GT:DP:AD:AO'),
-    dict(alts='<DEL>'), dict(alts='*'), dict(alts='A]chr:1:20]'), dict(alts='C,C'), dict(alts='A'),
-    dict(pos=0), dict(pos=101), dict(pos=100, ref='AA'), dict(ref='C'), dict(chrom='foreign'),
-    dict(qual='NaN'), dict(qual='inf'), dict(qual='-1'), dict(alts='C,G', info='SAF=3,3;SAR=2,2;AF=0.3', sample='0/1:100:20:5,5'),
-    dict(filt=''), dict(qual=' 1'), dict(filt='PASS;'),
+@pytest.mark.parametrize('change,message', [
+    (dict(info='SAF=4;SAR=2'), 'SAF\\+SAR differs'),
+    (dict(info='SAF=3;SAR=2,0'), 'Number=A cardinality'),
+    (dict(info='SAF=3'), 'missing mandatory count field'),
+    (dict(info='SAF=3;SAR=2;SAF=3'), 'Duplicate or empty VCF INFO'),
+    (dict(info='SAF=-3;SAR=8'), 'Invalid nonnegative integer'),
+    (dict(info='SAF=3.0;SAR=2'), 'Invalid nonnegative integer'),
+    (dict(sample='0/1:100:20:NaN'), 'Invalid nonnegative integer'),
+    (dict(sample='0/1:100:20:-1'), 'Invalid nonnegative integer'),
+    (dict(sample='0/1:100:20:5.0'), 'Invalid nonnegative integer'),
+    (dict(sample='0/1:100:20:101'), 'Reported observation counts exceed'),
+    (dict(sample='0/1:100:101:5'), 'Reported observation counts exceed'),
+    (dict(sample='0/1:100:20:5,0'), 'Number=A cardinality'),
+    (dict(sample='0/1:100:20'), 'Malformed FORMAT/sample cardinality'),
+    (dict(fmt='GT:DP:DP:AO'), 'Malformed FORMAT/sample cardinality'),
+    (dict(fmt='GT:DP:AD:AO'), 'missing mandatory count field'),
+    (dict(alts='<DEL>'), 'Unsupported VCF allele'),
+    (dict(alts='*'), 'Unsupported VCF allele'),
+    (dict(alts='A]chr:1:20]'), 'Unsupported VCF allele'),
+    (dict(alts='C,C'), 'Duplicate ALT'), (dict(alts='A'), 'ALT equal to REF'),
+    (dict(pos=0), 'REF extent outside FASTA'),
+    (dict(pos=101), 'REF extent outside FASTA'),
+    (dict(pos=100, ref='AA'), 'REF extent outside FASTA'),
+    (dict(ref='G'), 'REF sequence mismatch'),  # ALT C differs from REF G.
+    (dict(chrom='foreign'), 'contig missing from FASTA/header'),
+    (dict(qual='NaN'), 'Invalid VCF site QUAL'),
+    (dict(qual='inf'), 'Invalid VCF site QUAL'), (dict(qual='-1'), 'Invalid VCF site QUAL'),
+    (dict(alts='C,G', info='SAF=3,3;SAR=2,2;AF=0.3', sample='0/1:100:20:5,5'), 'Number=A cardinality'),
+    (dict(filt=''), 'Invalid VCF FILTER'), (dict(qual=' 1'), 'Invalid VCF site QUAL'),
+    (dict(filt='PASS;'), 'Invalid VCF FILTER'),
 ])
-def test_malformed_records_fail_closed(tmp_path, change):
-    with pytest.raises(ValidationError):
+def test_malformed_records_fail_closed(tmp_path, change, message):
+    with pytest.raises(ValidationError, match=message):
         derive(tmp_path, record(**change))
+
+
+def test_reported_counts_must_fit_depth_even_when_each_alt_fits(tmp_path):
+    # Each AO is 60 <= 100, but two emitted alternatives cannot jointly total 120.
+    with pytest.raises(ValidationError, match='Reported observation counts exceed FORMAT/DP'):
+        derive(tmp_path, record(alts='C,G', info='SAF=30,30;SAR=30,30', sample='./.:100:0:60,60'))
 
 
 @pytest.mark.parametrize('records', [record(pos=20) + record(pos=10),
@@ -189,7 +225,7 @@ def test_missing_policy_key():
         validate_policy({k: v for k, v in POLICY.items() if k != 'min_depth'})
 
 
-def test_packaging_native_bytes_and_schema(tmp_path):
+def packaging_inputs(tmp_path):
     derive(tmp_path, record())
     inputs = tmp_path / 'input'
     inputs.mkdir()
@@ -209,6 +245,11 @@ def test_packaging_native_bytes_and_schema(tmp_path):
         provenance.append(path)
     meta = dict(id='ref.safe-track', track_id='safe-track', label=' Sample ID:7', reference='ref',
         technology='nanopore', layout='single', read_names=['reads.fastq'])
+    return meta, inputs, provenance
+
+
+def test_packaging_native_bytes_and_schema(tmp_path):
+    meta, inputs, provenance = packaging_inputs(tmp_path)
     data = package(meta, POLICY, inputs, provenance, tmp_path / 'safe-track.caller')
     assert data['counts'] == dict(native_records=1, native_alts=1, accepted_alts=1)
     assert set(data) == {'schema', 'schema_version', 'kind', 'reference_id', 'track_id', 'technology', 'layout',
@@ -218,3 +259,116 @@ def test_packaging_native_bytes_and_schema(tmp_path):
     assert [f['path'] for f in data['files']] == ['accepted.vcf.gz', 'accepted.vcf.gz.tbi', 'alleles.tsv.gz', 'native.stderr.log', 'native.vcf']
     assert (tmp_path / 'safe-track.caller/native.vcf').read_bytes() == (tmp_path / 'native.vcf').read_bytes()
     assert all(not p.is_symlink() for p in (tmp_path / 'safe-track.caller').iterdir())
+
+
+@pytest.mark.parametrize('case,message', [
+    ('image', 'differs from approved pin'), ('version', 'differs from approved pin'),
+    ('absolute', 'relative argv provenance'), ('option_absolute', 'relative argv provenance'),
+    ('traversal', 'relative argv provenance'), ('nested_traversal', 'relative argv provenance'),
+    ('option_traversal', 'relative argv provenance'), ('order', 'relative argv provenance'),
+    ('extra_meta', 'tmeta has missing or extra keys'), ('missing_meta', 'tmeta has missing or extra keys'),
+    ('identity', 'technology/layout/id'), ('layout', 'technology/layout/id'),
+    ('unsafe', 'Unsafe caller assignment identity'), ('depth', 'min_depth must be an integer'),
+    ('cap', 'coverage_limit must be None'), ('summary', 'Invalid caller summary counts'),
+    ('missing_file', 'not a regular file'),
+])
+def test_packaging_refusals(tmp_path, case, message):
+    meta, inputs, provenance = packaging_inputs(tmp_path)
+    policy = dict(POLICY)
+    caller = json.loads(provenance[1].read_text())
+    if case == 'image':
+        caller['tools'][0]['image'] = FREEBAYES_IMAGE.split('@')[0]
+    elif case == 'version':
+        caller['tools'][0]['version'] = '1.3.9'
+    elif case in {'absolute', 'option_absolute', 'traversal', 'nested_traversal', 'option_traversal'}:
+        bad = {'absolute': '/home/example/filtered.bam',
+            'option_absolute': '--bam=/home/example/filtered.bam', 'traversal': '../../filtered.bam',
+            'nested_traversal': 'input/../../filtered.bam', 'option_traversal': '--bam=../filtered.bam'}
+        caller['commands'][0]['argv'] = ['freebayes', bad[case]]
+    elif case == 'order':
+        provenance[0], provenance[1] = provenance[1], provenance[0]
+    elif case == 'extra_meta':
+        meta['display_seed'] = 1
+    elif case == 'missing_meta':
+        del meta['label']
+    elif case == 'identity':
+        meta['id'] = 'other.safe-track'
+    elif case == 'layout':
+        meta['layout'] = 'paired'
+    elif case == 'unsafe':
+        meta['track_id'] = 'Sample ID:7'
+    elif case == 'depth':
+        policy['min_depth'] = '20'
+    elif case == 'cap':
+        policy['coverage_limit'] = 200
+    elif case == 'summary':
+        (inputs / 'summary.json').write_text(json.dumps(dict(native_records=1, native_alts=1, accepted_alts=2)))
+    elif case == 'missing_file':
+        (inputs / 'accepted.vcf.gz.tbi').unlink()
+    if case in {'image', 'version', 'absolute', 'option_absolute', 'traversal', 'nested_traversal', 'option_traversal'}:
+        provenance[1].write_text(json.dumps(caller))
+    before = (inputs / 'native.vcf').read_bytes()
+    try:
+        with pytest.raises(ValidationError, match=message):
+            package(meta, policy, inputs, provenance, tmp_path / 'safe-track.caller')
+    finally:
+        assert (inputs / 'native.vcf').read_bytes() == before
+
+
+@pytest.mark.parametrize('base', ['U', 'X', '-'])
+def test_fasta_alphabet_restriction_is_explicit(tmp_path, base):
+    with pytest.raises(ValidationError, match='FASTA contains invalid sequence'):
+        derive(tmp_path, fasta='>chr:1\n' + 'A' * 9 + base + 'A' * 90 + '\n>second\n' + 'C' * 20 + '\n')
+
+
+def test_iupac_spanning_native_ref_fails_without_rewriting(tmp_path):
+    fasta = '>chr:1\n' + 'A' * 10 + 'R' + 'A' * 89 + '\n>second\n' + 'C' * 20 + '\n'
+    with pytest.raises(ValidationError, match='Unsupported VCF allele'):
+        derive(tmp_path, record(ref='AR'), fasta=fasta)
+    assert (tmp_path / 'native.vcf').read_text() == HEADER + record(ref='AR')
+
+
+@pytest.mark.parametrize('case,ref,alt,window,info,sample,expected', [
+    ('U1', 'N', 'A', 'R', 'SAF=50;SAR=50', './.:100:0:100', 'hint'),
+    ('U2', 'CN', 'TA,CA', 'CR', 'SAF=10,40;SAR=10,40', './.:100:0:20,80', 'hint'),
+    ('U3', 'N', 'A', 'N', 'SAF=50;SAR=50', './.:100:0:100', '1'),
+    ('U4', 'CN', 'TA,CA', 'CN', 'SAF=10,40;SAR=10,40', './.:100:0:20,80', '0.2,0.8'),
+    ('U5', 'G', 'C', 'A', 'SAF=3;SAR=2', './.:100:20:5', 'generic'),
+    ('U6', 'GN', 'TA', 'CR', 'SAF=3;SAR=2', './.:100:20:5', 'generic'),
+    ('U7', 'AR', 'A', 'AR', 'SAF=3;SAR=2', './.:100:20:5', 'alphabet'),
+    ('U8', 'AA', 'C', 'A', 'SAF=3;SAR=2', './.:100:20:5', 'extent'),
+    ('U9', 'G' + 'A' * 4999, 'C', 'A' * 5000, 'SAF=3;SAR=2', './.:100:20:5', 'bounded'),
+])
+def test_ruling_handwritten_ref_cases(tmp_path, case, ref, alt, window, info, sample, expected):
+    # Expectations are handwritten from the ruling, not native execution or the converter.
+    length = max(100, 9 + len(window))
+    sequence = 'A' * 9 + window + 'A' * (length - 9 - len(window))
+    pos = length if expected == 'extent' else 10
+    header = HEADER.replace('length=100', f'length={length}')
+    fasta = '>chr:1\n' + sequence + '\n>second\n' + 'C' * 20 + '\n'
+    native_bytes = (header + record(pos=pos, ref=ref, alts=alt, info=info, sample=sample)).encode()
+    if expected in {'1', '0.2,0.8'}:
+        counts, rows, accepted = derive(tmp_path, record(pos=pos, ref=ref, alts=alt, info=info, sample=sample), header=header, fasta=fasta)
+        assert counts == dict(native_records=1, native_alts=len(alt.split(',')), accepted_alts=len(alt.split(',')))
+        assert [r['observed_alt_fraction'] for r in rows] == expected.split(',')
+        assert all(r['ro'] == '0' and r['accepted'] == 'true' for r in rows)
+        assert [r[3:5] for r in accepted] == [[ref, a] for a in alt.split(',')]
+    else:
+        message = 'Unsupported VCF allele' if expected == 'alphabet' else (
+            'VCF REF extent outside FASTA' if expected == 'extent' else 'VCF REF sequence mismatch')
+        with pytest.raises(ValidationError, match=message) as caught:
+            derive(tmp_path, record(pos=pos, ref=ref, alts=alt, info=info, sample=sample), header=header, fasta=fasta)
+        diagnostic = str(caught.value)
+        assert '\n' not in diagnostic and '\r' not in diagnostic and len(diagnostic) < 400
+        assert str(tmp_path) not in diagnostic
+        if expected != 'alphabet':
+            assert 'record 1' in diagnostic and "contig 'chr:1'" in diagnostic
+            assert f'POS {pos}' in diagnostic and f'REF length {len(ref)}' in diagnostic
+            assert 'native REF' in diagnostic and 'FASTA' in diagnostic
+        assert ('native N opposite non-ACGTN FASTA ambiguity' in diagnostic) == (expected == 'hint')
+        if expected in {'hint', 'generic'}:
+            assert repr(ref) in diagnostic and repr(window) in diagnostic
+        if expected == 'bounded':
+            assert diagnostic.count('(truncated)') == 2
+            assert repr(ref[:40]) in diagnostic and repr(window[:40]) in diagnostic
+    assert (tmp_path / 'native.vcf').read_bytes() == native_bytes

@@ -120,9 +120,18 @@ def make(out):
             usable_records=sum(not (o[1] & 1796) and o[3] >= 20 for o in observations),
             supplementary_records=sum(bool(o[1] & 2048) for o in observations),
             snv_truth={'50': {'A': 30, 'C': 30, 'G': 30, 'T': 30}, '100': {'C': 40, 'G': 40, 'T': 40}},
-            event_intervals={'insertion': [195, 202], 'deletion': [295, 303], 'mnp': [398, 401], 'complex': [498, 502]},
+            # Fixed native windows of the pinned local allele grouper, derived from this fixture's
+            # insertion/deletion anchors and matching flanks, never from an observed VCF.
+            event_truth={
+                'insertion': dict(pos=199, ref=sequence[198:203], alt=sequence[198] + 'GT' + sequence[199:203]),
+                'deletion': dict(pos=299, ref=sequence[298:302], alt=sequence[298] + sequence[301]),
+                'mnp': dict(pos=399, ref=sequence[398:400], alt=''.join('A' if b != 'A' else 'C' for b in sequence[398:400])),
+                'complex': dict(pos=499, ref=sequence[498:501], alt=('A' if sequence[498] != 'A' else 'C') + sequence[500]),
+            },
             origin_truth={'5': {'alt': 'C', 'ao': 40, 'dp': 160}, '595': {'alt': 'G', 'ao': 20, 'dp': 140}},
-            overlap_behavior='record native DP/AO; do not force equivalence with mpileup')
+            native_records=8 if track not in {'no-calls', 'all-filtered', 'zero-input'} else 0,
+            native_alts=12 if track not in {'no-calls', 'all-filtered', 'zero-input'} else 0,
+            overlap_behavior='both proper mates contribute: 30 pairs add 60 observations; not mpileup overlap adjustment')
         if track == 'short-reads':
             # Expected module failures: canonical header identity, foreign retained tag, missing retained tag.
             for kind in ['header', 'foreign', 'missing']:
@@ -140,14 +149,75 @@ def make(out):
                 (out / (stem + '.json')).write_text(json.dumps([row], indent=2) + '\n')
     (out / 'inputs.json').write_text(json.dumps(rows, indent=2) + '\n')
     (out / 'truth.json').write_text(json.dumps({'dense': False, 'groups': truths}, indent=2) + '\n')
+    (out / 'query.bed').write_text('chr:fixture\t49\t50\n')
+
+
+def iupac_probe(out):
+    """Five isolated native cases; expected N shapes fixed from pinned source before execution."""
+    rng = random.Random(809)
+    reference = list(''.join(rng.choice('ACGT') for _ in range(200)))
+    reference[99] = 'A'
+    assert reference[98] == 'C'
+    expectations = []
+    # Literal N is unchanged by FBFasta.cpp normalization. N>A counts every A read;
+    # CN>TA,CA includes 20 upstream-T reads and 80 baseline-C reads, neither matching CN.
+    for base, offset in [('R', 0), ('R', 1), ('A', 1), ('N', 0), ('N', 1)]:
+        track = f'probe-{base.lower()}-up{offset}'
+        directory = out / track
+        directory.mkdir()
+        seq = list(reference)
+        seq[99] = base
+        (directory / 'assembly.fasta').write_text('>probe\n' + ''.join(seq) + '\n')
+        sam = ['@HD\tVN:1.6\tSO:coordinate', '@SQ\tSN:probe\tLN:200',
+            f'@RG\tID:{track}\tSM:{track}\tPL:ILLUMINA']
+        for i in range(100):
+            read = list(reference)
+            if offset and i < 20:
+                read[98] = 'T'
+            sam.append('\t'.join(map(str, [f'read-{i}', 16 if i % 2 else 0, 'probe', 1, 60,
+                '200M', '*', 0, 0, ''.join(read), 'I' * 200, f'RG:Z:{track}'])))
+        (directory / 'reads.sam').write_text('\n'.join(sam) + '\n')
+        meta = dict(id=f'probe.{track}', track_id=track, label=track, technology='illumina',
+            layout='single', read_names=['reads.fastq'], reference='probe')
+        row = dict(meta=meta, bam=str(directory / 'reads.bam'), bai=str(directory / 'reads.bam.bai'),
+            fasta=str(directory / 'assembly.fasta'), fai=str(directory / 'assembly.fasta.fai'))
+        if base == 'A':
+            profile = dict(contig='probe', pos=99, ref='C', alts=['T'], dp=100, ro=80,
+                aos=[20], forwards=[10], reverses=[10])
+            fractions = ['0.2']
+        elif offset:
+            profile = dict(contig='probe', pos=99, ref='CN', alts=['TA', 'CA'], dp=100, ro=0,
+                aos=[20, 80], forwards=[10, 40], reverses=[10, 40])
+            fractions = ['0.2', '0.8']
+        else:
+            profile = dict(contig='probe', pos=100, ref='N', alts=['A'], dp=100, ro=0,
+                aos=[100], forwards=[50], reverses=[50])
+            fractions = ['1']
+        diagnostic = None
+        if base == 'R':
+            window = 'CR' if offset else 'R'
+            diagnostic = (f"VCF REF sequence mismatch at record 1, contig 'probe', POS {profile['pos']}, "
+                f"REF length {len(profile['ref'])}: native REF {profile['ref']!r}; FASTA {window!r}; "
+                'native N opposite non-ACGTN FASTA ambiguity; exact REF matching required')
+        truth = dict(track_id=track, expected_negative=base == 'R', native_records=[profile],
+            accepted_fractions=fractions, diagnostic=diagnostic,
+            basis='independent 100 literal SAM observations and pinned FBFasta/AlleleParser static N normalization prediction')
+        (directory / 'inputs.json').write_text(json.dumps([row], indent=2) + '\n')
+        (directory / 'probe-truth.json').write_text(json.dumps(truth, indent=2) + '\n')
+        expectations.append(truth)
+    (out / 'probe-truth.json').write_text(json.dumps(dict(cases=expectations,
+        mandatory_command='bash tests/mixed_caller.sh --iupac-probe; separate from the default focused gate'), indent=2) + '\n')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('out', type=Path)
     parser.add_argument('--dense-input', type=Path)
+    parser.add_argument('--iupac-probe', action='store_true')
     args = parser.parse_args()
-    if args.dense_input:
+    if args.iupac_probe:
+        iupac_probe(args.out)
+    elif args.dense_input:
         dense(args.dense_input, args.out)
     else:
         make(args.out)

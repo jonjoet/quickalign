@@ -160,6 +160,17 @@ def derived_header(sequences: dict[str, str], policy: dict) -> str:
     return '\n'.join(lines) + '\n'
 
 
+def ref_diagnostic(kind: str, record: int, chrom: str, pos: int, ref: str, window: str) -> str:
+    def excerpt(text):
+        return repr(text[:40]) + (' (truncated)' if len(text) > 40 else '')
+    message = (f'VCF REF {kind} at record {record}, contig {excerpt(chrom)}, POS {pos}, '
+        f'REF length {len(ref)}: native REF {excerpt(ref)}; FASTA {excerpt(window)}')
+    differences = [(a, b) for a, b in zip(ref.upper(), window) if a != b]
+    if kind == 'sequence mismatch' and differences and all(a == 'N' and b not in 'ACGTN' for a, b in differences):
+        message += '; native N opposite non-ACGTN FASTA ambiguity; exact REF matching required'
+    return message
+
+
 def summarize(native: Path, stderr: Path, fasta: Path, sample: str, policy: dict, out: Path) -> dict:
     validate_policy(policy, derived=True)
     if SAFE_TOKEN.fullmatch(sample) is None:
@@ -233,8 +244,11 @@ def summarize(native: Path, stderr: Path, fasta: Path, sample: str, policy: dict
                 raise ValidationError('Unsupported VCF allele: expected literal A/C/G/T/N sequence')
             if len(set(alts)) != len(alts) or ref in alts:
                 raise ValidationError('Duplicate ALT or ALT equal to REF')
-            if pos < 1 or pos - 1 + len(ref) > len(sequences[chrom]) or sequences[chrom][pos-1:pos-1+len(ref)] != ref.upper():
-                raise ValidationError('VCF REF extent/sequence disagrees with FASTA')
+            window = sequences[chrom][pos-1:pos-1+len(ref)] if pos >= 1 else ''
+            if pos < 1 or pos - 1 + len(ref) > len(sequences[chrom]):
+                raise ValidationError(ref_diagnostic('extent outside FASTA', counts['native_records'] + 1, chrom, pos, ref, window))
+            if window != ref.upper():
+                raise ValidationError(ref_diagnostic('sequence mismatch', counts['native_records'] + 1, chrom, pos, ref, window))
             if qual != '.':
                 try:
                     if re.fullmatch(r'[+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?', qual) is None \
@@ -321,7 +335,7 @@ def package(meta: dict, policy: dict, inputs: Path, provenance: list[Path], out:
             raise ValidationError('Invalid caller stage provenance')
         for command in data['commands']:
             if set(command) != {'stage', 'argv'} or command['stage'] != stage or not command['argv'] or \
-                    any(not isinstance(a, str) or '\x00' in a or a.startswith('/') for a in command['argv']):
+                    any(not isinstance(a, str) or '\x00' in a or re.search(r'(?:^|=)/|(?:^|[=/])\.\.(?:/|$)', a) for a in command['argv']):
                 raise ValidationError('Invalid caller relative argv provenance')
             commands.append(command)
         for tool in data['tools']:

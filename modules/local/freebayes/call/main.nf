@@ -21,7 +21,7 @@ process FREEBAYES_CALL {
     freebayes --version > freebayes.version.txt 2>&1
     grep -Eq '(^|[^0-9])v?1\\.3\\.10([^0-9]|\$)' freebayes.version.txt \\
         || { echo 'quickalign: unexpected FreeBayes version' >&2; exit 1; }
-    freebayes --fasta-reference input/assembly.fasta ${canonical} input/filtered.bam > native.vcf 2> native.stderr.log
+    freebayes --fasta-reference input/assembly.fasta ${canonical} input/filtered.bam > native.vcf 2> native.stderr.log || { code=\$?; cat native.stderr.log >&2; exit "\$code"; }
     if grep -qi 'could not find sample matching read group' native.stderr.log; then
         echo 'quickalign: FreeBayes could not find sample matching read group despite exit zero' >&2
         exit 1

@@ -11,6 +11,8 @@ process FREEBAYES_SUMMARY {
     tuple val(meta), path('versions.yml'), emit: versions
 
     script:
+    if (!(meta.track_id instanceof String) || !(meta.track_id ==~ /[A-Za-z0-9][A-Za-z0-9_.-]*/))
+        error('FREEBAYES_SUMMARY requires safe track_id')
     def policyJson = groovy.json.JsonOutput.toJson(policy)
     def argv = ['qa_freebayes.py', 'summary', '--native', 'input/native.vcf', '--stderr', 'input/native.stderr.log',
         '--fasta', 'input/assembly.fasta', '--sample', meta.track_id.toString(), '--policy', 'policy.json', '--out', 'derived']
@@ -21,7 +23,7 @@ process FREEBAYES_SUMMARY {
     ${policyJson}
     END_POLICY
     qa_freebayes.py summary --native input/native.vcf --stderr input/native.stderr.log --fasta input/assembly.fasta \\
-        --sample ${meta.track_id} --policy policy.json --out derived
+        --sample '${meta.track_id}' --policy policy.json --out derived
     version=\$(python3 --version | sed 's/Python //')
     cat <<'END_PROVENANCE' | sed "s/__VERSION__/\$version/g" > summary.provenance.json
     ${provenance}
