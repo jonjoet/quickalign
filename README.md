@@ -593,7 +593,10 @@ and `.../composition/`; filtered BAMs and compressed pileups stay in work.
 
 Select standard JBrowse tracks `<track>:variants`, `<track>:composition`, and `<track>:composition-depth`
 under Mixed population / technology / label. These tracks do not open automatically. The four-line fraction
-plot has fixed linear 0–1 scale; variant details expose the QA fields. Download exact tables from the bundle;
+plot has fixed linear 0–1 scale. Variant labels show `REF→ALT · ALT <percent>%`, rounding the observed
+QA_AF (AO/DP) to one decimal place, with `AO/DP <count>/<depth>` below. Literal alleles and IDs remain in
+click details alongside all QA fields; long labels may be truncated by the native renderer. This percentage is an ALT
+observation fraction, not genotype frequency, confidence or biological abundance. Download exact tables from the bundle;
 `tabix -R query.bed mixed/<track>/composition/counts.tsv.gz` queries using a BED file, which also avoids
 ambiguous region strings for contig names containing colons. The derived VCF has its own tabix index.
 Use the existing resolver scripts after relocating the complete bundle; no custom plugin is required.

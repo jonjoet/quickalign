@@ -166,6 +166,13 @@ def test_four_state_matrix_and_complete_source_links(tmp_path, mixed, skip, anno
                 assert {p.name for p in destination.iterdir()} == {p.name for p in source.iterdir()}
                 assert all((destination / p.name).read_bytes() == p.read_bytes() for p in source.iterdir())
             assert by_id[f"{tid}:variants"]["adapter"]["type"] == "VcfTabixAdapter"
+            assert by_id[f"{tid}:variants"]["displays"] == [{
+                "type": "LinearVariantDisplay", "displayId": f"{tid}:variants-LinearVariantDisplay",
+                "renderer": {"type": "CanvasFeatureRenderer", "showLabels": True, "showDescriptions": True,
+                             "displayMode": "normal", "labels": {
+                                 "name": "jexl:get(feature,'REF') + '→' + get(feature,'ALT')[0] + ' · ALT ' + round(get(feature,'INFO').QA_AF[0] * 1000) / 10 + '%'",
+                                 "description": "jexl:'AO/DP ' + get(feature,'INFO').QA_AO[0] + '/' + get(feature,'INFO').QA_DP[0]",
+                                 "nameColor": "#222222", "descriptionColor": "#555555"}}}]
             assert by_id[f"{tid}:composition-depth"]["adapter"]["bigWigLocation"]["uri"] == f"mixed/{tid}/composition/depth.bw"
             fractions = by_id[f"{tid}:composition"]
             assert [s["name"] for s in fractions["adapter"]["subadapters"]] == list("ACGT")
@@ -475,7 +482,7 @@ def test_rejects_noncanonical_input_state_fields(tmp_path, change):
         mixed_stage(tmp_path, inputs)
 
 
-@pytest.mark.parametrize("damage", ["source_hash", "source_path", "directory_path", "metadata_path", "metadata_extra", "metadata_copy", "track_ids", "inventory_hash", "stray_product", "symlink", "missing_index", "group_missing", "extra_block", "schema3", "both_false", "skip_mismatch", "config_nested_path", "config_track_type", "config_scale", "config_autoload"])
+@pytest.mark.parametrize("damage", ["source_hash", "source_path", "directory_path", "metadata_path", "metadata_extra", "metadata_copy", "track_ids", "inventory_hash", "stray_product", "symlink", "missing_index", "group_missing", "extra_block", "schema3", "both_false", "skip_mismatch", "config_nested_path", "config_track_type", "config_scale", "config_autoload", "config_labels"])
 def test_schema4_validator_reconstructs_exact_metadata_paths_tracks_and_state(tmp_path, damage):
     out, _ = mixed_build(tmp_path)
     path = out / "manifest.json"
@@ -525,6 +532,8 @@ def test_schema4_validator_reconstructs_exact_metadata_paths_tracks_and_state(tm
                 variants["adapter"]["type"] = "BamAdapter"
             elif damage == "config_scale":
                 fractions["displays"][0]["maxScore"] = 100
+            elif damage == "config_labels":
+                variants["displays"][0]["renderer"]["labels"]["name"] = "jexl:get(feature,'name')"
             elif damage == "config_autoload":
                 c["defaultSession"]["views"][0]["init"]["tracks"].append("reads-one:variants")
         edit_tracked(out, "config.json", alter)

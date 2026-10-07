@@ -1254,7 +1254,15 @@ def _mixed_config(track: BundleTrack) -> list[dict]:
     variants = {**common, "type": "VariantTrack", "trackId": analysis["tracks"]["variants"],
                 "name": f"{track.label} · accepted variant observations (FreeBayes)",
                 "adapter": {"type": "VcfTabixAdapter", "vcfGzLocation": _location(f"{caller}/accepted.vcf.gz"),
-                            "index": {"indexType": "TBI", "location": _location(f"{caller}/accepted.vcf.gz.tbi")}}}
+                            "index": {"indexType": "TBI", "location": _location(f"{caller}/accepted.vcf.gz.tbi")}},
+                "displays": [{"type": "LinearVariantDisplay",
+                              "displayId": f'{analysis["tracks"]["variants"]}-LinearVariantDisplay',
+                              "renderer": {"type": "CanvasFeatureRenderer", "showLabels": True,
+                                           "showDescriptions": True, "displayMode": "normal",
+                                           "labels": {
+                                               "name": "jexl:get(feature,'REF') + '→' + get(feature,'ALT')[0] + ' · ALT ' + round(get(feature,'INFO').QA_AF[0] * 1000) / 10 + '%'",
+                                               "description": "jexl:'AO/DP ' + get(feature,'INFO').QA_AO[0] + '/' + get(feature,'INFO').QA_DP[0]",
+                                               "nameColor": "#222222", "descriptionColor": "#555555"}}}]}
     tracks = [variants]
     if analysis["tracks"]["composition"] is not None:
         track_id = analysis["tracks"]["composition"]
