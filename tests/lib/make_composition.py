@@ -70,7 +70,7 @@ def make_fixture(out):
                 add(f'three_{base}_{strand}_{i}', 16 * strand, 'z:part', 2, '1M', base, 40)
             count('z:part', 2, base, strand, number)
     overlap_oracles = []
-    def pair(name, pos, left, right, lq, rq, proper=True, unmapped_mate=False, cigar_a='1M', cigar_b='1M'):
+    def pair(name, pos, left, right, lq, rq, proper=True, unmapped_mate=False, cigar_a='1M', cigar_b='1M', hash_case=None):
         first = (99 if proper else 97) | (8 if unmapped_mate else 0)
         second = (147 if proper else 145) | (8 if unmapped_mate else 0)
         add(name, first, 'z:part', pos, cigar_a, left, lq, mate='=', mpos=pos, tlen=1)
@@ -78,20 +78,28 @@ def make_fixture(out):
         survivor = qname_survivor(name)
         overlap_oracles.append(dict(qname=name, position=pos, first_flag=first, second_flag=second,
                                     hash_bit=survivor, hash_survivor='first_forward' if survivor else 'second_reverse',
-                                    base_qualities=[lq, rq], proper=proper, unmapped_mate=unmapped_mate))
+                                    base_qualities=[lq, rq], proper=proper, unmapped_mate=unmapped_mate, hash_case=hash_case))
         return survivor
-    bit = pair('agree_10_15', 10, 'A', 'A', 10, 15)
+    # Select deterministic names using our own pinned X31/Wang transcription.
+    # The retained literal SAM and truth include these names and the computed bit.
+    def bit_one_name(prefix):
+        return next(name for i in range(32) if qname_survivor(name := f'{prefix}_{i}') == 1)
+    bit = pair('agree_10_15', 10, 'A', 'A', 10, 15, hash_case='agree')
     count('z:part', 10, 'A', 0 if bit else 1)
+    bit = pair(bit_one_name('agree_forward'), 15, 'A', 'A', 10, 15, hash_case='agree')
+    count('z:part', 15, 'A', 0 if bit else 1)
     pair('different_30_20', 20, 'A', 'C', 30, 20)
     count('z:part', 20, 'A')  # Q24, higher allele survives.
     pair('different_24_20', 30, 'A', 'C', 24, 20)  # Q19, both removed.
-    bit = pair('tie_30_30', 40, 'A', 'C', 30, 30)
+    bit = pair('tie_30_30', 40, 'A', 'C', 30, 30, hash_case='tie')
     count('z:part', 40, 'A' if bit else 'C', 0 if bit else 1)
+    bit = pair(bit_one_name('tie_forward'), 45, 'A', 'C', 30, 30, hash_case='tie')
+    count('z:part', 45, 'A' if bit else 'C', 0 if bit else 1)
     pair('anomalous', 50, 'A', 'C', 30, 30, proper=False)
     count('z:part', 50, 'A'); count('z:part', 50, 'C', 1)
     pair('mate_unmapped', 55, 'A', 'C', 30, 30, unmapped_mate=True)
     count('z:part', 55, 'A'); count('z:part', 55, 'C', 1)
-    bit = pair('agree_high', 60, 'A', 'A', 80, 80)
+    bit = pair('agree_high', 60, 'A', 'A', 80, 80, hash_case='agree')
     count('z:part', 60, 'A', 0 if bit else 1)  # Internal Q160, pileup text clips to Q93.
     for strand in (0, 1):
         for base in 'ACGTNR':
@@ -121,8 +129,10 @@ def make_fixture(out):
     count('z:part', 120, 'A'); count('z:part', 124, 'A')
     for pos in (121, 122, 123):
         count('z:part', pos, 'SKIP')
-    for prefix, pos, gap in [('pairdel', 130, 'D'), ('pairskip', 140, 'N')]:
-        bit = pair(prefix, pos, 'AA', 'AAA', 30, 30, cigar_a=f'1M1{gap}1M', cigar_b='3M')
+    for prefix, pos, gap in [('pairdel', 130, 'D'), (bit_one_name('deletion_forward'), 135, 'D'),
+                             ('pairskip', 140, 'N'), (bit_one_name('skip_forward'), 150, 'N')]:
+        bit = pair(prefix, pos, 'AA', 'AAA', 30, 30, cigar_a=f'1M1{gap}1M', cigar_b='3M',
+                   hash_case='deletion' if gap == 'D' else 'skip')
         count('z:part', pos, 'A', 0 if bit else 1)
         if gap == 'D':
             count('z:part', pos + 2, 'A', 0 if bit else 1)
@@ -138,6 +148,8 @@ def make_fixture(out):
             count('z:part', pos + 1, 'SKIP')
             count('z:part', pos + 2, 'A', 0)
             count('z:part', pos + 2, 'A', 1)
+    for kind in ('agree', 'tie', 'deletion', 'skip'):
+        assert {item['hash_bit'] for item in overlap_oracles if item['hash_case'] == kind} == {0, 1}, f'missing hash branch {kind}'
     # BAM code 0 is written as '=' in an insertion by htslib's seq_nt16_str.
     add('insertion_equal_code', 0, 'z:part', 145, '1M1I1M', 'A=A', 30)
     count('z:part', 145, 'A'); count('z:part', 146, 'A')
@@ -155,14 +167,16 @@ def make_fixture(out):
     header = '@HD\tVN:1.6\tSO:unsorted\n' + ''.join(f'@SQ\tSN:{n}\tLN:{l}\n' for n, l in contigs)
     (out / 'mixture.sam').write_text(header + '@RG\tID:mixture\tSM:mixture\tPL:ILLUMINA\n' + ''.join(records))
     (out / 'zero.sam').write_text(header + '@RG\tID:zero\tSM:zero\tPL:ONT\n' + 'filtered\t0\tz:part\t1\t60\t1M\t*\t0\t0\tA\t4\tRG:Z:zero\n')
+    (out / 'empty.sam').write_text(header + '@RG\tID:empty\tSM:empty\tPL:ONT\n')
+    (out / 'unmapped.sam').write_text(header + '@RG\tID:unmapped\tSM:unmapped\tPL:ILLUMINA\n' + 'unplaced\t4\t*\t0\t0\t*\t*\t0\t0\tA\tI\tRG:Z:unmapped\n')
     (out / 'q9.sam').write_text(header + '@RG\tID:q9\tSM:q9\tPL:ILLUMINA\n' + 'gapq9\t0\tz:part\t1\t60\t1M1D1M\t*\t0\t0\tAA\t**\tRG:Z:q9\n')
     write(out / 'truth.json', dict(contigs=contigs, counts=[dict(contig=c, pos=p, counts=v) for (c, p), v in expected.items()], overlap_oracles=overlap_oracles,
          notes=['Exact 12000 locus at z:part position 1', 'z:part position 2 has uncalled alternative observations',
                 'Proper pairs are written first forward, second reverse; samtools sort preserves encounter order at tied coordinates',
                 'Quality clipping is a display limit; high agreeing-pair internal quality is 160']))
-    inputs = [dict(meta=meta(track, 'paired' if track == 'mixture' else 'single', 'nanopore' if track == 'zero' else 'illumina'),
+    inputs = [dict(meta=meta(track, 'paired' if track == 'mixture' else 'single', 'nanopore' if track in ('zero', 'empty') else 'illumina'),
                    bam=str(out / f'{track}.bam'), bai=str(out / f'{track}.bam.bai'), fasta=str(fasta), fai=str(fasta) + '.fai')
-              for track in ('mixture', 'zero')]
+              for track in ('mixture', 'zero', 'empty', 'unmapped')]
     write(out / 'inputs.json', inputs)
     write(out / 'q9-inputs.json', [dict(meta=meta('q9'), bam=str(out / 'q9.bam'), bai=str(out / 'q9.bam.bai'), fasta=str(fasta), fai=str(fasta) + '.fai')])
 

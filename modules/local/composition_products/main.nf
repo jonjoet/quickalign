@@ -24,7 +24,7 @@ process COMPOSITION_PRODUCTS {
     cat > provenance/products.provenance.json <<END_PROVENANCE
     {"stage":"COMPOSITION_PRODUCTS","commands":${commandJson},"tools":[{"name":"python","version":"\$python_version","image":"${task.container}"}]}
     END_PROVENANCE
-    qa_composition.py products --staged products --summary input/summary.json --policy-b64 '${policy64}' --identity-b64 '${identity64}' --provenance provenance/pileup.provenance.json provenance/summary.provenance.json provenance/counts.provenance.json provenance/bigwig.provenance.json provenance/products.provenance.json --out ${meta.track_id}.composition
+    qa_composition.py products --staged products --summary input/summary.json --policy-b64 '${policy64}' --identity-b64 '${identity64}' --provenance provenance/pileup.provenance.json provenance/summary.provenance.json provenance/counts.provenance.json provenance/bigwig.provenance.json provenance/products.provenance.json --out '${meta.track_id}.composition'
     cat > versions.yml <<END_VERSIONS
     "${task.process}":
         python: \$python_version

@@ -15,8 +15,9 @@ RUN="$(qa_start_run 'composition: pinned full-depth production chain and numeric
 echo "Artifacts: $RUN"
 # Bind every dirty gate to a complete tracked/untracked source snapshot, before tools run.
 git -C "$REPO" diff --binary HEAD > "$RUN/source.diff"
+git -C "$REPO" ls-files -z | tar -C "$REPO" --null -T - -cf "$RUN/tracked.tar"
 git -C "$REPO" ls-files --others --exclude-standard -z | tar -C "$REPO" --null -T - -cf "$RUN/untracked.tar"
-sha256sum "$RUN/source.diff" "$RUN/untracked.tar" > "$RUN/SNAPSHOT.sha256"
+sha256sum "$RUN/source.diff" "$RUN/tracked.tar" "$RUN/untracked.tar" > "$RUN/SNAPSHOT.sha256"
 printf 'snapshot: %s\nsnapshot_sha256: %s\n' "$RUN/SNAPSHOT.sha256" "$(sha256sum "$RUN/SNAPSHOT.sha256" | cut -d' ' -f1)" >> "$RUN/RUN.txt"
 HTSLIB_IMAGE='quay.io/biocontainers/htslib:1.22.1--h566b1c6_0@sha256:ff9d466929dc2d587128afc213fc4516d936ccc5e7fa39f39d3769f76b471293'
 UCSC_IMAGE='quay.io/biocontainers/ucsc-bedgraphtobigwig:482--hdc0a859_0@sha256:40ace9b457123ecd48fc58497b3bf1a1e7c39938f36752bcc8d4bf7a488ec31a'
@@ -41,17 +42,16 @@ qa_in_image "$HTSLIB_IMAGE" "$REPO" "$RUN" bash -euo pipefail -c '
     test "$(bgzip --version | sed -n "1s/.* //p")" = 1.22.1
     test "$(tabix --version | sed -n "1s/.* //p")" = 1.22.1' 2>&1 | tee "$RUN/preflight-htslib.log"
 qa_in_image "$UCSC_IMAGE" "$REPO" "$RUN" bash -euo pipefail -c '
-    test -x /bin/bash; command -v ps; command -v cut; command -v sort; command -v bedGraphToBigWig; uname -m' 2>&1 | tee "$RUN/preflight-ucsc.log"
+    test -x /bin/bash; command -v ps; command -v cut; command -v env; command -v sort; command -v bedGraphToBigWig; uname -m' 2>&1 | tee "$RUN/preflight-ucsc.log"
 qa_in_image "$QA_BIGWIGTOBEDGRAPH_IMAGE" "$REPO" "$RUN" bash -euo pipefail -c '
     test -x /bin/bash; command -v ps; command -v bigWigToBedGraph; uname -m' 2>&1 | tee "$RUN/preflight-plot-check.log"
 qa_in_utils "$REPO" "$RUN" bash -euo pipefail -c '
     test -x /bin/bash; command -v ps; command -v python3; uname -m; python3 --version' 2>&1 | tee "$RUN/preflight-utils.log"
 SOURCE_ROOT=''
 if [[ -n $DENSE_INPUT ]]; then
-    # Host stdlib extracts mount metadata only; hash/scientific checks run in Docker.
-    SOURCE_ROOT="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["source_run"])' "$DENSE_INPUT")"
-    [[ $SOURCE_ROOT == "$HOME/qbk-code/tmp/quickalign/"* && -d $SOURCE_ROOT ]] || { echo 'dense source outside retained evidence root' >&2; exit 1; }
     cp "$DENSE_INPUT" "$RUN/dense-input.json"
+    SOURCE_ROOT="$(qa_in_utils "$REPO" "$RUN" python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["source_run"])' "$RUN/dense-input.json")"
+    [[ $SOURCE_ROOT == /* && -d $SOURCE_ROOT ]] || { echo 'dense source must be an absolute retained evidence directory' >&2; exit 1; }
     docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 \
         -v "$REPO:$REPO:ro" -v "$SOURCE_ROOT:$SOURCE_ROOT:ro" -v "$RUN:$RUN" -w "$RUN" localhost/quickalign-utils:0.1.0 \
         python3 "$REPO/tests/lib/make_composition.py" "$RUN/input" --dense-input "$RUN/dense-input.json" 2>&1 | tee "$RUN/dense-validation.log"
@@ -69,7 +69,7 @@ else
     qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/lib/make_composition.py" "$RUN/input" 2>&1 | tee "$RUN/fixture.log"
     qa_in_image "$QA_SAMTOOLS_IMAGE" "$REPO" "$RUN" bash -euo pipefail -c '
         samtools faidx input/assembly.fasta
-        for track in mixture zero q9; do
+        for track in mixture zero empty unmapped q9; do
             samtools sort -o "input/$track.bam" "input/$track.sam"
             samtools index "input/$track.bam"
         done' 2>&1 | tee "$RUN/fixture-samtools.log"
@@ -94,7 +94,7 @@ for mode in "${cases[@]}"; do
     )
     # Input FAI is used as a BED query, preserving colon-containing names without region strings.
     if [[ $mode == dense ]]; then
-        FAI="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["fai"]["path"])' "$RUN/dense-input.json")"
+        FAI="$(qa_in_utils "$REPO" "$RUN" python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["fai"]["path"])' "$RUN/dense-input.json")"
         cp "$FAI" "$CASE_RUN/assembly.fasta.fai"
     else
         cp "$RUN/input/assembly.fasta.fai" "$CASE_RUN/assembly.fasta.fai"
@@ -123,6 +123,29 @@ for mode in "${cases[@]}"; do
     fi
     printf 'PASS %s\n' "$(date -Iseconds)" > "$CASE_RUN/RESULTS.txt"
 done
+if [[ -z $DENSE_INPUT ]]; then
+    # Guards must fail specifically before any tool task has actually executed.
+    for negative in conflicting_args bad_policy caller_key; do
+        NEG_RUN="$RUN/negative-$negative"
+        mkdir -p "$NEG_RUN"
+        cp "$RUN/RUN.txt" "$NEG_RUN/RUN.txt"
+        printf 'subrun: negative %s fail-closed composition guard\n' "$negative" >> "$NEG_RUN/RUN.txt"
+        set +e
+        (
+            cd "$NEG_RUN"
+            "$NF" -C "$REPO/tests/nf/composition.config" -log "$NEG_RUN/nextflow.log" run "$REPO/tests/nf/composition.nf" \
+                --inputs "$RUN/input/q9-inputs.json" --outdir "$NEG_RUN/results" --repo_root "$REPO" --negative "$negative" \
+                2>&1 | tee "$NEG_RUN/console.log"
+        )
+        negative_exit=$?
+        set -e
+        printf 'nextflow_exit: %s\n' "$negative_exit" > "$NEG_RUN/exit.txt"
+        [[ $negative_exit -ne 0 ]] || { echo "negative unexpectedly succeeded: $negative" >&2; exit 1; }
+        qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_composition.py" "$NEG_RUN" "$RUN/input" --negative "$negative" \
+            2>&1 | tee "$NEG_RUN/check.log"
+        printf 'PASS expected rejection %s\n' "$(date -Iseconds)" > "$NEG_RUN/RESULTS.txt"
+    done
+fi
 if [[ -n $DENSE_INPUT ]]; then
     validate_dense_after
     trap - EXIT

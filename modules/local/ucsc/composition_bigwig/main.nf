@@ -17,10 +17,10 @@ process UCSC_COMPOSITION_BIGWIG {
     if (args.toString().trim() != '') { error('UCSC_COMPOSITION_BIGWIG: unexpected task.ext.args') }
     def names = fraction_status == 'available' ? ['depth', 'A', 'C', 'G', 'T'] : ['depth']
     def conversions = names.collect { base ->
-        "LC_ALL=C sort -k1,1 -k2,2n input/${base}.bedgraph > ${base}.sorted.bedgraph\nbedGraphToBigWig ${base}.sorted.bedgraph chrom.sizes ${base}.bw"
+        "env LC_ALL=C sort -k1,1 -k2,2n input/${base}.bedgraph > ${base}.sorted.bedgraph\nbedGraphToBigWig ${base}.sorted.bedgraph chrom.sizes ${base}.bw"
     }.join('\n').replace('\n', '\n    ')
     def commands = [['cut', '-f1,2', 'input/assembly.fasta.fai']] + names.collectMany { base ->
-        [['sort', '-k1,1', '-k2,2n', "input/${base}.bedgraph"], ['bedGraphToBigWig', "${base}.sorted.bedgraph", 'chrom.sizes', "${base}.bw"]]
+        [['env', 'LC_ALL=C', 'sort', '-k1,1', '-k2,2n', "input/${base}.bedgraph"], ['bedGraphToBigWig', "${base}.sorted.bedgraph", 'chrom.sizes', "${base}.bw"]]
     }
     def provenance = groovy.json.JsonOutput.toJson([stage: 'UCSC_COMPOSITION_BIGWIG', commands: commands, tools: [[name: 'ucsc-bedgraphtobigwig', version: '482', image: task.container.toString()]]])
     """

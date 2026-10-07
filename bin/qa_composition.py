@@ -283,7 +283,7 @@ def hash_file(path: Path) -> str:
 
 def package(staged: Path, summary_path: Path, policy: dict, identity: dict, provenance: list[Path], out: Path):
     validate_policy(policy)
-    if set(identity) != {'reference_id', 'track_id', 'technology', 'layout'}:
+    if type(identity) is not dict or set(identity) != {'reference_id', 'track_id', 'technology', 'layout'}:
         raise ValidationError('Invalid composition identity keys')
     for key in ('reference_id', 'track_id'):
         if type(identity[key]) is not str or SAFE_TOKEN.fullmatch(identity[key]) is None:
@@ -307,6 +307,8 @@ def package(staged: Path, summary_path: Path, policy: dict, identity: dict, prov
     if not 0 <= totals['acgt_positions'] <= totals['reference_positions'] or not 0 <= totals['acgt_observations'] <= totals['pileup_observations'] or (status == 'available') != (totals['acgt_observations'] > 0) or (totals['acgt_positions'] > 0) != (totals['acgt_observations'] > 0):
         raise ValidationError('Inconsistent composition summary counts')
     records = [json.loads(p.read_text()) for p in provenance]
+    if any(type(r) is not dict or set(r) != {'stage', 'commands', 'tools'} or r['stage'] not in STAGES for r in records):
+        raise ValidationError('Invalid composition provenance fields/stage')
     records.sort(key=lambda r: STAGES.index(r['stage']))
     if [r['stage'] for r in records] != STAGES:
         raise ValidationError('Missing/duplicate composition command provenance')
@@ -315,14 +317,21 @@ def package(staged: Path, summary_path: Path, policy: dict, identity: dict, prov
             'tabix': ('1.22.1', HTSLIB_IMAGE), 'ucsc-bedgraphtobigwig': ('482', UCSC_IMAGE),
             'python': (None, UTILS_IMAGE), 'gzip': (None, SAMTOOLS_IMAGE)}
     for record in records:
-        if set(record) != {'stage', 'commands', 'tools'}:
-            raise ValidationError('Invalid composition provenance fields')
+        if type(record['commands']) is not list or not record['commands'] or type(record['tools']) is not list:
+            raise ValidationError('Invalid composition provenance command/tool lists')
+        if record['stage'] == 'SAMTOOLS_COMPOSITION_PILEUP':
+            canonical = [['samtools', 'mpileup', '-aa', '-A', '-B', '-d', '0',
+                          '-q', str(policy['min_mapping_quality']), '-Q', str(policy['min_base_quality']),
+                          '--ff', '1796', '--reverse-del', '-f', 'input/assembly.fasta', 'input/reads.bam'],
+                         ['gzip', '-1n']]
+            if record['commands'] != canonical:
+                raise ValidationError('Pileup command provenance contradicts composition policy')
         for argv in record['commands']:
-            if not argv or any(type(a) is not str or a.startswith('/') for a in argv):
+            if type(argv) is not list or not argv or any(type(a) is not str or not a or '\x00' in a or a.startswith('/') for a in argv):
                 raise ValidationError('Command provenance requires relative literal argv')
             commands.append(dict(stage=record['stage'], argv=argv))
         for tool in record['tools']:
-            if set(tool) != {'name', 'version', 'image'} or tool['name'] not in pins:
+            if type(tool) is not dict or set(tool) != {'name', 'version', 'image'} or type(tool['name']) is not str or tool['name'] not in pins:
                 raise ValidationError('Invalid composition tool provenance')
             version, image = pins[tool['name']]
             if tool['image'] != image or type(tool['version']) is not str or not tool['version'] or (version is not None and tool['version'] != version):

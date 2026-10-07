@@ -1,18 +1,116 @@
 #!/usr/bin/env python3
 """Check independent integer truth, indexed table and expanded floating-point plots."""
 import argparse
+import base64
 import csv
 import gzip
 import hashlib
 import json
 import math
 from pathlib import Path
+import re
+import shlex
 import sys
 
 COLUMNS = ['contig', 'pos', 'ref', 'pileup_depth', 'acgt_depth'] + [
     f'{base}_{strand}' for base in ('A', 'C', 'G', 'T', 'N', 'DEL', 'SKIP') for strand in ('fwd', 'rev')]
 STAGES = ['SAMTOOLS_COMPOSITION_PILEUP', 'COMPOSITION_SUMMARY', 'HTSLIB_COMPOSITION_COUNTS',
           'UCSC_COMPOSITION_BIGWIG', 'COMPOSITION_PRODUCTS']
+PINS = {
+    'samtools': ('1.22.1', 'quay.io/biocontainers/samtools:1.22.1--h96c455f_0@sha256:23dc2c29f457a448a0d341fb97b2632a2c8004925214cb6420562a5b12adf8a2'),
+    'gzip': (None, 'quay.io/biocontainers/samtools:1.22.1--h96c455f_0@sha256:23dc2c29f457a448a0d341fb97b2632a2c8004925214cb6420562a5b12adf8a2'),
+    'bgzip': ('1.22.1', 'quay.io/biocontainers/htslib:1.22.1--h566b1c6_0@sha256:ff9d466929dc2d587128afc213fc4516d936ccc5e7fa39f39d3769f76b471293'),
+    'tabix': ('1.22.1', 'quay.io/biocontainers/htslib:1.22.1--h566b1c6_0@sha256:ff9d466929dc2d587128afc213fc4516d936ccc5e7fa39f39d3769f76b471293'),
+    'python': (None, 'localhost/quickalign-utils:0.1.0'),
+    'ucsc-bedgraphtobigwig': ('482', 'quay.io/biocontainers/ucsc-bedgraphtobigwig:482--hdc0a859_0@sha256:40ace9b457123ecd48fc58497b3bf1a1e7c39938f36752bcc8d4bf7a488ec31a')}
+
+
+def task_rows(run):
+    with (run / 'trace.tsv').open() as f:
+        return list(csv.DictReader(f, delimiter='\t'))
+
+
+def stage_name(row):
+    return row['name'].split(':')[-1].split(' (')[0]
+
+
+def shell_argv(path):
+    """Compare literal executed tool lines, excluding redirects and pipeline syntax."""
+    commands = []
+    executables = {'samtools', 'gzip', 'qa_composition.py', 'bgzip', 'tabix', 'cut', 'env', 'bedGraphToBigWig'}
+    for line in path.read_text().splitlines():
+        if line.strip().split(' ', 1)[0] not in executables:
+            continue
+        tokens = shlex.split(line)
+        # Split at pipes, preserving quoted argument bytes.
+        pieces = [[]]
+        for token in tokens:
+            if token == '|':
+                pieces.append([])
+            else:
+                pieces[-1].append(token)
+        for argv in pieces:
+            stop = next((i for i, token in enumerate(argv) if token in ('>', '2>', '>>')), len(argv))
+            commands.append(argv[:stop])
+    return commands
+
+
+def exchange(metadata, identity, run):
+    assert set(metadata) == {'schema', 'schema_version', 'kind', 'reference_id', 'track_id', 'technology', 'layout',
+        'source', 'policy', 'tools', 'commands', 'counts', 'status', 'files', 'fraction_status'}, 'frozen metadata keys'
+    assert metadata['schema'] == 'quickalign-mixed-product' and type(metadata['schema_version']) is int and metadata['schema_version'] == 1
+    assert metadata['kind'] == 'composition' and metadata['technology'] == identity['technology'] and metadata['layout'] == identity['layout']
+    assert all(type(metadata[k]) is str for k in ('schema', 'kind', 'reference_id', 'track_id', 'technology', 'layout', 'source', 'status', 'fraction_status'))
+    assert type(metadata['policy']) is dict and type(metadata['counts']) is dict
+    assert all(type(v) is int and v >= 0 for v in metadata['counts'].values()), 'integer counts, not booleans'
+    assert all(type(metadata['policy'][k]) is int for k in ('min_mapping_quality', 'min_base_quality', 'exclude_flags', 'max_depth_argument'))
+    assert all(type(metadata['policy'][k]) is bool for k in ('baq', 'count_orphans', 'reverse_del'))
+    assert all(type(metadata['policy'][k]) is str for k in ('overlap_policy', 'positions', 'fraction_denominator'))
+    rows = [row for row in task_rows(run) if row['name'].endswith(f" ({identity['id']})")]
+    assert len(rows) == 5 and {stage_name(row) for row in rows} == set(STAGES), 'five assignment-specific stages'
+    stage_files = {stage_name(row): Path(row['workdir']) / 'versions.yml' for row in rows}
+    owned = [json.loads(line) for line in (run / 'results/owned-versions.jsonl').read_text().splitlines()]
+    entries = [record for record in owned if record['id'] == identity['id']]
+    assert len(entries) == 1 and set(entries[0]) == {'id', 'versions'}
+    versions = entries[0]['versions']
+    assert type(versions) is list and len(versions) == 5 and all(type(path) is str for path in versions)
+    assert {Path(path).resolve() for path in versions} == {path.resolve() for path in stage_files.values()}, 'owned versions must be this assignment trace files'
+    observed_versions = {}
+    for row in rows:
+        lines = stage_files[stage_name(row)].read_text().splitlines()
+        assert lines[0] == '"' + row['name'].split(' (')[0] + '":', 'version stage identity'
+        for line in lines[1:]:
+            key, value = line.strip().split(': ', 1)
+            assert value and (key not in observed_versions or observed_versions[key] == value)
+            observed_versions[key] = value
+    tools = metadata['tools']
+    assert type(tools) is list and len(tools) == len(PINS) and {tool['name'] for tool in tools} == set(PINS)
+    assert tools == sorted(tools, key=lambda tool: (tool['name'], tool['image']))
+    for tool in tools:
+        assert set(tool) == {'name', 'version', 'image'} and all(type(v) is str and v for v in tool.values())
+        version, image = PINS[tool['name']]
+        assert tool['image'] == image and tool['version'] == observed_versions[tool['name']]
+        assert version is None or tool['version'] == version, 'tool version pin'
+    commands = metadata['commands']
+    assert type(commands) is list and commands
+    for command in commands:
+        assert type(command) is dict and set(command) == {'stage', 'argv'} and command['stage'] in STAGES
+        assert type(command['argv']) is list and command['argv'] and all(type(a) is str and a and not a.startswith('/') for a in command['argv'])
+    assert [STAGES.index(command['stage']) for command in commands] == sorted(STAGES.index(command['stage']) for command in commands)
+    for stage in STAGES:
+        argv = [command['argv'] for command in commands if command['stage'] == stage]
+        assert argv and argv == shell_argv(stage_files[stage].parent / '.command.sh'), 'recorded argv must equal actual shell literals: ' + stage
+        for command in argv:
+            if '--policy-b64' in command:
+                assert json.loads(base64.b64decode(command[command.index('--policy-b64') + 1], validate=True)) == metadata['policy']
+            if '--identity-b64' in command:
+                assert json.loads(base64.b64decode(command[command.index('--identity-b64') + 1], validate=True)) == {k: metadata[k] for k in ('reference_id', 'track_id', 'technology', 'layout')}
+            if command[0] == 'env':
+                assert command[:5] == ['env', 'LC_ALL=C', 'sort', '-k1,1', '-k2,2n'], 'recorded C-locale sort'
+    p = metadata['policy']
+    assert [c['argv'] for c in commands if c['stage'] == STAGES[0]] == [
+        ['samtools', 'mpileup', '-aa', '-A', '-B', '-d', '0', '-q', str(p['min_mapping_quality']), '-Q', str(p['min_base_quality']),
+         '--ff', '1796', '--reverse-del', '-f', 'input/assembly.fasta', 'input/reads.bam'], ['gzip', '-1n']], 'canonical uncapped pileup argv'
 
 
 def digest(path):
@@ -77,9 +175,12 @@ def products(run, input_dir, mode):
     found = sorted(run.glob('results/*/*.composition'))
     expected_paths = {run / 'results' / r['meta']['reference'] / (r['meta']['track_id'] + '.composition') for r in inputs}
     assert set(found) == expected_paths, 'one product for every assignment'
+    owned = [json.loads(line) for line in (run / 'results/owned-versions.jsonl').read_text().splitlines()]
+    assert len(owned) == len(inputs) and {item['id'] for item in owned} == {record['meta']['id'] for record in inputs}
     for product in found:
         metadata = json.loads((product / 'analysis.json').read_text())
         identity = next(r['meta'] for r in inputs if r['meta']['track_id'] + '.composition' == product.name and r['meta']['reference'] == product.parent.name)
+        exchange(metadata, identity, run)
         assert metadata['reference_id'] == identity['reference'] and metadata['track_id'] == identity['track_id']
         assert metadata['source'] == 'canonical_full_bam' and metadata['status'] == 'complete'
         assert metadata['policy'] == dict(min_mapping_quality=20, min_base_quality=9 if mode == 'q9' else 10 if mode == 'q10' else 20,
@@ -94,6 +195,8 @@ def products(run, input_dir, mode):
         assert set(files) == expected_files and {p.name for p in product.iterdir()} == expected_files | {'analysis.json'}
         assert [x['path'] for x in metadata['files']] == sorted(files)
         for name, file_record in files.items():
+            assert set(file_record) == {'path', 'size', 'sha256'} and type(file_record['size']) is int and file_record['size'] > 0
+            assert type(file_record['sha256']) is str and re.fullmatch('[0-9a-f]{64}', file_record['sha256'])
             path = product / name
             assert not path.is_symlink() and path.is_file()
             assert file_record['size'] == path.stat().st_size and file_record['sha256'] == digest(path)
@@ -109,6 +212,8 @@ def products(run, input_dir, mode):
                       pileup_observations=sum(v[0] for v in rowmap.values()), acgt_observations=sum(v[1] for v in rowmap.values()))
         assert metadata['counts'] == counts, 'product totals'
         if mode == 'default' and identity['track_id'] == 'mixture':
+            for kind in ('agree', 'tie', 'deletion', 'skip'):
+                assert {item['hash_bit'] for item in truth['overlap_oracles'] if item['hash_case'] == kind} == {0, 1}, 'both hash outcomes exercised'
             for item in truth['counts']:
                 expected = item['counts']
                 assert rowmap[item['contig'], item['pos']] == [sum(expected), sum(expected[:8]), *expected], f"hand counts {item['contig']}:{item['pos']}"
@@ -119,7 +224,7 @@ def products(run, input_dir, mode):
             for key, values in rowmap.items():
                 wanted = oracle.get(key, [0] * 14)
                 assert values == [sum(wanted), sum(wanted[:8]), *wanted], 'Q9 gap oracle'
-        elif mode == 'q10' or (mode == 'default' and identity['track_id'] == 'zero'):
+        elif mode == 'q10' or (mode == 'default' and identity['track_id'] in ('zero', 'empty', 'unmapped')):
             assert all(values == [0] * 16 for values in rowmap.values()), 'no usable group must be zero'
             assert metadata['fraction_status'] == 'no_usable_bases'
         else:
@@ -137,8 +242,7 @@ def products(run, input_dir, mode):
 
 
 def metrics(run, input_dir, mode):
-    with (run / 'trace.tsv').open() as f:
-        trace = list(csv.DictReader(f, delimiter='\t'))
+    trace = task_rows(run)
     n = len(json.loads((input_dir / ('q9-inputs.json' if mode in ('q9', 'q10') else 'inputs.json')).read_text()))
     assert len(trace) == 5 * n, 'exact task/assignment cardinality'
     measurements = []
@@ -164,12 +268,28 @@ def metrics(run, input_dir, mode):
         tasks=measurements), sort_keys=True, indent=2) + '\n')
 
 
+def negative(run, name):
+    expected = {'conflicting_args': 'SAMTOOLS_COMPOSITION_PILEUP: task.ext.args conflicts with composition policy',
+                'bad_policy': 'Invalid composition quality threshold',
+                'caller_key': 'Composition policy has missing or unknown keys'}[name]
+    assert expected in (run / 'console.log').read_text(), 'specific actual Nextflow guard diagnostic'
+    rows = task_rows(run) if (run / 'trace.tsv').exists() else []
+    assert not any(row['status'] in ('COMPLETED', 'RUNNING', 'CACHED') for row in rows), 'negative executed a tool task'
+    assert not list((run / 'work').glob('*/*/.exitcode')), 'negative actually launched a task shell'
+    assert not list((run / 'results').glob('*/*.composition')), 'negative produced a successful product'
+    print('PASS specific guard rejection and no executed tool tasks')
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('run', type=Path)
     parser.add_argument('inputs', type=Path)
     parser.add_argument('--mode', choices=['default', 'q9', 'q10', 'dense'], default='default')
+    parser.add_argument('--negative', choices=['conflicting_args', 'bad_policy', 'caller_key'])
     args = parser.parse_args()
+    if args.negative:
+        negative(args.run, args.negative)
+        sys.exit(0)
     products(args.run, args.inputs, args.mode)
     metrics(args.run, args.inputs, args.mode)
     print('PASS independent counts, table/index, numeric BigWigs, metadata and resource evidence')

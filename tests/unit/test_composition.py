@@ -1,10 +1,12 @@
 """Independent handwritten grammar/count oracles; no parser-generated truth."""
 import gzip
+import json
 
 import pytest
 
 from qa_common import ValidationError
-from qa_composition import POLICY, COLUMNS, Reference, observation_counts, summarize, validate_policy
+from qa_composition import (POLICY, COLUMNS, Reference, observation_counts, summarize, validate_policy,
+                            package, SAMTOOLS_IMAGE, HTSLIB_IMAGE, UCSC_IMAGE, UTILS_IMAGE)
 
 
 @pytest.mark.parametrize('bases,qualities,depth,ref,expected', [
@@ -137,3 +139,119 @@ def test_reference_chunk_cache_wraps_lines_and_64k_boundary(tmp_path):
             assert len(ref.cache) <= 65536
     finally:
         ref.close()
+
+
+@pytest.mark.parametrize('letter', ['U', 'X', '-'])
+def test_non_dna_iupac_reference_is_refused(tmp_path, letter):
+    fasta = tmp_path / 'reference.fasta'
+    fasta.write_text('>ref\n' + letter + '\n')
+    fai = tmp_path / 'reference.fasta.fai'
+    fai.write_text('ref\t1\t5\t1\t2\n')
+    reference = Reference(fasta, fai)
+    try:
+        with pytest.raises(ValidationError, match='FASTA/FAI'):
+            reference.base(0, 1)
+    finally:
+        reference.close()
+
+
+@pytest.fixture
+def packaging(tmp_path):
+    staged = tmp_path / 'staged'
+    staged.mkdir()
+    for name in ['counts.tsv.gz', 'counts.tsv.gz.tbi', 'depth.bw', *[base + '.bw' for base in 'ACGT']]:
+        (staged / name).write_bytes(b'packaging-test:' + name.encode())
+    def tool(name, version, image):
+        return dict(name=name, version=version, image=image)
+    # Literal positive provenance, independently supplied to the package boundary.
+    records = [
+        dict(stage='SAMTOOLS_COMPOSITION_PILEUP', commands=[
+            ['samtools', 'mpileup', '-aa', '-A', '-B', '-d', '0', '-q', '20', '-Q', '20', '--ff', '1796', '--reverse-del', '-f', 'input/assembly.fasta', 'input/reads.bam'],
+            ['gzip', '-1n']], tools=[tool('samtools', '1.22.1', SAMTOOLS_IMAGE), tool('gzip', 'BusyBox 1.36.1', SAMTOOLS_IMAGE)]),
+        dict(stage='COMPOSITION_SUMMARY', commands=[['qa_composition.py', 'summary']], tools=[tool('python', '3.12.12', UTILS_IMAGE)]),
+        dict(stage='HTSLIB_COMPOSITION_COUNTS', commands=[['bgzip', '-c', 'input/counts.tsv'], ['tabix', '-s', '1', '-b', '2', '-e', '2', 'counts.tsv.gz']],
+             tools=[tool('bgzip', '1.22.1', HTSLIB_IMAGE), tool('tabix', '1.22.1', HTSLIB_IMAGE)]),
+        dict(stage='UCSC_COMPOSITION_BIGWIG', commands=[['env', 'LC_ALL=C', 'sort', '-k1,1', '-k2,2n', 'input/depth.bedgraph'], ['bedGraphToBigWig', 'depth.sorted.bedgraph', 'chrom.sizes', 'depth.bw']],
+             tools=[tool('ucsc-bedgraphtobigwig', '482', UCSC_IMAGE)]),
+        dict(stage='COMPOSITION_PRODUCTS', commands=[['qa_composition.py', 'products']], tools=[tool('python', '3.12.12', UTILS_IMAGE)])]
+    return dict(staged=staged, summary=dict(fraction_status='available', counts=dict(reference_positions=2, acgt_positions=1, pileup_observations=4, acgt_observations=3)),
+                summary_path=tmp_path / 'summary.json', records=records,
+                provenance=[tmp_path / f'stage-{i}.json' for i in range(5)], policy=POLICY.copy(),
+                identity=dict(reference_id='ref', track_id='track', technology='illumina', layout='single'), out=tmp_path / 'product')
+
+
+def package_fixture(state):
+    state['summary_path'].write_text(json.dumps(state['summary']))
+    for path, record in zip(state['provenance'], state['records']):
+        path.write_text(json.dumps(record))
+    return package(state['staged'], state['summary_path'], state['policy'], state['identity'], state['provenance'], state['out'])
+
+
+@pytest.mark.parametrize('available', [True, False])
+def test_package_fixed_files_metadata_and_regular_copies(packaging, available):
+    if not available:
+        for base in 'ACGT':
+            (packaging['staged'] / (base + '.bw')).unlink()
+        packaging['summary'] = dict(fraction_status='no_usable_bases', counts=dict(reference_positions=2, acgt_positions=0, pileup_observations=0, acgt_observations=0))
+    metadata = package_fixture(packaging)
+    assert set(metadata) == {'schema', 'schema_version', 'kind', 'reference_id', 'track_id', 'technology', 'layout', 'source', 'policy', 'tools', 'commands', 'counts', 'status', 'files', 'fraction_status'}
+    assert metadata['schema'] == 'quickalign-mixed-product' and metadata['schema_version'] == 1 and metadata['kind'] == 'composition'
+    assert metadata['policy'] == POLICY and metadata['counts'] == packaging['summary']['counts']
+    assert {p.name for p in packaging['out'].iterdir()} == {p.name for p in packaging['staged'].iterdir()} | {'analysis.json'}
+    assert all(not p.is_symlink() and p.is_file() for p in packaging['out'].iterdir())
+    for record in metadata['files']:
+        assert (packaging['out'] / record['path']).read_bytes() == (packaging['staged'] / record['path']).read_bytes()
+
+
+@pytest.mark.parametrize('case', ['missing_file', 'extra_file', 'empty_file', 'directory_file',
+    'wrong_pin', 'wrong_version', 'missing_tool', 'unknown_tool', 'bad_tool_fields', 'conflicting_version',
+    'unknown_stage', 'duplicate_stage', 'bad_stage_fields', 'argv_string', 'argv_nonstring', 'argv_absolute', 'argv_empty', 'argv_nul', 'commands_string', 'tools_string',
+    'capped_depth', 'wrong_bq', 'wrong_mq', 'wrong_flags', 'wrong_gzip',
+    'identity_extra', 'identity_unsafe', 'identity_type', 'technology', 'layout', 'nanopore_paired',
+    'count_bool', 'count_negative', 'count_missing', 'count_acgt_exceeds', 'count_positions_exceed', 'fraction_status', 'fraction_count_contradiction'])
+def test_package_rejects_contract_contradictions(packaging, case):
+    records = packaging['records']
+    counts = packaging['summary']['counts']
+    if case == 'missing_file': (packaging['staged'] / 'depth.bw').unlink()
+    elif case == 'extra_file': (packaging['staged'] / 'unexpected.bw').write_bytes(b'x')
+    elif case == 'empty_file': (packaging['staged'] / 'depth.bw').write_bytes(b'')
+    elif case == 'directory_file':
+        (packaging['staged'] / 'depth.bw').unlink()
+        (packaging['staged'] / 'depth.bw').mkdir()
+    elif case == 'wrong_pin': records[0]['tools'][0]['image'] = 'samtools:unapproved'
+    elif case == 'wrong_version': records[0]['tools'][0]['version'] = '1.23'
+    elif case == 'missing_tool': records[0]['tools'].pop()
+    elif case == 'unknown_tool': records[0]['tools'][0]['name'] = 'another-tool'
+    elif case == 'bad_tool_fields': records[0]['tools'][0]['extra'] = 'unknown'
+    elif case == 'conflicting_version': records[-1]['tools'][0]['version'] = '3.99'
+    elif case == 'unknown_stage': records[0]['stage'] = 'UNKNOWN_STAGE'
+    elif case == 'duplicate_stage': records[1]['stage'] = records[0]['stage']
+    elif case == 'bad_stage_fields': records[0]['extra'] = 'unknown'
+    elif case == 'argv_string': records[1]['commands'][0] = 'qa_composition.py'
+    elif case == 'argv_nonstring': records[1]['commands'][0].append(1)
+    elif case == 'argv_absolute': records[1]['commands'][0].append('/host/input')
+    elif case == 'argv_empty': records[1]['commands'][0] = []
+    elif case == 'argv_nul': records[1]['commands'][0].append('input\x00name')
+    elif case == 'commands_string': records[1]['commands'] = 'qa_composition.py'
+    elif case == 'tools_string': records[1]['tools'] = 'python'
+    elif case in ('capped_depth', 'wrong_bq', 'wrong_mq', 'wrong_flags'):
+        flag, value = {'capped_depth': ('-d', '8000'), 'wrong_bq': ('-Q', '13'), 'wrong_mq': ('-q', '19'), 'wrong_flags': ('--ff', '3844')}[case]
+        argv = records[0]['commands'][0]
+        argv[argv.index(flag) + 1] = value
+    elif case == 'wrong_gzip': records[0]['commands'][1] = ['gzip', '-1']
+    elif case == 'identity_extra': packaging['identity']['extra'] = 'unknown'
+    elif case == 'identity_unsafe': packaging['identity']['track_id'] = '../track'
+    elif case == 'identity_type': packaging['identity']['reference_id'] = True
+    elif case == 'technology': packaging['identity']['technology'] = 'unknown'
+    elif case == 'layout': packaging['identity']['layout'] = 'unknown'
+    elif case == 'nanopore_paired': packaging['identity'].update(technology='nanopore', layout='paired')
+    elif case == 'count_bool': counts['acgt_positions'] = True
+    elif case == 'count_negative': counts['pileup_observations'] = -1
+    elif case == 'count_missing': del counts['acgt_positions']
+    elif case == 'count_acgt_exceeds': counts['acgt_observations'] = 5
+    elif case == 'count_positions_exceed': counts['acgt_positions'] = 3
+    elif case == 'fraction_status': packaging['summary']['fraction_status'] = 'unknown'
+    elif case == 'fraction_count_contradiction': counts.update(acgt_positions=0, acgt_observations=0)
+    else: raise AssertionError(case)
+    with pytest.raises(ValidationError):
+        package_fixture(packaging)
