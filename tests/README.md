@@ -34,7 +34,9 @@ pytest's summary line in `pytest.log`. Each script prints `Artifacts: <run direc
 by the scripts.
 
 **A handoff must cite the exact `Artifacts:` path each script prints**, and only a directory whose `RUN.txt` shows
-the commit being reviewed with `dirty: no` counts as evidence for that commit.
+the commit being reviewed with `dirty: no` counts as clean-commit evidence. Dirty execution may instead
+be bound to a later commit by archived source bytes/modes and an independently verified snapshot-equivalence
+proof; never relabel the original RUN as a clean-head execution.
 
 Environment overrides, from `tests/lib/common.sh` and the scripts:
 
@@ -53,6 +55,11 @@ The full verification runs these in order:
 ```bash
 bash tests/lint.sh && bash tests/unit/run_unit.sh && bash tests/functions.sh && bash tests/sampling.sh && \
 bash tests/window_counts.sh && bash tests/pipeline.sh && bash tests/negatives.sh && bash tests/extreme.sh
+bash tests/mixed_caller.sh && bash tests/mixed_caller.sh --iupac-probe && bash tests/composition.sh && bash tests/mixed_population.sh
+# Set this explicitly to the fresh same-head feature extreme Artifacts path printed above:
+DENSE_SOURCE_RUN=/absolute/path/to/feature-baseline-extreme-run
+bash tests/extreme.sh --reuse-source-run "$DENSE_SOURCE_RUN" --mixed_population true
+bash tests/extreme.sh --reuse-source-run "$DENSE_SOURCE_RUN" --mixed_population true --skip_display_tracks true
 ```
 
 ### `tests/lint.sh`
@@ -251,3 +258,62 @@ references (refA and refB annotated, refC without a GFF, refB's files named `ass
 multi-reference sheets `reads.csv`, `reads-reduced.csv` and `references.csv`, and the legacy 5-column
 `read-groups.tsv` used by the single-reference profile. refA reproduces the quickalign 0.1.0
 fixture sequences exactly. `tests/integration/fixture_expectations.py` records the expected results.
+
+### Mixed producer and integration gates (0.4.0)
+
+- `bash tests/mixed_caller.sh`: pinned samtools→FreeBayes→summary→bgzip/tabix→package chain, known multiallelic,
+  event, overlap, safe-label/RG and empty-input cases; policy/argument refusals and the separate strand chain.
+  Native/raw/package hashes, exact counts, truth, traces and commands remain under its printed RUN.
+- **Mandatory separate command:** `bash tests/mixed_caller.sh --iupac-probe`. It is not part of the default script.
+  Five isolated native cases: R-alone and R-neighbor require summary FAILED/exit1 with exact REF diagnostics;
+  A-neighbor, N-alone and N-neighbor must complete. Literal N>A and CN>TA,CA observations can be accepted against
+  unknown reference bases without demonstrating mutation/mixture. These tests do not cover all ambiguity codes.
+- `bash tests/composition.sh`: real pileup/count/index/five-plot chain, independent strand/overlap oracle, >8000
+  depth, indel grammar, flag/quality boundaries, long CIGAR, zero-mapped/empty/depth-only products and refusals.
+- `bash tests/mixed_population.sh`: dedicated generated FASTQs (all four supported layouts, eight assignments,
+  two references, awkward labels), default and explicit false plus all four actual flag states. Exact canonical
+  and native identity, owned-version cardinalities, schema/session/ZIP, disabled zero-arity staging, independent
+  fractions/events, real tabix queries and decoded BigWigs are asserted. Separate seed/targets/ceiling/skip,
+  caller fraction/count/depth and strand changes, assignment removal and on/off transitions check nonvacuous
+  CACHED counts and byte hashes. Publication is copied before each resume to expose stale files. Each resume is
+  strictly adjacent in this RUN; no unrelated run may use its cache concurrently.
+  `--focused` executes the four-state/on-off subset plus the same index/numeric/relocated render checks, not the
+  entire parameter matrix. It is integration feedback, not a substitute for the frozen-head full command.
+- New tracks are selected explicitly for **every** fixture group after relocation into `moved dir $'"&/`.
+  `enabled`, `skip`, and named `skip-only` each retain browser `<reference>/<case>.json` and `.png`. Browser RPC
+  features verify native-derived allele identities/QA fields and quantitative fractions/depth; mixed-only cases
+  assert no BAM request. Header-only variant and zero-depth/no-fraction groups must render. No Web result is
+  treated as Desktop acceptance. Existing schema-3 baseline checks are unchanged.
+
+The integration script retains `input/truth.json`, generated FASTQs/references, `source.tar`, `source.diff`,
+`source.sha256`, per-case `console.log`, `nextflow.log`, `check.log`, `cache.log` where applicable,
+`trace-summary.json`, `hashes.json`, `results/`, and real tasks under `work/`. `index/` holds exact tabix query
+results and BigWig expansions. `RESULTS.txt` is written only after the relevant assertions pass; a failed RUN
+remains inspectable. Unit collected parameterized cases and test functions are separate quantities; use
+`pytest --collect-only` for current case counts rather than an old handoff claim.
+
+### Final same-snapshot dense resume
+
+`tests/extreme.sh` without arguments remains the 4,000,000-pair baseline: default/sample render success and
+manual full BAM failure at the densest locus. New mixed/skip dense runs require explicit `--reuse-source-run`
+from this **same feature HEAD and exact source snapshot**. Both clean or equal archived dirty snapshots are
+allowed; an old base-produced early-feasibility RUN is refused. The baseline must have RESULTS and
+`dense-source.json`, with source input/BAM/reference sizes and hashes, session UUID, work/cache paths, snapshot
+identity and raw trace measurements. It is deliberately generated once at the frozen final feature HEAD.
+
+The two explicit reuse commands above verify the source, launch from its retained directory with
+`-resume <UUID> -work-dir <source>/work`, and write new logs/traces/products under their own RUN. Source
+inputs/products are rehashed; canonical tasks must be CACHED. `dense-source.json` records source/new session IDs,
+new versus reused work directories, sampled peak RSS (not an exact kernel maximum), runtime, compressed and
+stream-counted uncompressed pileup sizes and longest line. The source cache/history may grow; neither it nor
+fresh outputs are deleted or retroactively reattributed. Schedule baseline, mixed and mixed+skip serially.
+Missing metrics, lost upstream cache, resource failures or a reduced fixture do not satisfy final dense
+acceptance. The scripts use the existing 12 GB/4 h extreme ceilings; no fallback caps or silent escalation.
+
+After automation, give the user relocated enabled alpha/beta bundles and the dense mixed+skip bundle for
+**JBrowse Desktop 4.3.0**. Record exact version, outcome and screenshots: chr1:400..1600 in every fixture group,
+SNP500 (different independent fractions), short-reads insertion900/deletion1200/MNP1500 QA fields, No calls,
+Zero mapped missing fractions/zero depth, and dense quantitative tracks with full BAM absent from the initial
+skipped session. Also open relocated skip-only alpha to check coverage, selector and README. Automation must
+provide exact generated paths in its handoff. Until those returned Desktop results exist this is a release
+blocker. Current-SUP controls have not been supplied; biological accuracy/depth/throughput remain uncalibrated.

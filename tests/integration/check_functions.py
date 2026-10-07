@@ -73,9 +73,26 @@ def main(run_dir):
     tags = load(run, "tags")
     targets = [1, 40, 999, 1000, 1500, 500000, 1000000, 1100000, 2500000, 12300000, 1250000, 999999999999]
     assert tags["level_tags"] == [level_tag(t) for t in targets], tags["level_tags"]
-    assert tags["display"] == {"targets": [500000, 1000000], "ceiling": 2500000, "seed": 42}, tags["display"]
-    assert load(run, "display_yaml")["display"] == {"targets": [2000000, 1000000], "ceiling": 3000000, "seed": 7}
-    print("check_functions: OK")
+    assert tags["display"] == {"targets": [500000, 1000000], "ceiling": 2500000, "seed": 42, "skip_display_tracks": False}, tags["display"]
+    assert load(run, "display_yaml")["display"] == {"targets": [2000000, 1000000], "ceiling": 3000000, "seed": 7, "skip_display_tracks": False}
+    default = parity['mixed']
+    assert set(default) == {'enabled', 'caller', 'composition'} and default['enabled'] is False
+    caller = dict(min_mapping_quality=20, min_base_quality=20, exclude_flags=1796, use_best_n_alleles=0,
+                  haplotype_length=3, min_depth=20, min_alt_count=5, min_alt_strand=0, mode='pooled-continuous',
+                  min_alt_fraction='0.05', coverage_limit=None, overlap_policy='freebayes_native', read_group_policy='track_id')
+    composition = dict(min_mapping_quality=20, min_base_quality=20, exclude_flags=1796, max_depth_argument=0,
+                       baq=False, count_orphans=True, reverse_del=True, overlap_policy='htslib_1.22.1_proper_pair_adjustment',
+                       positions='all_reference_positions', fraction_denominator='acgt_depth')
+    assert default['caller'] == caller and default['composition'] == composition
+    for raw, expected in [('0.0500','0.05'),('.05','0.05'),('5e-2','0.05'),('1.0E-5','0.00001'),('1','1'),('0.000000000001','0.000000000001')]:
+        assert load(run, 'fraction-'+raw)['mixed']['caller']['min_alt_fraction'] == expected
+    yaml = load(run, 'mixed_yaml')
+    assert yaml['mixed']['enabled'] is True and yaml['display']['skip_display_tracks'] is True
+    assert yaml['mixed']['caller']['min_alt_fraction'] == '0.05'
+    overridden = load(run, 'mixed_overrides')['mixed']
+    assert overridden['caller'] == caller | dict(min_mapping_quality=21, min_base_quality=22, min_depth=35, min_alt_count=9, min_alt_strand=2)
+    assert overridden['composition'] == composition | dict(min_mapping_quality=21, min_base_quality=22)
+    print("check_functions: OK (typed complete mixed policies, canonical fractions and existing planner)")
 
 
 if __name__ == "__main__":

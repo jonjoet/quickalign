@@ -24,6 +24,15 @@ fn --tag_targets "$TAGS" --display_targets 500000,1000000 --out tags.json > tags
 printf 'display_targets:\n  - 2000000\n  - 1000000\ndisplay_ceiling: 3000000\ndisplay_seed: 7\n' > display.yaml
 fn -params-file display.yaml --out display_yaml.json > display_yaml.log 2>&1
 
+# Accepted raw fraction forms converge to one canonical producer string.
+for raw in 0.0500 .05 5e-2 1.0E-5 1 0.000000000001; do
+    fn --mixed_min_alt_fraction "$raw" --out "fraction-$raw.json" > "fraction-$raw.log" 2>&1
+done
+printf 'mixed_population: true\nskip_display_tracks: true\nmixed_min_alt_fraction: 0.05\n' > mixed.yaml
+fn -params-file mixed.yaml --out mixed_yaml.json > mixed_yaml.log 2>&1
+fn --mixed_population true --mixed_min_depth 35 --mixed_min_alt_count 9 --mixed_min_alt_strand 2 \
+   --mixed_min_mapping_quality 21 --mixed_min_base_quality 22 --out mixed_overrides.json > mixed_overrides.log 2>&1
+
 # Excel-style sheet: BOM + CRLF + trailing blank line; path with glob characters.
 mkdir -p crlf && cp "$FIX/nanopore.fastq" "crlf/r[1].fastq"
 printf '\xef\xbb\xbflabel,technology,layout,read1,read2\r\nShort reads,illumina,single,r[1].fastq,\r\nLong reads,nanopore,single,r[1].fastq,\r\n\r\n' > crlf/reads.csv

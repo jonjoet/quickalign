@@ -18,6 +18,7 @@ workflow BUILD_BUNDLES {
     take:
     ch_assets       // [rmeta, fasta, fai, gff.gz|[], tbi|[], contigs.json, [versions.yml]]
     ch_tracks       // [tmeta, bam, bai, flagstat, [level.tsv], [display bam/bai], bigwig, [versions.yml]]
+    ch_mixed        // [tmeta, caller directory|[], composition directory|[], owned versions]
     jbrowse_assets  // Path: assets/jbrowse
     bundles         // List<Map>: planRun().bundles, bmeta per reference
     track_order     // Map: track_id -> samplesheet order
@@ -30,14 +31,22 @@ workflow BUILD_BUNDLES {
                sort_memory_per_worker: params.sort_memory.toString(),
                display_targets: display.targets, display_ceiling: display.ceiling, display_seed: display.seed]
 
+    def mixedEnabled = params.mixed_population.toString() == 'true'
+    def extended = mixedEnabled || display.skip_display_tracks
+    if (extended) run.skip_display_tracks = display.skip_display_tracks
+
     ch_grouped = ch_tracks
         .map { tmeta, bam, bai, flagstat, levels, displays, bigwig, versions ->
+            [tmeta.id, tmeta, bam, bai, flagstat, levels, displays, bigwig, versions]
+        }
+        .join(ch_mixed.map { meta, caller, composition, versions -> [meta.id, caller, composition, versions] }, failOnMismatch: true, failOnDuplicate: true)
+        .map { _id, tmeta, bam, bai, flagstat, levels, displays, bigwig, versions, caller, composition, mixedVersions ->
             [groupKey(tmeta.reference, bundleMeta[tmeta.reference].n_tracks),
-             tmeta + [order: track_order[tmeta.track_id]], bam, bai, flagstat, levels, displays, bigwig, versions]
+             tmeta + [order: track_order[tmeta.track_id]], bam, bai, flagstat, levels, displays, bigwig, caller, composition, versions + mixedVersions]
         }
         .groupTuple()
-        .map { key, tmetas, bams, bais, flagstats, levels, displays, bigwigs, versions ->
-            [key.toString(), tmetas, bams, bais, flagstats, levels.flatten(), displays.flatten(), bigwigs, versions.flatten()]
+        .map { key, tmetas, bams, bais, flagstats, levels, displays, bigwigs, callers, compositions, versions ->
+            [key.toString(), tmetas, bams, bais, flagstats, levels.flatten(), displays.flatten(), bigwigs, callers.flatten(), compositions.flatten(), versions.flatten()]
         }
 
     // [bmeta, inputs, fasta, fai, gff, tbi, contigs, bams, bais, flagstats, levels, displays, bigwigs, versions]
@@ -46,7 +55,7 @@ workflow BUILD_BUNDLES {
             [rmeta.id, bundleMeta[rmeta.id], fasta, fai, gff, tbi, contigs, versions]
         }
         .join(ch_grouped, by: 0, failOnMismatch: true, failOnDuplicate: true)
-        .map { _refId, bmeta, fasta, fai, gff, tbi, contigs, refVersions, tmetas, bams, bais, flagstats, levels, displays, bigwigs, trackVersions ->
+        .map { _refId, bmeta, fasta, fai, gff, tbi, contigs, refVersions, tmetas, bams, bais, flagstats, levels, displays, bigwigs, callers, compositions, trackVersions ->
             def inputs = [
                 prefix    : bmeta.prefix,
                 reference : [id: bmeta.id, display_name: bmeta.fasta_name, order: bmeta.order],
@@ -54,17 +63,18 @@ workflow BUILD_BUNDLES {
                 tracks    : orderedTracks(tmetas),
                 run       : run,
             ]
-            [bmeta, inputs, fasta, fai, gff, tbi, contigs, bams, bais, flagstats, levels, displays, bigwigs, refVersions + trackVersions]
+            if (extended) inputs.mixed_population = [enabled: mixedEnabled]
+            [bmeta, inputs, fasta, fai, gff, tbi, contigs, bams, bais, flagstats, levels, displays, bigwigs, callers, compositions, refVersions + trackVersions]
         }
 
-    JBROWSE_CONFIG(ch_bundle.map { bmeta, inputs, _fasta, _fai, _gff, _tbi, contigs, _bams, _bais, _flagstats, levels, _displays, _bigwigs, _versions ->
-        [bmeta, inputs, contigs, levels]
+    JBROWSE_CONFIG(ch_bundle.map { bmeta, inputs, _fasta, _fai, _gff, _tbi, contigs, _bams, _bais, _flagstats, levels, _displays, _bigwigs, callers, compositions, _versions ->
+        [bmeta, inputs, contigs, levels, callers, compositions]
     })
 
     ch_config = JBROWSE_CONFIG.out.config
-        .join(ch_bundle.map { bmeta, _inputs, _fasta, _fai, gff, tbi, _contigs, _bams, _bais, _flagstats, _levels, _displays, _bigwigs, _versions ->
+        .join(ch_bundle.map { bmeta, _inputs, _fasta, _fai, gff, tbi, _contigs, _bams, _bais, _flagstats, _levels, _displays, _bigwigs, _callers, _compositions, _versions ->
             [bmeta, gff, tbi]
-        })
+        }, failOnMismatch: true, failOnDuplicate: true)
         .branch { bmeta, _config, _gff, _tbi ->
             annotated: bmeta.has_gff
             unannotated: true
@@ -81,8 +91,8 @@ workflow BUILD_BUNDLES {
         ch_bundle
             .join(ch_indexed, failOnMismatch: true, failOnDuplicate: true)
             .join(ch_index_versions, failOnMismatch: true, failOnDuplicate: true)
-            .map { bmeta, inputs, fasta, fai, gff, tbi, contigs, bams, bais, flagstats, levels, displays, bigwigs, versions, config, trix, indexVersions ->
-                [bmeta, inputs, fasta, fai, gff, tbi, contigs, config, trix, bams, bais, flagstats, levels, displays, bigwigs,
+            .map { bmeta, inputs, fasta, fai, gff, tbi, contigs, bams, bais, flagstats, levels, displays, bigwigs, callers, compositions, versions, config, trix, indexVersions ->
+                [bmeta, inputs, fasta, fai, gff, tbi, contigs, config, trix, bams, bais, flagstats, levels, displays, bigwigs, callers, compositions,
                  versions + indexVersions]
             },
         jbrowse_assets

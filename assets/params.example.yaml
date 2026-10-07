@@ -22,3 +22,14 @@ max_time: 72.h
 display_targets: 1000000           # or a list, e.g. [500000, 1000000, 2000000]
 display_ceiling: 2500000
 display_seed: 42
+
+# Independent switches. Both false preserves schema 3; either true writes schema 4.
+skip_display_tracks: false         # keep full BAM/density/coverage; bypass sampled BAM creation
+mixed_population: false            # per-assignment FreeBayes + full-BAM composition
+mixed_min_mapping_quality: 20
+mixed_min_base_quality: 20         # >=1 preserves proper-pair overlap suppression
+mixed_min_depth: 20
+mixed_min_alt_count: 5
+mixed_min_alt_fraction: 0.05        # canonicalized exactly; <=12 decimal places
+mixed_min_alt_strand: 0             # per ALT per strand; 0 disables this acceptance rule
+# These are observation filters, not an accuracy/rare-allele/clone-frequency guarantee.

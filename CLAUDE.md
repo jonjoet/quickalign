@@ -19,7 +19,7 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
 
 ## Conventions (nf-core shape, as in cc_gcev)
 - One process per `modules/local/<tool>/main.nf` (UPPER_SNAKE_CASE). `subworkflows/local/{prepare_references,
-  align_reads,display_tracks,build_bundles}.nf` compose them; `workflows/quickalign.nf` composes the subworkflows; `main.nf`
+  align_reads,display_tracks,build_bundles,mixed_population,call_mixed_variants,count_composition}.nf` compose them; `workflows/quickalign.nf` composes the subworkflows; `main.nf`
   runs `validateParams()` then `QUICKALIGN()`.
 - **meta maps** everywhere: `tuple val(meta), path(...)`, `tag "${meta.id}"`. `[]` stands for "no file" on an
   optional path input (no GFF).
@@ -47,9 +47,9 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
   (`tests/lib/common.sh`), e.g. the samtools and bigWigToBedGraph steps in `tests/pipeline.sh`. The check scripts themselves run in
   the utility image (`qa_in_utils`).
 
-## Bundle contract (manifest schema 3)
-- `bin/qa_bundle.py` owns the contract: `make_config`, `make_manifest`, `validate_bundle`. Schema 3 is the only
-  schema written or validated. The 0.1.0 parity contract (schemas 1/2, `tests/parity.sh`) was retired in issue #2.
+## Bundle contract (manifest schemas 3/4)
+- `bin/qa_bundle.py` owns the contract: `make_config`, `make_manifest`, `validate_bundle`. Both flags false writes schema 3; mixed_population or skip_display_tracks writes schema 4.
+  Both schemas are validated; schemas 1/2 remain retired. The 0.1.0 parity contract (schemas 1/2, `tests/parity.sh`) was retired in issue #2.
 - `validate_bundle` rebuilds the tracks from the manifest and requires `config.json` (minus the Trix adapter) to
   equal `make_config()` of them. Change config and manifest together, never one alone.
 - Each read group has a full BAM (`alignments/<track>.bam`, byte-identical to the aligner output), a coverage
@@ -106,8 +106,34 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
   `-resume` resumes the most recent session launched there.
 - Commit messages name the model that did the work, e.g. `docs: ... (Claude Opus 5.5)`.
 
+## Mixed observations (0.4.0)
+- Read `docs/plans/2026-10-06-mixed-population.md` and its dated factual erratum; do not edit it.
+- `mixedPolicy()` normalizes the complete caller/composition policies eagerly, independently of enable state.
+  Mixed tasks consume canonical ALIGN_READS BAMs, never DISPLAY_TRACKS. Preserve exact tmeta keys.
+- `MIXED_POPULATION` anchors both producer results on expected assignment IDs. BUILD_BUNDLES joins per track
+  before per-reference grouping. No global collect of analysis outputs; disabled directory inputs are [].
+- Mask1796 retains supplementary segments. Counts are observations, not molecules or clone frequencies.
+  Composition uses full-depth samtools with proper-pair overlap adjustment, BQ>=1, BAQ off, no configured cap.
+- Caller-native REF must exactly match prepared FASTA. FreeBayes internally converts R and other non-ACGTN
+  symbols to N; an emitted mismatch fails the reference bundle, including composition. No rewrite/drop/skip.
+  Literal-N observations can pass without establishing mutation/mixture. Both converters require DNA-IUPAC;
+  baseline reference validation is broader. README records the late-failure and untested native-X caveats.
+- `DISPLAY_SKIPPED` consumes counts+ordered targets only; seed/ceiling are task.ext keys. It replaces both
+  sampling processes only when skip=true and emits one skipped level per target. Counts/coverage stay active.
+- All production args/resources/publication are centralized in conf/*.config. New heavy tasks use
+  process_mixed (one CPU, 12 GB/16 h initially, clamped); converters use process_single.
+- Current SUP depth/chemistry/calibration and whole-bacterial-genome throughput remain unknown. Synthetic
+  software gates establish neither rare detection nor accuracy. Desktop acceptance is a separate release blocker.
+
 ## Verify
 `bash tests/lint.sh && bash tests/unit/run_unit.sh && bash tests/functions.sh && bash tests/sampling.sh &&
-bash tests/window_counts.sh && bash tests/pipeline.sh && bash tests/negatives.sh && bash tests/extreme.sh`.
+bash tests/window_counts.sh && bash tests/pipeline.sh && bash tests/negatives.sh && bash tests/extreme.sh &&
+bash tests/mixed_caller.sh && bash tests/mixed_caller.sh --iupac-probe && bash tests/composition.sh &&
+bash tests/mixed_population.sh`.
+The mandatory ambiguity probe is separate; default mixed_caller does not include it. Then run serially from
+that frozen feature snapshot, with DENSE_SOURCE_RUN explicitly set to the preceding fresh extreme Artifacts path:
+`bash tests/extreme.sh --reuse-source-run "$DENSE_SOURCE_RUN" --mixed_population true` and
+`bash tests/extreme.sh --reuse-source-run "$DENSE_SOURCE_RUN" --mixed_population true --skip_display_tracks true`.
+No old-base dense RUN is an eligible final resume destination. Preserve outputs and cache in place.
 Build the images first: `docker build -t localhost/quickalign-utils:0.1.0 containers/quickalign-utils` and
 `docker build -t localhost/quickalign-browser-test:4.3.0 containers/quickalign-browser-test`.

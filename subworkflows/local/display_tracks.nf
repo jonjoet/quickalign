@@ -8,6 +8,7 @@
 include { levelTag              } from './utils_quickalign'
 include { WINDOW_COUNTS         } from '../../modules/local/window_counts/main'
 include { SAMTOOLS_DISPLAY      } from '../../modules/local/samtools/display/main'
+include { DISPLAY_SKIPPED      } from '../../modules/local/display_skipped/main'
 include { DISPLAY_LEVEL         } from '../../modules/local/display_level/main'
 include { MOSDEPTH              } from '../../modules/local/mosdepth/main'
 include { UCSC_BEDGRAPHTOBIGWIG } from '../../modules/local/ucsc/bedgraphtobigwig/main'
@@ -17,7 +18,7 @@ workflow DISPLAY_TRACKS {
     ch_tracks   // [tmeta, bam, bai, flagstat, [versions.yml]]
     ch_windows  // [rmeta, <ref>.windows.bed]
     ch_fai      // [rmeta, assembly.fasta.fai]
-    targets     // List<Long>: --display_targets in the user's order
+    policy      // displayPolicy(): routing only; skip never enters canonical task inputs
 
     main:
     ch_bam = ch_tracks
@@ -33,35 +34,47 @@ workflow DISPLAY_TRACKS {
             .map { _refId, tmeta, bedgraph, fai -> [tmeta, bedgraph, fai] }
     )
 
-    SAMTOOLS_DISPLAY(
-        ch_bam
-            .join(WINDOW_COUNTS.out.windows, failOnMismatch: true, failOnDuplicate: true)
-            .combine(channel.fromList(targets))
-            .map { tmeta, bam, bai, _bed, counts, target ->
-                [tmeta + [target: target, tag: levelTag(target)], bam, bai, counts]
-            }
-    )
-    DISPLAY_LEVEL(
-        SAMTOOLS_DISPLAY.out.sampled
-            .map { lmeta, sampled, files -> [lmeta.reference, lmeta, sampled, files] }
-            .combine(ch_windows.map { rmeta, bed -> [rmeta.id, bed] }, by: 0)
-            .map { _refId, lmeta, sampled, files, bed -> [lmeta, sampled, files, bed] }
-    )
-
-    // Regroup each track's levels: exactly one per target, each with its display BAM (if built).
+    def targets = policy.targets
     def nTargets = targets.size()
-    ch_levels = DISPLAY_LEVEL.out.level
-        .map { lmeta, tsv -> [lmeta.id + ':' + lmeta.tag, lmeta, tsv] }
-        .join(SAMTOOLS_DISPLAY.out.sampled.map { lmeta, _sampled, files -> [lmeta.id + ':' + lmeta.tag, files] }, failOnMismatch: true, failOnDuplicate: true)
-        .map { _key, lmeta, tsv, files -> [groupKey(lmeta.id, nTargets), tsv, files] }
-        .groupTuple()
-        .map { key, tsvs, files -> [key.toString(), tsvs, files.flatten()] }
-    // Two versions files per level: SAMTOOLS_DISPLAY and DISPLAY_LEVEL.
-    ch_level_versions = SAMTOOLS_DISPLAY.out.versions
-        .mix(DISPLAY_LEVEL.out.versions)
-        .map { lmeta, versions -> [groupKey(lmeta.id, 2 * nTargets), versions] }
-        .groupTuple()
-        .map { key, versions -> [key.toString(), versions] }
+    ch_levels = channel.empty()
+    ch_level_versions = channel.empty()
+    ch_executed_versions = channel.empty()
+    if (policy.skip_display_tracks) {
+        DISPLAY_SKIPPED(WINDOW_COUNTS.out.windows, targets)
+        ch_levels = DISPLAY_SKIPPED.out.levels.map { meta, files -> [meta.id, files, []] }
+        ch_level_versions = DISPLAY_SKIPPED.out.versions.map { meta, versions -> [meta.id, [versions]] }
+        ch_executed_versions = DISPLAY_SKIPPED.out.versions
+    } else {
+        SAMTOOLS_DISPLAY(
+            ch_bam
+                .join(WINDOW_COUNTS.out.windows, failOnMismatch: true, failOnDuplicate: true)
+                .combine(channel.fromList(targets))
+                .map { tmeta, bam, bai, _bed, counts, target ->
+                    [tmeta + [target: target, tag: levelTag(target)], bam, bai, counts]
+                }
+        )
+        DISPLAY_LEVEL(
+            SAMTOOLS_DISPLAY.out.sampled
+                .map { lmeta, sampled, files -> [lmeta.reference, lmeta, sampled, files] }
+                .combine(ch_windows.map { rmeta, bed -> [rmeta.id, bed] }, by: 0)
+                .map { _refId, lmeta, sampled, files, bed -> [lmeta, sampled, files, bed] }
+        )
+
+        // Regroup each track's levels: exactly one per target, each with its display BAM (if built).
+        ch_levels = DISPLAY_LEVEL.out.level
+            .map { lmeta, tsv -> [lmeta.id + ':' + lmeta.tag, lmeta, tsv] }
+            .join(SAMTOOLS_DISPLAY.out.sampled.map { lmeta, _sampled, files -> [lmeta.id + ':' + lmeta.tag, files] }, failOnMismatch: true, failOnDuplicate: true)
+            .map { _key, lmeta, tsv, files -> [groupKey(lmeta.id, nTargets), tsv, files] }
+            .groupTuple()
+            .map { key, tsvs, files -> [key.toString(), tsvs, files.flatten()] }
+        // Two versions files per level: SAMTOOLS_DISPLAY and DISPLAY_LEVEL.
+        ch_level_versions = SAMTOOLS_DISPLAY.out.versions
+            .mix(DISPLAY_LEVEL.out.versions)
+            .map { lmeta, versions -> [groupKey(lmeta.id, 2 * nTargets), versions] }
+            .groupTuple()
+            .map { key, versions -> [key.toString(), versions] }
+        ch_executed_versions = SAMTOOLS_DISPLAY.out.versions.mix(DISPLAY_LEVEL.out.versions)
+    }
 
     ch_out = ch_tracks
         .map { tmeta, bam, bai, flagstat, versions -> [tmeta.id, tmeta, bam, bai, flagstat, versions] }
@@ -77,7 +90,7 @@ workflow DISPLAY_TRACKS {
         }
 
     ch_versions = WINDOW_COUNTS.out.versions
-        .mix(SAMTOOLS_DISPLAY.out.versions, DISPLAY_LEVEL.out.versions, MOSDEPTH.out.versions, UCSC_BEDGRAPHTOBIGWIG.out.versions)
+        .mix(ch_executed_versions, MOSDEPTH.out.versions, UCSC_BEDGRAPHTOBIGWIG.out.versions)
         .map { _meta, versions -> versions }
 
     emit:

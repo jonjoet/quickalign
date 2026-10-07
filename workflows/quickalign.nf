@@ -3,10 +3,11 @@
  * references, align each read group to its assigned references, and build one
  * bundle per reference.
  */
-include { planRun; checkOutdir; displayPolicy } from '../subworkflows/local/utils_quickalign'
+include { planRun; checkOutdir; displayPolicy; mixedPolicy } from '../subworkflows/local/utils_quickalign'
 include { PREPARE_REFERENCES     } from '../subworkflows/local/prepare_references'
 include { ALIGN_READS            } from '../subworkflows/local/align_reads'
 include { DISPLAY_TRACKS         } from '../subworkflows/local/display_tracks'
+include { MIXED_POPULATION       } from '../subworkflows/local/mixed_population'
 include { BUILD_BUNDLES          } from '../subworkflows/local/build_bundles'
 include { MAPPING_SUMMARY        } from '../modules/local/mapping_summary/main'
 include { DUMP_SOFTWARE_VERSIONS } from '../modules/local/dump_software_versions/main'
@@ -28,11 +29,13 @@ workflow QUICKALIGN {
     )
 
     def display = displayPolicy()
-    DISPLAY_TRACKS(ALIGN_READS.out.tracks, PREPARE_REFERENCES.out.windows, PREPARE_REFERENCES.out.fai, display.targets)
+    DISPLAY_TRACKS(ALIGN_READS.out.tracks, PREPARE_REFERENCES.out.windows, PREPARE_REFERENCES.out.fai, display)
+    MIXED_POPULATION(ALIGN_READS.out.tracks, PREPARE_REFERENCES.out.assets, mixedPolicy())
 
     BUILD_BUNDLES(
         PREPARE_REFERENCES.out.assets,
         DISPLAY_TRACKS.out.tracks,
+        MIXED_POPULATION.out.products,
         file("${projectDir}/assets/jbrowse", glob: false),
         plan.bundles,
         plan.track_order,
@@ -43,7 +46,7 @@ workflow QUICKALIGN {
 
     DUMP_SOFTWARE_VERSIONS(
         PREPARE_REFERENCES.out.versions
-            .mix(ALIGN_READS.out.versions, DISPLAY_TRACKS.out.versions, BUILD_BUNDLES.out.versions, MAPPING_SUMMARY.out.versions)
+            .mix(ALIGN_READS.out.versions, DISPLAY_TRACKS.out.versions, MIXED_POPULATION.out.versions, BUILD_BUNDLES.out.versions, MAPPING_SUMMARY.out.versions)
             .collectFile(name: 'collated_versions.yml', newLine: true, sort: true)
     )
 }

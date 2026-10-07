@@ -21,7 +21,7 @@ assigned references and publishes **one portable JBrowse 2 Desktop bundle per re
   input fails the run.
 
 It replaces the quickalign 0.1.0 CLI and Streamlit tool (`jt-dockerfiles/CLI_tools/quickalign` at `d9cea0f`).
-It has no UI. Since 0.3.0 the bundle contract (manifest schema 3) is this pipeline's own; see
+It has no UI. Version 0.4.0 preserves default schema 3 and adds schema 4 for optional mixed analysis or display skipping; see
 [Differences from quickalign 0.1.0](#differences-from-quickalign-010).
 
 ## Requirements
@@ -44,20 +44,22 @@ the utility image, which is built locally and so has a tag but no digest:
 
 | Image | Tools | Steps |
 |---|---|---|
-| `quay.io/biocontainers/samtools:1.22.1--h96c455f_0` | samtools 1.22.1 | `SAMTOOLS_FAIDX`, `SAMTOOLS_FLAGSTAT`, `SAMTOOLS_DISPLAY` |
-| `quay.io/biocontainers/htslib:1.22.1--h566b1c6_0` | bgzip, tabix 1.22.1 | `TABIX_BGZIPTABIX` |
+| `quay.io/biocontainers/samtools:1.22.1--h96c455f_0` | samtools 1.22.1 | `SAMTOOLS_FAIDX`, `SAMTOOLS_FLAGSTAT`, `SAMTOOLS_DISPLAY`, `SAMTOOLS_CALLING_INPUT`, `SAMTOOLS_COMPOSITION_PILEUP` |
+| `quay.io/biocontainers/htslib:1.22.1--h566b1c6_0` | bgzip, tabix 1.22.1 | `TABIX_BGZIPTABIX`, `HTSLIB_CALLED_VARIANTS`, `HTSLIB_COMPOSITION_COUNTS` |
 | `quay.io/biocontainers/bwa-mem2:2.3--he70b90d_0` | bwa-mem2 2.3 | `BWAMEM2_INDEX` |
 | `quay.io/biocontainers/mulled-v2-e5d375990341c5aef3c9aff74f96f66f65375ef6:8f3ad900103a4eb7fde71bb8b4841b1f18683f3f-0` | bwa-mem2 2.3 + samtools 1.22.1 | `BWAMEM2_MEM` (bwa-mem2 piped into `samtools sort`) |
 | `quay.io/biocontainers/mulled-v2-66534bcbb7031a148b13e2ad42583020b9cd25c4:b411340b52d82a9c276d87c7a3dcffc880be762f-0` | minimap2 2.31 + samtools 1.23.1 | `MINIMAP2_ALIGN` (minimap2 piped into `samtools sort`) |
 | `quay.io/biocontainers/mosdepth:0.3.14--h87be163_2` | mosdepth 0.3.14 | `MOSDEPTH` |
 | `quay.io/biocontainers/ucsc-bedgraphtobigwig:482--hdc0a859_0` | bedGraphToBigWig 482 | `UCSC_BEDGRAPHTOBIGWIG` |
 | `quay.io/biocontainers/jbrowse2:4.3.0--hdfd78af_0` | JBrowse CLI 4.3.0 | `JBROWSE_TEXT_INDEX` |
-| `localhost/quickalign-utils:0.1.0` (local build) | Python 3.12.12 | `PREPARE_REFERENCE`, `DISPLAY_WINDOWS`, `WINDOW_COUNTS`, `DISPLAY_LEVEL`, `CHECK_READS`, `JBROWSE_CONFIG`, `JBROWSE_BUNDLE`, `ZIP_BUNDLE`, `MAPPING_SUMMARY`, `DUMP_SOFTWARE_VERSIONS` |
+| `quay.io/biocontainers/freebayes:1.3.10--h3752d28_1` | FreeBayes 1.3.10 | `FREEBAYES_CALL` |
+| `localhost/quickalign-utils:0.1.0` (local build) | Python 3.12.12 | `PREPARE_REFERENCE`, `DISPLAY_WINDOWS`, `WINDOW_COUNTS`, `DISPLAY_LEVEL`, `DISPLAY_SKIPPED`, `FREEBAYES_SUMMARY`, `FREEBAYES_PRODUCTS`, `COMPOSITION_SUMMARY`, `COMPOSITION_PRODUCTS`, `CHECK_READS`, `JBROWSE_CONFIG`, `JBROWSE_BUNDLE`, `ZIP_BUNDLE`, `MAPPING_SUMMARY`, `DUMP_SOFTWARE_VERSIONS` |
 
 The digests of the BioContainers are in each module's `container` line under `modules/local/`. Each module runs one
 tool from one image. Mulled images are used only where an aligner's SAM stream is piped straight into
 `samtools sort`. `BWAMEM2_INDEX` and `BWAMEM2_MEM` carry the same bwa-mem2 build, so the index format always
-matches.
+matches. These bwa-mem2 images are labelled build 2.3 but currently self-report 2.2.1;
+provenance records the executed version string and the pinned image.
 
 No mulled image pairs minimap2 2.31 with samtools 1.22.1, so Nanopore BAMs are sorted by samtools 1.23.1, and
 every other samtools step uses 1.22.1. A bundle's manifest lists the versions of only the tools that touched
@@ -262,7 +264,7 @@ ont,nanopore,single,ont.fastq.gz,,strainA
 
 JBrowse 4.3.0 cannot draw an alignment track when too many records fall in view. Its decoder aborts with
 `RuntimeError: unreachable`, or the window runs out of memory. In tests on a 12,447 bp plasmid, a BAM failed
-at about 3.2–4 million records in view, whatever the zoom. So each read group gets three kinds of track.
+at about 3.2–4 million records in view, whatever the zoom. By default each read group gets three kinds of track; independent display skipping is described below.
 
 - **Full** (`<label> (<layout>) · full`) is every alignment, exactly as the aligner wrote it
   (`alignments/<track>.bam`). Where a window holds more than `--display_ceiling` records, its name adds
@@ -326,7 +328,7 @@ window), `<track>.<tag>.level.tsv`,
 `display/<track>.<tag>.bam(.bai)`, the mosdepth outputs and `<track>.bw`.
 `intermediates/references/<reference id>/<reference id>.windows.bed` holds the windows.
 
-Each bundle (manifest schema 3):
+Each bundle (schema 3 by default; schema 4 when mixed analysis or display skipping is enabled):
 
 ```text
 <prefix>.jbrowse/
@@ -340,7 +342,7 @@ Each bundle (manifest schema 3):
   coverage/<track>.bw
 ```
 
-`manifest.json` (`schema_version: 3`) records:
+`manifest.json` records these shared fields (schema 4 additions are described under mixed observations below):
 - the reference;
 - the annotation, or `null`;
 - the display policy: targets, ceiling, seed and window rules;
@@ -371,7 +373,7 @@ outdir.
 
 ## Parameters
 
-Every parameter defined in `nextflow.config`:
+Core parameters defined in `nextflow.config` (mixed-analysis and skip parameters are listed in the section below):
 
 | Parameter | Default | Meaning |
 |---|---|---|
@@ -408,12 +410,13 @@ with no memory limit, so always give a unit (`32.GB`).
 ## Resources
 
 Each process has a resource label (`conf/base.config`, nf-core shape). The table shows first-attempt requests;
-memory and time, and CPUs except for `process_single`, are multiplied by the attempt number:
+memory and time, and CPUs except for `process_single` and `process_mixed`, are multiplied by the attempt number:
 
 | Label | CPUs | Memory | Time | Processes |
 |---|---|---|---|---|
-| `process_single` | 1 | 6 GB | 4 h | `PREPARE_REFERENCE`, `SAMTOOLS_FAIDX`, `TABIX_BGZIPTABIX`, `CHECK_READS`, `DISPLAY_WINDOWS`, `WINDOW_COUNTS`, `DISPLAY_LEVEL`, `UCSC_BEDGRAPHTOBIGWIG`, `JBROWSE_CONFIG`, `JBROWSE_TEXT_INDEX`, `ZIP_BUNDLE`, `MAPPING_SUMMARY`, `DUMP_SOFTWARE_VERSIONS` |
+| `process_single` | 1 | 6 GB | 4 h | `PREPARE_REFERENCE`, `SAMTOOLS_FAIDX`, `TABIX_BGZIPTABIX`, `CHECK_READS`, `DISPLAY_WINDOWS`, `WINDOW_COUNTS`, `DISPLAY_LEVEL`, `DISPLAY_SKIPPED`, `FREEBAYES_SUMMARY`, `FREEBAYES_PRODUCTS`, `COMPOSITION_SUMMARY`, `COMPOSITION_PRODUCTS`, `UCSC_BEDGRAPHTOBIGWIG`, `JBROWSE_CONFIG`, `JBROWSE_TEXT_INDEX`, `ZIP_BUNDLE`, `MAPPING_SUMMARY`, `DUMP_SOFTWARE_VERSIONS` |
 | `process_low` | 2 | 12 GB | 4 h | `SAMTOOLS_FLAGSTAT`, `SAMTOOLS_DISPLAY`, `MOSDEPTH`, `JBROWSE_BUNDLE` |
+| `process_mixed` | 1 | 12 GB | 16 h | `FREEBAYES_CALL`, `SAMTOOLS_COMPOSITION_PILEUP` |
 | `process_high` | 12 | 72 GB | 16 h | `BWAMEM2_INDEX`, `BWAMEM2_MEM`, `MINIMAP2_ALIGN` |
 
 - **`resourceLimits`.** Every request is clamped to `--max_cpus`, `--max_memory` and `--max_time`. With the defaults
@@ -483,8 +486,131 @@ disk operation, including ZIP CRC verification.
 | Direct CLI read flags (`--illumina-single` …) | Samplesheet only (`.csv`/`.tsv`; the old 5-column `.tsv` still works with one reference) |
 | A label slugging to `annotation` got track ID `annotation`, duplicating the annotation track (invalid bundle) | `annotation` is reserved; such a label gets `annotation-2` (label unchanged) |
 | One BAM track per read group, the full data | Full BAM, display BAMs sampled below `--display_ceiling`, a coverage BigWig, and an all-read-group overlay (issue #2) |
-| Bundle contract fixed (manifest schema 1) | Manifest schema 3; schemas 1 and 2 are no longer written or validated |
+| Bundle contract fixed (manifest schema 1) | Manifest schemas 3/4; schemas 1 and 2 are no longer written or validated |
 
 ## Testing
 
 The test scripts, what each proves and where its artifacts go are described in [tests/README.md](tests/README.md).
+
+## Optional mixed-population observations (0.4.0)
+
+Enable `--mixed_population true` to analyze **each read-group/reference assignment independently** with
+FreeBayes 1.3.10 pooled-continuous calling and a separate full-depth composition branch. Both use the
+canonical full BAM; neither reads sampled display BAMs. Illumina single/paired/interleaved and ONT single
+layouts are supported. Read groups, technologies and references are never pooled together. The default
+is false; no caller or composition processes run while disabled.
+
+`--skip_display_tracks true` independently bypasses SAMTOOLS_DISPLAY and DISPLAY_LEVEL. It retains the
+canonical full BAM/index, density windows/counts, coverage, mapping summary and enabled mixed analyses.
+DISPLAY_SKIPPED records one explicit skipped level per target. Targets must still be nonempty and below
+the ceiling. With skipping false, existing built/not_needed behavior remains. For a dense first group,
+skip mode opens reference, optional annotation and coverage initially; the full alignment remains selectable
+but dense regions may fail to render. A non-dense first group's full alignment still opens initially.
+
+| Parameter | Default | Accepted values |
+|---|---:|---|
+| `mixed_population`, `skip_display_tracks` | false | true/false, including explicit CLI false and YAML booleans |
+| `mixed_min_mapping_quality` | 20 | integer 0–255 |
+| `mixed_min_base_quality` | 20 | integer 1–93; zero would defeat proper-pair overlap suppression |
+| `mixed_min_depth` | 20 | integer 1–2147483647 |
+| `mixed_min_alt_count` | 5 | integer 1–2147483647 |
+| `mixed_min_alt_fraction` | 0.05 | >0 and <=1, at most 12 fractional decimal places after trailing zeros |
+| `mixed_min_alt_strand` | 0 | integer 0–2147483647, per ALT per strand; zero disables this acceptance rule |
+
+All public parameters validate eagerly, even when mixed mode is disabled. Fractions accept trimmed decimal
+strings or numeric configuration/YAML values: `0.0500`, `.05`, `5e-2` and numeric `0.05` become the canonical
+string `"0.05"`; `1.0E-5` becomes `"0.00001"`. At most 64 input characters and exponents -1000..1000 are
+accepted; nonfinite values, booleans, zero, values above one and `1e-13` fail. Invalid precision is never
+rounded into range. An optional two-strand threshold is exposed because the library's strand balance is
+unknown. There is no public arbitrary caller-arguments, maximum-depth, downsampling or skip-high-coverage option.
+Conflicting custom `task.ext` overrides fail at module execution, potentially after alignment, rather than
+being silently reported as the declared policy.
+
+Both analysis branches exclude flags 1796 (unmapped, secondary, QC-fail, duplicate-marked) and **retain
+supplementary alignments**. This retains segments crossing a linearized circular reference's origin.
+Overlapping or chimeric segments can contribute more than once. These are alignment observations, not
+independent molecule counts, genotype frequencies, or clone/cell abundances. No deduplication, circular
+realignment, UMI inference or phasing is added. The canonical BAM is byte-unchanged. Only the derivative
+calling BAM gets a safe single read group with ID and SM equal to `track_id`, preserving platform; native
+VCF samples therefore use track IDs, with human labels retained in bundle metadata.
+
+FreeBayes runs once per assignment with `--pooled-continuous --use-best-n-alleles 0 --haplotype-length 3`,
+the declared MQ/BQ/depth/count/fraction thresholds, and no coverage cap. Derived acceptance requires native
+FILTER PASS or dot, sufficient DP/AO, exact decimal AO/DP threshold, and the configured ALT strand counts.
+**Filtered alternate-observation fraction (AO/DP); not a genotype frequency or clone abundance.** DP may include
+observations of unreported alleles. Native INFO/AF and GT are not relabelled as observation fractions; QUAL
+is site context only. The converter requires finite nonnegative decimal QUAL or dot, nonnegative integer
+counts, RO+sum(AO)<=DP, and single-group SAF+SAR==AO. Native candidate arithmetic is FreeBayes's own floating
+arithmetic; a downstream exact cutoff cannot rescue an allele not emitted natively. Complex event fractions
+belong to that event. Their representation is retained, including non-minimal reference context.
+**No accepted variants means none passed these calling rules; it does not mean no alternative observations
+were present.** Caller mate handling is native FreeBayes behavior and need not equal composition counts.
+
+Composition uses samtools 1.22.1 `mpileup -aa -A -B -d 0 -q MQ -Q BQ --ff 1796 --reverse-del`. BAQ is disabled;
+no normal 8,000-depth cap or display sampling applies. `-d 0` removes the configured cap, not finite integer
+or memory limits. The pinned htslib proper-pair overlap adjustment remains enabled: agreeing proper mates
+sum qualities on a QNAME-hash-selected survivor (cap 200), nullifying the other; disagreeing mates keep the
+higher-quality observation at truncated 0.8 times its quality, with hash selection for ties. The survivor
+can fail BQ. Only proper pairs with mapped mates are eligible; anomalous pairs admitted by `-A` may count
+both observations. Deletion mismatches adjust affected bases; reference skips do not follow that adjustment
+path. Strand follows the surviving alignment, not an inferred molecule. See the
+[samtools 1.22 manual](https://www.htslib.org/doc/1.22/samtools-mpileup.html) and the
+[pinned overlap implementation](https://github.com/samtools/htslib/blob/1.22.1/sam.c#L5910).
+
+**A/C/G/T fractions use the full BAM and the documented composition filters. No usable A/C/G/T observations
+means missing composition, not reference-only.** The exact all-position table has 1-based coordinates and
+forward/reverse counts for A/C/G/T/N, deletion gaps and reference skips. ACGT depth is the eight A/C/G/T
+strand-column sum; N/DEL/SKIP are outside that denominator. Gap observations face BQ at the neighboring query
+position, not an indel-event quality model. Insertion/deletion suffixes do not add reference-position counts;
+this table is not an indel-frequency catalogue. Zero-coverage rows are explicit. Fractions have no interval
+where ACGT depth is zero, while the depth BigWig contains zero there. Counts below caller minimum depth and
+at uncalled positions are retained. BigWigs are floating browser summaries; the integer table is authoritative.
+An entirely unusable assignment has counts/index and zero depth, no fraction files/track, and
+`fraction_status=no_usable_bases`.
+
+Mixed converters currently require DNA-IUPAC reference characters (case-insensitive A/C/G/T and ambiguity
+symbols), although baseline structural FASTA validation also accepts characters such as U, X or '-'. Mixed
+conversion rejects those other characters without tightening baseline reference preparation. Failure may
+occur after alignment/pileup/calling. Separately, pinned FreeBayes source can reject X in the first 100
+characters of a contig before summary; that native failure path is source-known, not runtime-tested here.
+FreeBayes internally converts non-ACGTN reference symbols to N. An emitted REF containing that N where the
+prepared FASTA contains R fails exact REF matching, **with or without a nearby variant**, and prevents that
+assignment's reference bundle, including composition, from completing. There is no N wildcard, rewrite,
+dropped record, successful skip, or blanket upfront rejection of DNA-IUPAC ambiguity. Literal FASTA N matches
+native N: the mandatory native probe observes N>A and, near a variant, CN>TA,CA. Matching records may pass the
+observation rules, but they describe unknown reference bases and do not establish mutation or a microbial
+mixture. Only R and literal N have these native regression cases; no ambiguity-wide emission guarantee follows.
+
+Both flags false writes the existing schema 3. Either flag true writes schema 4. Mixed-enabled bundles add,
+for every group, `mixed/<track>/caller/{analysis.json,native.vcf,native.stderr.log,alleles.tsv.gz,accepted.vcf.gz,accepted.vcf.gz.tbi}`
+and `mixed/<track>/composition/{analysis.json,counts.tsv.gz,counts.tsv.gz.tbi,depth.bw}` plus A/C/G/T.bw when
+fractions are available. Native VCF/stderr and both metadata files are copied byte-for-byte. Original caller
+sample/genotype/context remain available beside the derived sample-free, biallelic accepted VCF (QA_DP,
+QA_RO, QA_AO, QA_AF, QA_SAF, QA_SAR and source ordinals). Products, indexes, settings, commands, image pins,
+versions, source links and hashes travel in the bundle and ZIP with `save_intermediates=false`.
+When true, only final product directories publish under `intermediates/mixed/<reference>/<track>/caller/`
+and `.../composition/`; filtered BAMs and compressed pileups stay in work.
+
+Select standard JBrowse tracks `<track>:variants`, `<track>:composition`, and `<track>:composition-depth`
+under Mixed population / technology / label. These tracks do not open automatically. The four-line fraction
+plot has fixed linear 0–1 scale; variant details expose the QA fields. Download exact tables from the bundle;
+`tabix -R query.bed mixed/<track>/composition/counts.tsv.gz` queries using a BED file, which also avoids
+ambiguous region strings for contig names containing colons. The derived VCF has its own tabix index.
+Use the existing resolver scripts after relocating the complete bundle; no custom plugin is required.
+
+Changing display seed/targets/ceiling/skip leaves all analysis tasks cached and products byte-identical.
+Changing caller depth/count/fraction leaves composition and the MQ-only caller input filter cached; changing
+strand alone also leaves the native call cached. Surviving assignments remain cached after assignment edits.
+Disabling mixed mode removes mixed tracks/files from newly published bundles and ZIPs; disabling display
+skipping restores ordinary sampled/not-needed behavior. Branch versions stay with their own assignment;
+there is no run-wide bundle barrier.
+
+FreeBayes and pileup each request one CPU, 12 GB and 16 h initially (`process_mixed`); converters request one
+CPU, 6 GB and 4 h. The existing retry policy and user resource ceilings clamp requests. Full-depth processing
+scales with aligned bases and can consume substantial work storage. **Bacterial-genome ONT throughput for
+single-threaded FreeBayes within 16 h is unknown.** A synthetic dense plasmid pass does not establish that
+limit for whole bacterial genomes or the user's unknown depth. Actual current-SUP chemistry/basecaller,
+library, depth and biological calibration remain unknown. Synthetic correctness is not rare-allele detection,
+accuracy, calibrated confidence, or clone inference. See the [research decision](docs/research/2026-10-06-mixed-population-callers.md)
+and [verification recipes](tests/README.md). Desktop 4.3.0 acceptance is a separate release gate; Web rendering
+does not establish Desktop behavior.

@@ -46,6 +46,10 @@ def validateParams() {
     if (!(params.display_seed.toString() ==~ /^[0-9]{1,9}$/)) {
         error("ERROR: --display_seed must be a non-negative integer")
     }
+    mixedPolicy()
+    if (!(params.skip_display_tracks.toString() in ['true', 'false'])) {
+        error('ERROR: --skip_display_tracks must be true or false')
+    }
     def targets = displayTargets()
     if (!targets || targets.any { target -> !(target ==~ /^[1-9][0-9]{0,11}$/) }) {
         error("ERROR: --display_targets must be one or more positive integers, comma-separated (e.g. 1000000 or 500000,1000000)")
@@ -73,6 +77,7 @@ def displayPolicy() {
         targets: displayTargets().collect { target -> target as Long },
         ceiling: params.display_ceiling.toString() as Long,
         seed   : params.display_seed.toString() as Long,
+        skip_display_tracks: params.skip_display_tracks.toString() == 'true',
     ]
 }
 
@@ -327,4 +332,48 @@ def checkOutdir(List prefixes) {
     if (unexpected) {
         error("ERROR: ${dir} already holds outputs this run would not produce: ${unexpected.join(', ')}. Use a new --outdir or remove them.")
     }
+}
+
+// Normalize user values once, before channels. Producer boundaries accept only these typed policies.
+def mixedInteger(String name, Long minimum, Long maximum) {
+    def raw = params[name]
+    if (raw instanceof Boolean || !(raw.toString() ==~ /[0-9]{1,10}/)) {
+        error("ERROR: --${name} must be an integer in ${minimum}..${maximum}")
+    }
+    def value = raw.toString() as Long
+    if (value < minimum || value > maximum) error("ERROR: --${name} must be an integer in ${minimum}..${maximum}")
+    return value
+}
+
+def mixedFraction(raw) {
+    def message = 'ERROR: --mixed_min_alt_fraction must be >0 and <=1 with at most 12 decimal places (exponent -1000..1000)'
+    if (!(raw instanceof CharSequence || raw instanceof Number) || raw instanceof Boolean) error(message)
+    def text = raw.toString().trim()
+    if (text.size() > 64 || !(text ==~ /[+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?/)) error(message)
+    def parts = text.toLowerCase().split('e')
+    if (parts.size() == 2) {
+        def exponent = new BigInteger(parts[1])
+        if (exponent < -1000 || exponent > 1000) error(message)
+    }
+    def value = new BigDecimal(text).stripTrailingZeros()
+    if (value <= 0 || value > 1 || value.scale() > 12) error(message)
+    return value.toPlainString()
+}
+
+def mixedPolicy() {
+    if (!(params.mixed_population.toString() in ['true', 'false'])) error('ERROR: --mixed_population must be true or false')
+    def mq = mixedInteger('mixed_min_mapping_quality', 0L, 255L)
+    def bq = mixedInteger('mixed_min_base_quality', 1L, 93L)
+    def caller = [min_mapping_quality: mq, min_base_quality: bq, exclude_flags: 1796,
+        use_best_n_alleles: 0, haplotype_length: 3,
+        min_depth: mixedInteger('mixed_min_depth', 1L, 2147483647L),
+        min_alt_count: mixedInteger('mixed_min_alt_count', 1L, 2147483647L),
+        min_alt_strand: mixedInteger('mixed_min_alt_strand', 0L, 2147483647L),
+        mode: 'pooled-continuous', min_alt_fraction: mixedFraction(params.mixed_min_alt_fraction),
+        coverage_limit: null, overlap_policy: 'freebayes_native', read_group_policy: 'track_id']
+    def composition = [min_mapping_quality: mq, min_base_quality: bq, exclude_flags: 1796,
+        max_depth_argument: 0, baq: false, count_orphans: true, reverse_del: true,
+        overlap_policy: 'htslib_1.22.1_proper_pair_adjustment', positions: 'all_reference_positions',
+        fraction_denominator: 'acgt_depth']
+    return [enabled: params.mixed_population.toString() == 'true', caller: caller, composition: composition]
 }

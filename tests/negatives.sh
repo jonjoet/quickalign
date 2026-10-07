@@ -39,6 +39,24 @@ expect_fail targets_bare    "ERROR: --display_targets must be one or more positi
 expect_fail ceiling_value   "ERROR: --display_ceiling must be a positive integer" --input "$FIX/read-groups.tsv" "${REF[@]}" --display_ceiling 0
 expect_fail seed_value      "ERROR: --display_seed must be a non-negative integer" --input "$FIX/read-groups.tsv" "${REF[@]}" --display_seed x
 
+# All new public parameters reject invalid values eagerly even while disabled.
+for spec in mixed_population:yes skip_display_tracks:yes mixed_min_mapping_quality:256 mixed_min_mapping_quality:-1 \
+    mixed_min_base_quality:0 mixed_min_base_quality:94 mixed_min_depth:0 mixed_min_depth:2147483648 \
+    mixed_min_alt_count:0 mixed_min_alt_strand:-1 mixed_min_alt_fraction:0 mixed_min_alt_fraction:1.01 \
+    mixed_min_alt_fraction:1e-13 mixed_min_alt_fraction:NaN mixed_min_alt_fraction:true mixed_min_alt_fraction:1e1001; do
+    key=${spec%%:*}; value=${spec#*:}; name="invalid-$key-$value"
+    expect_fail "$name" "ERROR: --$key must be" --input "$FIX/read-groups.tsv" "${REF[@]}" "--$key" "$value"
+    if grep -q 'executor >' "$RUN/$name.log"; then echo "FAIL $name: eager guard launched tasks" >&2; exit 1; fi
+done
+for skip in false true; do
+    printf 'display_targets: []\nskip_display_tracks: %s\n' "$skip" > "$RUN/empty-$skip.yaml"
+    expect_fail "empty-targets-$skip" 'ERROR: --display_targets must be one or more positive integers' \
+        --input "$FIX/read-groups.tsv" "${REF[@]}" -params-file "$RUN/empty-$skip.yaml"
+done
+printf 'skip_display_tracks: maybe\n' > "$RUN/bad-skip.yaml"
+expect_fail yaml_skip 'ERROR: --skip_display_tracks must be true or false' \
+    --input "$FIX/read-groups.tsv" "${REF[@]}" -params-file "$RUN/bad-skip.yaml"
+
 # ---- content validation inside tasks ----
 mkdir -p "$RUN/in/seqid" && printf 'chrX\tt\tgene\t1\t10\t.\t+\t.\tID=x\n' > "$RUN/in/seqid/bad.gff3"
 expect_fail unknown_seqid "unknown reference sequence 'chrX'" --input "$FIX/read-groups.tsv" --fasta "$FIX/refA.fasta" --gff "$RUN/in/seqid/bad.gff3"
