@@ -23,6 +23,7 @@ from qa_common import SAFE_TOKEN, WINDOW_BP, WINDOW_STEP_BP, ValidationError, le
 SCHEMA_VERSION = 3
 MAX_MANIFEST_BYTES = 2 * 1024 * 1024
 MAX_CONFIG_BYTES = 16 * 1024 * 1024
+MAX_SCHEMA4_MANIFEST_BYTES = MAX_CONFIG_BYTES
 ASSEMBLY = "assembly"
 REFERENCE_TRACK_ID = "assembly-ReferenceSequenceTrack"
 ANNOTATION_TRACK_ID = "annotation"
@@ -60,11 +61,18 @@ MIXED_PINS = {
     "htslib": ("1.22.1", "quay.io/biocontainers/htslib:1.22.1--h566b1c6_0@sha256:ff9d466929dc2d587128afc213fc4516d936ccc5e7fa39f39d3769f76b471293"),
     "bedGraphToBigWig": ("482", "quay.io/biocontainers/ucsc-bedgraphtobigwig:482--hdc0a859_0@sha256:40ace9b457123ecd48fc58497b3bf1a1e7c39938f36752bcc8d4bf7a488ec31a"),
 }
+MIXED_TOOL_ALIASES = {
+    "bgzip": "htslib", "tabix": "htslib", "htslib": "htslib",
+    "freebayes": "freebayes", "samtools": "samtools",
+    "bedGraphToBigWig": "bedGraphToBigWig", "ucsc-bedgraphtobigwig": "bedGraphToBigWig",
+}
 MIXED_README = """
 Mixed population (select these tracks from the track selector)
+Caller and composition both use the canonical full BAM (alignments/<track>.bam), never a sampled display BAM.
 Filtered alternate-observation fraction (AO/DP); not a genotype frequency or clone abundance.
 Caller AO/DP uses FreeBayes ALT observations over its full site DP, not INFO/AF or genotypes.
 Complex REF/ALT events retain their native identity and are not per-base composition estimates.
+N-containing accepted records are observations against unknown reference bases, not evidence of mutation or mixture.
 No accepted variants means none passed these calling rules; it does not mean no alternative observations were present.
 A/C/G/T fractions use the full BAM and the documented composition filters. No usable A/C/G/T observations means missing composition, not reference-only.
 The denominator is filtered ACGT depth; each numerator sums that base's forward and reverse observations.
@@ -214,6 +222,16 @@ def _read_json(path: Path, *, label: str, maximum: int) -> Any:
         raise
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         raise ValidationError(f"{label} is not valid bounded UTF-8 JSON") from exc
+
+
+def _read_manifest(path: Path) -> Any:
+    """Schema 4 embeds complete producer records; both schemas still have bounded reads."""
+    manifest = _read_json(path, label="manifest.json", maximum=MAX_SCHEMA4_MANIFEST_BYTES)
+    is_schema4 = isinstance(manifest, dict) and type(manifest.get("schema_version")) is int \
+        and manifest["schema_version"] == 4
+    if not is_schema4 and path.stat().st_size > MAX_MANIFEST_BYTES:
+        raise ValidationError(f"manifest.json exceeds the {MAX_MANIFEST_BYTES}-byte limit")
+    return manifest
 
 
 def parse_flagstat(text: str) -> tuple[int, int]:
@@ -650,16 +668,22 @@ def write_readmes(root: Path, sample: str, *, annotated: bool, tracks: tuple[Bun
         initial = f"The initial view contains reference{', annotation' if annotated else ''} and coverage only."
         if not tracks[0].over_ceiling:
             initial = f"The initial view contains reference{', annotation' if annotated else ''}, coverage and the first read group's full alignment."
-        text = text[:start] + initial + """
+        track_text = """
 Full alignments remain available in the track selector. Sampled display tracks were disabled.
 
 The tracks
 - Coverage (all read groups): full-data coverage, one line per read group.
+  Switch it to a log scale with the track menu: Score > Scale type > Log scale.
 - Full alignments: every alignment in alignments/<track>.bam, available for downloads and command-line tools.
-  Dense regions will not render; sampled display tracks disabled; use coverage.
+"""
+        if any(track.over_ceiling for track in tracks):
+            track_text += "  Dense regions will not render; sampled display tracks disabled; use coverage.\n"
+        track_text += """
 - Coverage (all reads): one read group's coverage on its own.
+- "Max layout height reached" on a deep alignment track is normal: JBrowse draws the rows that fit.
 
-""" + text[end:]
+"""
+        text = text[:start] + initial + track_text + text[end:]
     if any(track.analysis is not None for track in tracks):
         text += MIXED_README
     (root / "README.txt").write_text(text, encoding="utf-8", newline="\n")
@@ -749,8 +773,7 @@ def validate_bundle(path: Path) -> dict[str, Any]:
         root = root.resolve(strict=True)
     except OSError as exc:
         raise ValidationError(f"Could not resolve bundle path: {exc}") from exc
-    manifest = _read_json(_contained_regular_file(root, PurePosixPath("manifest.json"), context="manifest"),
-                          label="manifest.json", maximum=MAX_MANIFEST_BYTES)
+    manifest = _read_manifest(_contained_regular_file(root, PurePosixPath("manifest.json"), context="manifest"))
     if not isinstance(manifest, dict) or manifest.get("schema") != "quickalign-bundle" \
             or type(manifest.get("schema_version")) is not int or manifest["schema_version"] not in (3, 4):
         raise ValidationError("Unsupported quickalign bundle manifest (expected schema_version 3 or 4)")
@@ -766,6 +789,9 @@ def validate_bundle(path: Path) -> dict[str, Any]:
         raise ValidationError("Unannotated bundles must not contain annotation or Trix files")
     try:
         reference = manifest["reference"]
+        if not isinstance(reference, dict) or not isinstance(reference.get("id"), str) \
+                or not SAFE_TOKEN.fullmatch(reference["id"]):
+            raise ValidationError("Manifest reference.id must be a safe nonempty identifier")
         contigs = {contig["name"]: contig["length"] for contig in reference["contigs"]}
         annotation_display = annotation["display_name"] if annotated else None
         if reference["files"] != list(REFERENCE_FILES) or (annotated and annotation != {
@@ -839,16 +865,26 @@ def check_inputs(inputs: dict) -> None:
         raise ValidationError("A bundle needs at least one track and unique track IDs")
     if any(not isinstance(track_id, str) or not SAFE_TOKEN.fullmatch(track_id) for track_id in ids):
         raise ValidationError("Unsafe track ID in bundle inputs")
-    if not isinstance(inputs["reference"].get("id"), str) or not SAFE_TOKEN.fullmatch(inputs["reference"]["id"]):
-        raise ValidationError("Unsafe reference ID in bundle inputs")
+    reference = inputs.get("reference")
+    if not isinstance(reference, dict) or not isinstance(reference.get("id"), str) \
+            or not SAFE_TOKEN.fullmatch(reference["id"]):
+        raise ValidationError("Bundle inputs reference.id must be a safe nonempty identifier")
     if ANNOTATION_TRACK_ID in ids:
         raise ValidationError(f"Track ID {ANNOTATION_TRACK_ID!r} is reserved for the annotation track")
     if orders != sorted(set(orders)):
         raise ValidationError("Tracks must arrive sorted by samplesheet order")
-    targets = inputs["run"].get("display_targets")
+    _check_display_input_policy(inputs["run"])
+
+
+def _check_display_input_policy(run: dict) -> None:
+    targets = run.get("display_targets")
     if not isinstance(targets, list) or not targets or len(set(targets)) != len(targets) or any(
             type(target) is not int or target < 1 for target in targets):
         raise ValidationError("Bundle inputs need distinct positive integer run.display_targets")
+    if type(run.get("display_ceiling")) is not int or run["display_ceiling"] <= max(targets):
+        raise ValidationError("Bundle inputs run.display_ceiling must be an integer above every display target")
+    if type(run.get("display_seed")) is not int or run["display_seed"] < 0:
+        raise ValidationError("Bundle inputs run.display_seed must be a nonnegative integer")
 
 
 def tracks_from_inputs(inputs: dict, levels: dict[str, tuple[DisplayLevel, ...]],
@@ -902,11 +938,17 @@ def _manifest_state(manifest: dict) -> tuple[bool, bool]:
         raise ValidationError("Schema 3 forbids mixed/skip fields")
     if manifest["schema_version"] == 4 and not any(state):
         raise ValidationError("Schema 4 requires mixed analysis or skipped displays")
+    if manifest["schema_version"] == 4:
+        run = manifest.get("run")
+        if not isinstance(run, dict) or type(run.get("skip_display_tracks")) is not bool \
+                or run["skip_display_tracks"] != state[1]:
+            raise ValidationError("Schema 4 run.skip_display_tracks must be a boolean matching display_policy.skip_display_tracks")
     return state
 
 
 def _check_input_levels(inputs: dict, levels: dict[str, tuple[DisplayLevel, ...]]) -> None:
     _, skip = _input_state(inputs)
+    _check_display_input_policy(inputs["run"])
     targets = inputs["run"]["display_targets"]
     if set(levels) != {item["track_id"] for item in inputs["tracks"]}:
         raise ValidationError("Display levels do not match input tracks")
@@ -961,6 +1003,63 @@ def _check_policy(policy: Any, kind: str) -> None:
     if kind == "caller" and (not isinstance(policy["min_alt_fraction"], str) or not re.fullmatch(
             r"(0\.[0-9]{0,11}[1-9]|1)", policy["min_alt_fraction"])):
         raise ValidationError("Caller min_alt_fraction must be a canonical decimal string")
+
+
+def _command_program_arguments(argv: list[str]) -> set[int]:
+    """Locate awk/sed program literals, without evaluating or attempting to validate their code."""
+    if argv[0] not in ("awk", "gawk", "mawk", "sed", "gsed"):
+        return set()
+    programs = set()
+    supplied_program = False
+    index = 1
+    while index < len(argv):
+        arg = argv[index]
+        if arg in ("-e", "--expression", "--source"):
+            if index + 1 < len(argv):
+                programs.add(index + 1)
+            supplied_program = True
+            index += 2
+            continue
+        if arg.startswith(("--expression=", "--source=")) or (arg.startswith("-e") and len(arg) > 2):
+            programs.add(index)
+            supplied_program = True
+        elif arg in ("-f", "--file"):
+            supplied_program = True
+            index += 2
+            continue
+        elif arg.startswith("--file=") or (arg.startswith("-f") and len(arg) > 2):
+            supplied_program = True
+        elif argv[0] in ("awk", "gawk", "mawk") and arg in ("-F", "-v", "--field-separator", "--assign"):
+            index += 2
+            continue
+        elif not arg.startswith("-") and not supplied_program:
+            programs.add(index)
+            supplied_program = True
+        index += 1
+    # A bare absolute path is still suspicious in a program slot. Exempt recognizable program text only.
+    return {index for index in programs if re.search(r"\s|[{};$]", argv[index])
+            or re.search(r"(?:^|=|^-e)/.+/(?:[a-z]*)$", argv[index])}
+
+
+def _check_command_paths(argv: list[str]) -> None:
+    """Heuristic provenance guard for path tokens; effective execution enforcement belongs to A/B.
+
+    Legitimate awk/sed program text is not a filename. File arguments and option values (including
+    --out=/absolute and -o/absolute) must remain relative and contain no parent traversal.
+    """
+    programs = _command_program_arguments(argv)
+    for index, arg in enumerate(argv):
+        if index in programs:
+            continue
+        value = arg
+        if arg.startswith("-") and "=" in arg:
+            value = arg.partition("=")[2]
+        elif re.match(r"^-[A-Za-z](?:[/\\]|\.\.(?:[/\\]|$)|[A-Za-z]:[/\\])", arg):
+            value = arg[2:]
+        value = value.strip("\"'")
+        if value.startswith(("/", "\\\\")) or re.match(r"^[A-Za-z]:[/\\]", value) \
+                or ".." in value.replace("\\", "/").split("/") or value in ("…", "..."):
+            raise ValidationError("Product commands must use literal relative paths")
 
 
 def _check_product(metadata: Any, kind: str, *, reference_id: str, track_id: str,
@@ -1021,12 +1120,16 @@ def _check_product(metadata: Any, kind: str, *, reference_id: str, track_id: str
     identities = []
     for tool in tools:
         _exact_keys(tool, {"name", "version", "image"}, "Product tool")
-        if any(not isinstance(tool[key], str) or not tool[key] for key in tool):
+        if any(not isinstance(tool[key], str) or not tool[key].strip() for key in tool):
             raise ValidationError("Invalid product tool strings")
-        if tool["image"] == "localhost/quickalign-utils:0.1.0":
-            if not re.fullmatch(r"3\.[0-9]+\.[0-9]+", tool["version"]):
+        if tool["image"] not in {image for version, image in MIXED_PINS.values()} | {"localhost/quickalign-utils:0.1.0"}:
+            raise ValidationError("Unexpected mixed tool image pin")
+        if tool["name"] in ("python", "python3"):
+            if tool["image"] != "localhost/quickalign-utils:0.1.0" \
+                    or not re.fullmatch(r"3\.[0-9]+\.[0-9]+", tool["version"]):
                 raise ValidationError("Invalid utility tool pin")
-        elif (tool["version"], tool["image"]) not in MIXED_PINS.values():
+        elif tool["name"] in MIXED_TOOL_ALIASES and (tool["version"], tool["image"]) != \
+                MIXED_PINS[MIXED_TOOL_ALIASES[tool["name"]]]:
             raise ValidationError("Unexpected mixed tool version/image pin")
         identities.append((tool["name"], tool["image"]))
     required_images = {MIXED_PINS[name][1] for name in (
@@ -1048,8 +1151,7 @@ def _check_product(metadata: Any, kind: str, *, reference_id: str, track_id: str
                 or not isinstance(argv, list) or not argv or any(not isinstance(arg, str) or not arg or "\x00" in arg
                                                                for arg in argv):
             raise ValidationError("Invalid product command/order")
-        if any(arg.startswith(("/", "../")) or "/../" in arg or arg in ("…", "...") for arg in argv):
-            raise ValidationError("Product commands must use literal relative paths")
+        _check_command_paths(argv)
         previous = stages.index(command["stage"])
     if {command["stage"] for command in commands} != set(stages):
         raise ValidationError("Product commands are missing pipeline stages")

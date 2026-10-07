@@ -39,8 +39,11 @@ TOOLS = {
     "freebayes": {"name": "freebayes", "version": "1.3.10", "image": "quay.io/biocontainers/freebayes:1.3.10--h3752d28_1@sha256:212b2e7182fec427e0d6956ac8e9636e87de9a19c92cb7a20326a9ce8f99a9c6"},
     "samtools": {"name": "samtools", "version": "1.22.1", "image": "quay.io/biocontainers/samtools:1.22.1--h96c455f_0@sha256:23dc2c29f457a448a0d341fb97b2632a2c8004925214cb6420562a5b12adf8a2"},
     "bgzip": {"name": "bgzip", "version": "1.22.1", "image": "quay.io/biocontainers/htslib:1.22.1--h566b1c6_0@sha256:ff9d466929dc2d587128afc213fc4516d936ccc5e7fa39f39d3769f76b471293"},
+    "tabix": {"name": "tabix", "version": "1.22.1", "image": "quay.io/biocontainers/htslib:1.22.1--h566b1c6_0@sha256:ff9d466929dc2d587128afc213fc4516d936ccc5e7fa39f39d3769f76b471293"},
+    "gzip": {"name": "gzip", "version": "BusyBox 1.36.1", "image": "quay.io/biocontainers/samtools:1.22.1--h96c455f_0@sha256:23dc2c29f457a448a0d341fb97b2632a2c8004925214cb6420562a5b12adf8a2"},
     "bedGraphToBigWig": {"name": "bedGraphToBigWig", "version": "482", "image": "quay.io/biocontainers/ucsc-bedgraphtobigwig:482--hdc0a859_0@sha256:40ace9b457123ecd48fc58497b3bf1a1e7c39938f36752bcc8d4bf7a488ec31a"},
-    "python": {"name": "python", "version": "3.12.0", "image": "localhost/quickalign-utils:0.1.0"},
+    "ucsc-bedgraphtobigwig": {"name": "ucsc-bedgraphtobigwig", "version": "482", "image": "quay.io/biocontainers/ucsc-bedgraphtobigwig:482--hdc0a859_0@sha256:40ace9b457123ecd48fc58497b3bf1a1e7c39938f36752bcc8d4bf7a488ec31a"},
+    "python": {"name": "python", "version": "3.12.12", "image": "localhost/quickalign-utils:0.1.0"},
 }
 
 
@@ -69,7 +72,7 @@ def fixture_product(root, inputs, track, kind, *, empty=False):
         counts = {"native_records": 0 if empty else 1, "native_alts": 0 if empty else 1,
                   "accepted_alts": 0 if empty else 1}
         policy = CALLER_POLICY
-        tool_names = ["bgzip", "freebayes", "python", "samtools"]
+        tool_names = ["bgzip", "freebayes", "python", "samtools", "tabix"]
         commands = [
             {"stage": "SAMTOOLS_CALLING_INPUT", "argv": ["samtools", "view", "--no-PG", "-b", "-F", "1796", "-q", "20", "-o", "filtered.tmp.bam", "input/reads.bam"]},
             {"stage": "FREEBAYES_CALL", "argv": ["freebayes", "--fasta-reference", "input/assembly.fasta", "--pooled-continuous", "--use-best-n-alleles", "0", "--haplotype-length", "3", "--min-mapping-quality", "20", "--min-base-quality", "20", "--min-coverage", "20", "--min-alternate-count", "5", "--min-alternate-fraction", "0.05", "input/filtered.bam"]},
@@ -86,7 +89,7 @@ def fixture_product(root, inputs, track, kind, *, empty=False):
         counts = {"reference_positions": 4, "acgt_positions": 0 if empty else 1,
                   "pileup_observations": 0 if empty else 20, "acgt_observations": 0 if empty else 20}
         policy = COMPOSITION_POLICY
-        tool_names = ["bedGraphToBigWig", "bgzip", "python", "samtools"]
+        tool_names = ["bgzip", "gzip", "python", "samtools", "tabix", "ucsc-bedgraphtobigwig"]
         commands = [
             {"stage": "SAMTOOLS_COMPOSITION_PILEUP", "argv": ["samtools", "mpileup", "-aa", "-A", "-B", "-d", "0", "-q", "20", "-Q", "20", "--ff", "1796", "--reverse-del", "-f", "input/assembly.fasta", "input/reads.bam"]},
             {"stage": "COMPOSITION_SUMMARY", "argv": ["qa_composition.py", "summary", "--pileup", "full.pileup.gz"]},
@@ -346,7 +349,7 @@ def test_exact_metadata_shapes_and_policies_rejected(tmp_path, kind, damage):
         elif damage == "tool_extra":
             m["tools"].append(m["tools"][0])
         elif damage == "tool_missing":
-            m["tools"].pop()
+            m["tools"] = [tool for tool in m["tools"] if tool["name"] != "python"]
         elif damage == "command_absolute":
             m["commands"][0]["argv"].append("/home/private/input.bam")
         elif damage == "command_missing_argv":
@@ -640,3 +643,203 @@ def test_zero_acgt_with_nonzero_ambiguous_or_gap_observations_has_depth_only(tmp
     qa_build_bundle.build(inputs, staged, out)
     assert all(g["mixed_population"]["composition"]["metadata"]["fraction_status"] == "no_usable_bases"
                for g in validate_bundle(out)["read_groups"])
+
+
+# Review fixes: independent tool lists mirror retained native producer metadata, including helpers.
+@pytest.mark.parametrize("kind,expected", [
+    ("caller", ["bgzip", "freebayes", "python", "samtools", "tabix"]),
+    ("composition", ["bgzip", "gzip", "python", "samtools", "tabix", "ucsc-bedgraphtobigwig"]),
+])
+def test_real_producer_tool_lists_are_preserved_intact(tmp_path, kind, expected):
+    out, staged = mixed_build(tmp_path)
+    source = staged / "mixed" / kind / f"reads-one.{kind}" / "analysis.json"
+    block = validate_bundle(out)["read_groups"][0]["mixed_population"][kind]
+    assert [tool["name"] for tool in block["metadata"]["tools"]] == expected
+    assert (out / block["metadata_file"]).read_bytes() == source.read_bytes()
+    if kind == "composition":
+        assert next(tool for tool in block["metadata"]["tools"] if tool["name"] == "gzip")["version"] == "BusyBox 1.36.1"
+
+
+@pytest.mark.parametrize("name", ["bgzip", "tabix", "htslib", "samtools", "freebayes", "bedGraphToBigWig", "ucsc-bedgraphtobigwig", "python", "python3"])
+@pytest.mark.parametrize("damage", ["version", "image"])
+def test_headline_executable_and_package_alias_pins_remain_strict(tmp_path, name, damage):
+    kind = "caller" if name == "freebayes" else "composition"
+    inputs = inputs_for()
+    staged = mixed_stage(tmp_path, inputs)
+    path = staged / "mixed" / kind / f"reads-one.{kind}" / "analysis.json"
+    def change(m):
+        canonical_name = {"htslib": "bgzip", "bedGraphToBigWig": "ucsc-bedgraphtobigwig", "python3": "python"}.get(name, name)
+        tool = next(tool for tool in m["tools"] if tool["name"] == canonical_name)
+        tool["name"] = name
+        tool[damage] = "0.0.0" if damage == "version" else TOOLS["samtools" if name in ("python", "python3") else "python"]["image"]
+        m["tools"].sort(key=lambda tool: (tool["name"], tool["image"]))
+    edit_json(path, change)
+    with pytest.raises(ValidationError, match="tool.*pin"):
+        qa_build_bundle.build(inputs, staged, tmp_path / "out.jbrowse")
+
+
+@pytest.mark.parametrize("name", ["htslib", "bedGraphToBigWig", "python3"])
+def test_truthful_headline_aliases_in_their_pinned_images_are_accepted(tmp_path, name):
+    inputs = inputs_for()
+    staged = mixed_stage(tmp_path, inputs)
+    path = staged / "mixed/composition/reads-one.composition/analysis.json"
+    def change(m):
+        original = {"htslib": "bgzip", "bedGraphToBigWig": "ucsc-bedgraphtobigwig", "python3": "python"}[name]
+        next(tool for tool in m["tools"] if tool["name"] == original)["name"] = name
+        m["tools"].sort(key=lambda tool: (tool["name"], tool["image"]))
+    edit_json(path, change)
+    qa_build_bundle.build(inputs, staged, tmp_path / "out.jbrowse")
+
+
+@pytest.mark.parametrize("key,value", [("name", ""), ("version", ""), ("version", "  "), ("image", ""), ("version", None)])
+def test_helper_tool_records_still_require_nonempty_strings(tmp_path, key, value):
+    inputs = inputs_for()
+    staged = mixed_stage(tmp_path, inputs)
+    path = staged / "mixed/composition/reads-one.composition/analysis.json"
+    edit_json(path, lambda m: next(tool for tool in m["tools"] if tool["name"] == "gzip").update({key: value}))
+    with pytest.raises(ValidationError, match="tool strings"):
+        qa_build_bundle.build(inputs, staged, tmp_path / "out.jbrowse")
+
+
+def test_ninety_six_group_schema4_manifest_can_exceed_legacy_limit(tmp_path):
+    inputs = inputs_for()
+    inputs["tracks"] = [{**copy.deepcopy(INPUTS["tracks"][0]), "track_id": f"plate-{i:03}", "order": i}
+                        for i in range(96)]
+    staged = mixed_stage(tmp_path, inputs, densest={track["track_id"]: 500 for track in inputs["tracks"]})
+    # A long but valid literal awk program models substantial per-group command provenance. It is
+    # metadata in this opaque packaging fixture; no awk command or producer is executed by this test.
+    program = "BEGIN { " + "x += 0; " * 3000 + "print x }"
+    for track in inputs["tracks"]:
+        path = staged / "mixed/caller" / f'{track["track_id"]}.caller/analysis.json'
+        edit_json(path, lambda m: m["commands"].insert(0, {
+            "stage": "SAMTOOLS_CALLING_INPUT", "argv": ["awk", program, "canonical.header.sam"]}))
+    out = tmp_path / "plate.jbrowse"
+    qa_build_bundle.build(inputs, staged, out)
+    assert 2 * 1024 * 1024 < (out / "manifest.json").stat().st_size < 16 * 1024 * 1024
+    assert len(validate_bundle(out)["read_groups"]) == 96
+
+
+@pytest.mark.parametrize("mixed,limit", [(False, 2 * 1024 * 1024), (True, 16 * 1024 * 1024)])
+def test_manifest_reads_keep_bounded_per_schema_limits(tmp_path, mixed, limit):
+    out, _ = mixed_build(tmp_path, inputs_for(mixed, False))
+    path = out / "manifest.json"
+    with path.open("ab") as stream:
+        stream.write(b" " * (limit + 1 - path.stat().st_size))
+    with pytest.raises(ValidationError, match=f"manifest.json exceeds the {limit}-byte limit"):
+        validate_bundle(out)
+
+
+@pytest.mark.parametrize("argv", [
+    ["awk", "-F", r"\t", "-v", "expected=reads-one", '/^@RG/ { n++ } END { exit !(n==1) }', "canonical.header.sam"],
+    ["awk", r'/^@RG\t/ { print $0 }', "canonical.header.sam"],
+    ["sed", r'/^@RG\t/d', "canonical.header.sam"],
+    ["sed", "-e", r'/^@RG/d', "canonical.header.sam"],
+    ["sed", r'-e/^@RG/d', "canonical.header.sam"],
+    ["sed", r'--expression=/^@RG/d', "canonical.header.sam"],
+])
+def test_awk_and_sed_program_literals_are_not_mistaken_for_paths(tmp_path, argv):
+    inputs = inputs_for()
+    staged = mixed_stage(tmp_path, inputs)
+    path = staged / "mixed/caller/reads-one.caller/analysis.json"
+    edit_json(path, lambda m: m["commands"].insert(0, {"stage": "SAMTOOLS_CALLING_INPUT", "argv": argv}))
+    out = tmp_path / "out.jbrowse"
+    qa_build_bundle.build(inputs, staged, out)
+    assert validate_bundle(out)["read_groups"][0]["mixed_population"]["caller"]["metadata"]["commands"][0]["argv"] == argv
+
+
+@pytest.mark.parametrize("argv", [
+    ["samtools", "view", "-o", "/home/private/x.bam"],
+    ["samtools", "view", "-o/home/private/x.bam"],
+    ["qa_freebayes.py", "--out=/home/private/products"],
+    ["qa_freebayes.py", "--out=../products"],
+    ["samtools", "view", "-o../products/x.bam"],
+    ["samtools", "view", "input/../../private.bam"],
+    ["samtools", "view", ".."],
+    ["samtools", "view", r"C:\private\x.bam"],
+    ["samtools", "view", r"--out=C:\private\x.bam"],
+    ["sed", "-e", '/^@RG/d', "/home/private/header.sam"],
+    ["sed", "-f", "/home/private/program.sed", "header.sam"],
+    ["awk", "-f/home/private/program.awk", "header.sam"],
+    ["awk", '/^@RG/ {print $0}', "input/../../header.sam"],
+])
+def test_absolute_option_paths_and_traversal_are_rejected_outside_program_text(tmp_path, argv):
+    inputs = inputs_for()
+    staged = mixed_stage(tmp_path, inputs)
+    path = staged / "mixed/caller/reads-one.caller/analysis.json"
+    edit_json(path, lambda m: m["commands"].insert(0, {"stage": "SAMTOOLS_CALLING_INPUT", "argv": argv}))
+    with pytest.raises(ValidationError, match="literal relative paths"):
+        qa_build_bundle.build(inputs, staged, tmp_path / "out.jbrowse")
+
+
+@pytest.mark.parametrize("value", [None, "", "../foreign", False, "MISSING"])
+def test_malformed_manifest_reference_id_is_a_validation_error(tmp_path, value):
+    out, _ = mixed_build(tmp_path)
+    def change(m):
+        if value == "MISSING":
+            m["reference"].pop("id")
+        else:
+            m["reference"]["id"] = value
+    edit_json(out / "manifest.json", change)
+    with pytest.raises(ValidationError, match=r"Manifest reference\.id must be a safe nonempty identifier"):
+        validate_bundle(out)
+
+
+@pytest.mark.parametrize("key", ["display_ceiling", "display_seed"])
+@pytest.mark.parametrize("value", ["MISSING", "42", True, -1])
+def test_missing_or_invalid_input_display_policy_has_specific_diagnostic(tmp_path, key, value):
+    inputs = inputs_for()
+    staged = mixed_stage(tmp_path, inputs)
+    damaged = copy.deepcopy(inputs)
+    if value == "MISSING":
+        damaged["run"].pop(key)
+    else:
+        damaged["run"][key] = value
+    with pytest.raises(ValidationError, match=r"Bundle inputs run\." + key):
+        qa_build_bundle.build(damaged, staged, tmp_path / "out.jbrowse")
+    with pytest.raises(ValidationError, match=r"Bundle inputs run\." + key):
+        levels_from_dir(staged / "levels", damaged)
+
+
+@pytest.mark.parametrize("dense", [False, True])
+def test_skipped_readme_retains_applicable_tips_and_conditional_density_guidance(tmp_path, dense):
+    out, _ = mixed_build(tmp_path, inputs_for(True, True),
+                         densest={"reads-one": 3_000_000 if dense else 500, "long-reads-ont": 500})
+    text = (out / "README.txt").read_text()
+    assert "Score > Scale type > Log scale" in text
+    assert '"Max layout height reached"' in text
+    assert ("Dense regions will not render; sampled display tracks disabled; use coverage." in text) is dense
+    assert "Caller and composition both use the canonical full BAM" in text
+    assert "never a sampled display BAM" in text
+    assert "N-containing accepted records are observations against unknown reference bases, not evidence of mutation or mixture." in text
+
+
+def test_both_false_keeps_schema3_readme_and_config_golden_bytes(tmp_path):
+    # Golden bytes from the reviewed, green 85f845a default-state fixture. Independent review also
+    # compared schema-3 outputs against 7f94c5e and found byte identity. No tmp path is needed at runtime.
+    out, _ = mixed_build(tmp_path, inputs_for(False, False))
+    expected = {"README.txt": "7ba2c2be0b7173e536103d57a4d472e6fbcd7f0b04b29661748b9fb72237230c",
+                "README.html": "21d7224be0baf61d8281e867654fd2ad203da52e28509b49105a3c846d09f64d",
+                "config.json": "7d94e08fe2042b53262451e7437af421effb102e529f581501d53dd02bcd4986"}
+    assert {name: hashlib.sha256((out / name).read_bytes()).hexdigest() for name in expected} == expected
+
+
+@pytest.mark.parametrize("mixed,skip", [(True, False), (False, True), (True, True)])
+@pytest.mark.parametrize("damage", ["opposite", "missing_flag", "missing_run", "integer", "string", "null"])
+def test_schema4_run_skip_flag_matches_policy_and_boolean_type(tmp_path, mixed, skip, damage):
+    out, _ = mixed_build(tmp_path, inputs_for(mixed, skip))
+    def change(m):
+        if damage == "missing_run":
+            m.pop("run")
+        elif damage == "missing_flag":
+            m["run"].pop("skip_display_tracks")
+        else:
+            m["run"]["skip_display_tracks"] = {"opposite": not skip, "integer": int(skip), "string": str(skip).lower(), "null": None}[damage]
+    edit_json(out / "manifest.json", change)
+    with pytest.raises(ValidationError, match=r"Schema 4 run\.skip_display_tracks must be a boolean matching display_policy"):
+        validate_bundle(out)
+
+
+def test_schema3_run_provenance_validation_behavior_stays_unchanged(tmp_path):
+    out, _ = mixed_build(tmp_path, inputs_for(False, False))
+    edit_json(out / "manifest.json", lambda m: m["run"].update(skip_display_tracks="legacy-unvalidated-provenance"))
+    assert validate_bundle(out)["schema_version"] == 3
