@@ -210,6 +210,39 @@ with the default display policy. `EXTREME_CPUS` and `EXTREME_MEMORY` set the res
 **Artifacts:** `<stamp>-extreme-<pid>/` with `RUN.txt`, `input/`, `results/`, `work/`, `nextflow.log`,
 `check_extreme.log`, `browser/` (`<case>.json`, `<case>.png`), `browser.log` and `RESULTS.txt`.
 
+### `tests/mixed_dense_source.sh --base-repo PATH --expected-commit FULL_SHA`
+
+Produces the shared baseline input for early mixed-population feasibility gates. Both arguments are required:
+`--base-repo` identifies a separate, clean source checkout and `--expected-commit` is its independently supplied
+full commit SHA (never inferred from that checkout). For the approved initial baseline:
+
+```bash
+bash tests/mixed_dense_source.sh --base-repo /absolute/path/to/clean/base-checkout \
+    --expected-commit a2863b5d0aa40b66bff768b80437be6f173d09a6
+```
+
+**Proves:** source HEAD and cleanliness before/after production; one invocation of that checkout's unmodified
+`tests/extreme.sh`, at its default 4,000,000 pairs and 8 CPU / 12.GB / 4.h ceilings; the complete baseline
+bundle/render acceptance, including the expected full-BAM renderer failure. Nondefault fixture/resource/image
+environment overrides are rejected. It stops on failure without retries or a smaller fixture.
+
+**Artifacts:** `<stamp>-mixed-dense-source-<pid>/` contains the wrapper `RUN.txt`, `wrapper-source.sh`,
+`snapshot-before/` and `snapshot-after/` (HEAD, status, binary diff, untracked archive and SHA256SUMS),
+`wrapper.log`, `source-command.txt`, `source.log`, `source-exit-code.txt`, `source-elapsed-seconds.txt`,
+image identities/resource snapshots and `manifest-validation.log`. `source-run.txt` and the wrapper RUN identify
+the exact nested `source/<stamp>-extreme-<pid>/`: its own baseline `RUN.txt`, complete input/work/results,
+Nextflow trace/logs and browser JSON/screenshots remain preserved. Both artifact paths print even on baseline
+failure. `dense-input.json`, its checksum and wrapper `RESULTS.txt` are written only on success.
+
+The exchange manifest has schema `quickalign-dense-input`, schema_version 1, `source_commit`, `source_run`,
+`reference_id`, `track_id`, `technology`, `layout`, and `bam`, `bai`, `fasta`, `fai` objects containing absolute
+`path`, integer `size`, and `sha256`. Identities and canonical files come from the actual validated bundle;
+the four payload hashes are recomputed and checked against its inventory. Consumers validate this manifest
+and mount its source evidence read-only. These absolute paths are test evidence, not portable product metadata.
+The wrapper RUN attributes the implementation snapshot, including dirty diff/untracked hashes when applicable;
+the nested producer RUN attributes the baseline commit. A dirty wrapper's later commit requires explicit
+snapshot-equivalence evidence. This baseline is not a feature regression or a final feature resume destination.
+
 ## Fixtures
 
 `tests/fixtures/` is committed and generated deterministically by `tests/fixtures/make_fixtures.py`. It holds three
