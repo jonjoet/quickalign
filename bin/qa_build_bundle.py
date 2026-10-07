@@ -14,7 +14,7 @@ from pathlib import Path, PurePosixPath
 
 from qa_bundle import (
     ANNOTATION_FILES, RESOLVERS, TRIX_FILES, _json_bytes, _localize_config, _write_json, check_inputs,
-    config_from_inputs, levels_from_dir, load_contigs, make_manifest, parse_flagstat, tracks_from_inputs,
+    config_from_inputs, levels_from_dir, load_contigs, make_manifest, parse_flagstat, products_from_dirs, tracks_from_inputs,
     validate_bundle, write_readmes,
 )
 from qa_common import ValidationError, run_cli
@@ -41,7 +41,12 @@ def build(inputs: dict, staged: Path, outdir: Path) -> dict:
         raise ValidationError(f"Staged BAMs {staged_ids} do not match tracks {sorted(ids)}")
     contigs = load_contigs(staged / "contigs.json")
     levels = levels_from_dir(staged / "levels", inputs)
-    tracks = tracks_from_inputs(inputs, levels)
+    analyses = products_from_dirs(inputs, contigs, staged / "mixed/caller", staged / "mixed/composition")
+    mixed_root = staged / "mixed"
+    if mixed_root.exists() and (not mixed_root.is_dir() or any(
+            path.name not in ("caller", "composition") for path in mixed_root.iterdir())):
+        raise ValidationError("Unexpected staged mixed product roots")
+    tracks = tracks_from_inputs(inputs, levels, analyses)
     built = {PurePosixPath(name).name for track in tracks for level in track.built for name in level.files}
     display_dir = staged / "display"
     staged_display = {path.name for path in display_dir.iterdir()} if display_dir.is_dir() else set()
@@ -67,7 +72,7 @@ def build(inputs: dict, staged: Path, outdir: Path) -> dict:
     # aggregate search adapter, so everything else must equal what these inputs produce.
     config = json.loads((staged / "config.json").read_text(encoding="utf-8"))
     search = config.pop("aggregateTextSearchAdapters", None)
-    if config != config_from_inputs(inputs, contigs, levels):
+    if config != config_from_inputs(inputs, contigs, levels, analyses):
         raise ValidationError("Staged config.json does not match these bundle inputs")
     if (search is not None) != annotated:
         raise ValidationError("config.json must have a text-search adapter exactly when annotated")
@@ -89,6 +94,12 @@ def build(inputs: dict, staged: Path, outdir: Path) -> dict:
         for level in track.built:
             for name in level.files:
                 _copy(staged / "display" / PurePosixPath(name).name, outdir / name)
+        if track.mixed is not None:
+            for kind in ("caller", "composition"):
+                product = track.mixed[kind]
+                source = staged / "mixed" / kind / f"{track.track_id}.{kind}"
+                for name in ("analysis.json", *(file["path"] for file in product["metadata"]["files"])):
+                    _copy(source / name, outdir / product["directory"] / name)
         mapped, total = parse_flagstat((outdir / track.full_files[2]).read_text(encoding="utf-8"))
         final.append(replace(track, mapped=mapped, total=total))
     final_tracks = tuple(final)
@@ -98,7 +109,7 @@ def build(inputs: dict, staged: Path, outdir: Path) -> dict:
     for name in RESOLVERS:
         shutil.copyfile(staged / "jbrowse_assets" / name, outdir / name)
     os.chmod(outdir / "resolve-local.sh", 0o755)
-    write_readmes(outdir, inputs["prefix"], annotated=annotated)
+    write_readmes(outdir, inputs["prefix"], annotated=annotated, tracks=final_tracks)
     versions = tool_versions(merge_versions(path.read_text(encoding="utf-8") for path in version_files))
     _write_json(outdir / "manifest.json", make_manifest(
         outdir, sample_name=inputs["prefix"], reference_id=inputs["reference"]["id"],

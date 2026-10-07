@@ -59,7 +59,7 @@ def level_text(track_id, target, densest, *, ceiling=2_500_000, seed=42):
     return "\n".join(lines) + "\n"
 
 
-def stage(tmp_path: Path, inputs=INPUTS, densest=DENSEST, symlinks=False) -> Path:
+def stage(tmp_path: Path, inputs=INPUTS, densest=DENSEST, symlinks=False, analyses=None) -> Path:
     """Lay out exactly what JBROWSE_BUNDLE stages under inputs/."""
     real = tmp_path / "real"
     staged = tmp_path / "inputs"
@@ -71,8 +71,13 @@ def stage(tmp_path: Path, inputs=INPUTS, densest=DENSEST, symlinks=False) -> Pat
             level_text(track_id, target, densest[track_id], ceiling=run["display_ceiling"], seed=run["display_seed"])
         for track_id in ids for target in run["display_targets"]
     }
+    if run.get("skip_display_tracks"):
+        # Independent DISPLAY_SKIPPED fixture: only shared source facts, no sampling results.
+        levels = {name: "\n".join(line for line in text.splitlines() if line.split("\t", 1)[0] in {
+            "track_id", "target", "ceiling", "seed", "source_contig", "source_start", "source_end", "source_count"}
+        ) + "\nstatus\tskipped\n" for name, text in levels.items()}
     parsed = load_levels(list(levels.values()), ids, run["display_targets"])
-    config = config_from_inputs(inputs, CONTIGS, parsed)
+    config = config_from_inputs(inputs, CONTIGS, parsed, analyses)
     files = {
         "reference/assembly.fasta": ">ctg\nACGT\n",
         "reference/assembly.fasta.fai": "ctg\t4\t5\t4\t5\n",
