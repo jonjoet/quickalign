@@ -120,9 +120,55 @@ Native FreeBayes `FILTER=.` means no named filter status, not that every ALT pas
 statistical acceptance gate. The native candidate fraction check uses single-precision count/depth
 arithmetic; an exact-decimal downstream threshold cannot recover a candidate lost at that earlier
 boundary. Equality checks on a derived fraction therefore test the derivative's policy, not guaranteed
-native emission. Reference positions outside A/C/G/T/N are skipped in the main calling loop.
-[ResultData.cpp:63][fb-result]; [AlleleParser.cpp:3925–3929][fb-candidate];
-[freebayes.cpp:141–145][fb-emission].
+native emission.
+[ResultData.cpp:63][fb-result]; [AlleleParser.cpp:3925–3929][fb-candidate].
+
+**Factual erratum — 2026-10-07 (documentation-only correction; independently reviewed).** The former statement that
+FreeBayes skips non-ACGTN reference positions was incorrect. This corrects the factual explanation;
+the original approval of the operational contract remains in force, with no change to interfaces,
+policies, ownership or public success/failure behavior.
+
+FreeBayes 1.3.10 internally uppercases the reference and converts non-ACGTN characters to `N` before
+calling; it does not change the FASTA. The main-loop guard follows this conversion and does not
+establish that input ambiguity codes are skipped. See the pinned
+[FBFasta.cpp:249–279](https://github.com/freebayes/freebayes/blob/b0d8efd9fa7f6612c883ec5ff79e4d17a0c29993/src/FBFasta.cpp#L249-L279)
+and
+[AlleleParser.cpp:673–690](https://github.com/freebayes/freebayes/blob/b0d8efd9fa7f6612c883ec5ff79e4d17a0c29993/src/AlleleParser.cpp#L673-L690).
+In the pinned native probe, a covered `R` alone emitted `N>A` at AO/DP 100/100 **without a nearby
+variant**. Nearby variants also produced haplotype records whose REF contained `N` where the FASTA
+contained `R`.
+
+Quickalign preserves the prepared FASTA and native output and requires each emitted REF to match the
+prepared FASTA exactly after case normalization. A mismatch fails the assignment and prevents its
+reference bundle from completing, **including its composition tracks**, after FreeBayes has
+finished. There is no N wildcard, reference/VCF rewrite, dropped record or successful skip. Presence
+of DNA IUPAC ambiguity codes alone is not a blanket upfront rejection: emission depends on the
+evidence, and this mismatch is not triggered when no emitted REF spans a converted character. A
+covered ambiguity can trigger failure with or without a nearby variant. No call at an ambiguous
+position is not evidence of no variation.
+
+Separately from this correction: at the date of this erratum the caller's summary step refuses a
+prepared reference that contains any character outside the DNA IUPAC alphabet, such as `U`, `X` or
+`-`. Unlike the ambiguity-code case this is a blanket refusal. It applies wherever the character
+occurs, in mixed mode only, and is raised after FreeBayes has finished. General reference
+preparation is not tightened. The plan as approved did not state this restriction; it is recorded
+here as an implementation property found in task review.
+
+Literal FASTA `N` remains `N` and passes exact matching. Matching N-containing records remain
+eligible under the existing observation filters; accepted N-based observations do not by themselves
+establish mutation, clone abundance or a biological mixture. Reads agreeing with the surrounding
+reference can appear as an alternate local allele next to a real nearby variant. These are
+observations against an unknown reference base. This literal-N interpretation is
+source/parser-established; at the date of this erratum, a native literal-N regression was still
+pending. Native `R` behavior was observed; normalization of other codes is source-established only,
+and emission, counts and impact across all codes or contexts have not been tested.
+
+Durable regression paths are [tests/lib/make_mixed_caller.py](../../tests/lib/make_mixed_caller.py)
+and [tests/mixed_caller.sh](../../tests/mixed_caller.sh), invoked as `bash tests/mixed_caller.sh
+--iupac-probe`. A owns the final regression. At the date of this erratum it is not yet integrated,
+so these two links do not resolve until it is. The retained probe is evidence of native R behavior,
+not a passed complete chain gate or a native literal-N result. No runtime gates were run for this
+document erratum.
 
 ### Calling-input identity and alignment evidence
 
