@@ -18,6 +18,8 @@ process JBROWSE_BUNDLE {
           path(levels,    stageAs: 'inputs/levels/*'),
           path(displays,  stageAs: 'inputs/display/*'),        // [] when no level was built
           path(bigwigs,   stageAs: 'inputs/coverage/*'),
+          path(caller_dirs, stageAs: 'inputs/mixed/caller/*'),
+          path(composition_dirs, stageAs: 'inputs/mixed/composition/*'),
           path(versions,  stageAs: 'inputs/versions/v*.yml')
     path(assets, stageAs: 'inputs/jbrowse_assets')
 
