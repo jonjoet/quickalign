@@ -4,21 +4,29 @@ Prepared 2026-10-12 by GPT-6 Astra (`gpt-6-astra`).
 
 ## Task and authority
 
-The user requested a new quickalign branch that incorporates improvements associated
-with PR17 without its feature updates, preserving the full feature code for later
-SCHAV reuse. This handoff prepares that work; no extraction has been implemented yet.
+The user requested a new quickalign branch that incorporates independent improvements
+from PR17, retains display-BAM skipping, and corrects Illumina mapping, while excluding
+mixed-analysis features. Preserve the full feature code for later SCHAV reuse.
+This handoff prepares that work; no extraction has been implemented yet.
 
 Work from current main in a new branch/worktree, suggested name
-`improve/pr17-maintenance`. Do not start from PR17 and attempt to
+`improve/pr17-mapper-and-display`. Do not start from PR17 and attempt to
 subtract its features, or start from the documentation branch holding this file.
 First produce a concise classification of the diff: independent improvements,
 feature-dependent work, and scope decisions needing clarification.
 
-The user explicitly clarified: **only improvements already in PR17**. New circular-
-reference alignment and Illumina mapper changes are outside this task. Independent
-display skipping is itself a user-visible addition: classify it separately and
-leave it out unless the user explicitly includes it. Proceed with independent
-maintenance improvements without blocking that work on optional feature decisions.
+The user's final clarification supersedes the earlier "only improvements already
+in PR17" limit: **include the Illumina switch to minimap2 `-x sr -B4` and retain
+the ability to skip display BAMs entirely; exclude mixed analysis and circular-
+reference support.** ONT retains `-x map-ont`. These choices are authorized; do not
+ask the user to reconfirm them.
+
+Reasoning: quickalign is for quick visualization. The user accepts some alignment
+artifacts at a circular reference's origin for that purpose. Do not add reference
+rotation, dual-frame ownership, topology inputs or circular BAM reconstruction.
+This tolerance does not excuse the independently diagnosed BWA-MEM2 linear-placement
+defect, which the mapper correction addresses. SCHAV's analytical requirements remain
+a separate discussion.
 
 ## Verified state and preservation
 
@@ -78,11 +86,11 @@ whole-commit cherry-picking is not an adequate separation strategy.
 | --- | --- |
 | Duplicate JSON-field rejection in `bin/qa_bundle.py` | Candidate independent hardening; establish which main-path defect it prevents and port focused validation. |
 | Test source/provenance and reproducibility improvements | Candidate independent maintenance; retain useful safeguards without importing mixed-analysis test dependencies or extra infrastructure. |
-| `--skip_display_tracks` | Potential independently useful option, but requires explicit scope agreement because it is a feature. |
+| `--skip_display_tracks` | Explicitly retain. True skips all sampled/display BAM production while preserving full BAMs and coverage; false retains normal display generation. |
 | FreeBayes, mixed-population options, VCF generation, accepted-variant browser labels | Exclude from this branch; preserve for SCHAV. |
 | Full-depth A/C/G/T composition machinery | Preserve for SCHAV. Whether some composition belongs among quickalign's basic tracks remains open; do not infer permission to port it. |
 | Circular mapping | Excluded: not implemented in PR17 and outside the requested extraction. |
-| Illumina mapper replacement | Already selected in direction, but not implemented in PR17. The user's initial scope excludes it; whether to include this correction here or on a separate branch is being clarified. |
+| Illumina mapper replacement | Explicitly include minimap2 `-x sr -B4` despite its absence from PR17. Preserve ONT `-x map-ont`. |
 
 Relevant PR17 source paths (read at the feature SHA, not main):
 
@@ -102,8 +110,33 @@ Relevant PR17 source paths (read at the feature SHA, not main):
 Retain main's schema 3 contract unless a separately justified change requires
 otherwise. Do not carry schema 4 merely because PR17 uses it. Preserve full BAMs,
 coverage, cache-stable metadata, strict samplesheet validation and per-bundle
-software-version ownership. If skip is approved, test its behavior without any
-mixed-analysis outputs or dependencies.
+software-version ownership. Test skip enabled and disabled without any mixed-analysis
+outputs or dependencies. Skipping display BAMs does not mean skipping full alignments
+or coverage, and should not silently load a potentially huge full BAM as a replacement
+default display track.
+
+## Mapper correction and verification
+
+Use the existing pinned minimap2 tool where appropriate. Implement the Illumina
+`-x sr -B4` route for paired, single and interleaved inputs with correct `PL:ILLUMINA`,
+read-group/sample handling and sorting. The current ONT module hardcodes `map-ont`
+and `PL:ONT`; appending flags alone is insufficient. For declared single reads,
+preserve the researched `--frag=no` protection against adjacent duplicate read names
+being inferred as fragments. Keep ONT behavior unchanged.
+
+Inspect `subworkflows/local/align_reads.nf`,
+`modules/local/minimap2/align/main.nf`, `modules/local/bwamem2/{index,mem}/main.nf`,
+`subworkflows/local/prepare_references.nf`, planning utilities and version ownership.
+Update BWA indexing/`needs_bwa` decisions, cache inputs and version cardinalities
+consistently with the new route. Check the actual paths before editing.
+
+Add direct raw-alignment truth regressions for the known linear-edge placement
+failure and all three Illumina layouts, including single inputs with adjacent duplicate
+names. Verify the final `sr -B4` commands, read groups, sort/index/browser compatibility,
+coverage and an unchanged ONT route. Historical `sr` recovery is not acceptance of
+the new production path. Update mapper documentation, examples and relevant pinned
+expectations without weakening assertions. Document the accepted circular-origin
+limitation; do not implement circular correction to make a fixture pass.
 
 ## Research boundary
 
@@ -111,9 +144,8 @@ Do not mistake absence from PR17 for an undecided mapper choice. The saved resea
 diagnosed wrong linear placements in the pinned BWA-MEM2 2.3 binary; minimap2 `sr`
 recovered the frozen placement panel. The user had already selected switching
 Illumina to minimap2, with the later setting `-x sr -B4`. On 2026-10-12 the user
-explicitly recalled that decision. The remaining question is where to implement
-the correction, independently of circular support. Until clarified, the narrower
-"already in PR17" instruction governs this extraction. See the maintained SCHAV
+explicitly recalled that decision and then included the correction in this task,
+independently of circular support. See the maintained SCHAV
 research note's section "Separate linear-placement defect and selected mapper
 direction" for the diagnosis, exact source paths and limits of the comparison.
 
@@ -131,8 +163,9 @@ the old implementation handoff as a current instruction.
 2. Verify the preservation ref above before modifying anything. Keep the feature
    branch's full history accessible to the later SCHAV implementation.
 3. Record a reviewed scope table: what is being extracted, what is excluded, and why.
-   Keep new features and circular/mapper work excluded; ask only if an otherwise
-   useful extraction would require expanding that scope.
+   Include the authorized mapper correction and display skipping; exclude mixed
+   analysis and circular-reference support. Other independent maintenance candidates
+   still require an audit of their value and dependencies.
 4. Implement the agreed improvements with relevant README/example updates and focused
    regression coverage. Avoid feature-dependent defaults, assets or containers.
 5. Run required checks appropriate to the actual changes. Follow repository Docker
