@@ -49,9 +49,16 @@ for pipeline support.
 
 ## Vendor counts and disclosed methods
 
-The user prefers the per-base TSV as the numerical source and generally trusts
-Plasmidsaurus's bioinformatics. Treat it as usable vendor evidence with provenance;
-do not require independent recalculation merely because its internals are undocumented.
+The user prefers the per-base TSV over AB1 as the source of vendor numerical evidence
+and generally trusts Plasmidsaurus's bioinformatics. Treat it as usable evidence with
+provenance; do not require recalculation as a prerequisite to accepting vendor data.
+
+**User clarification, 2026-10-12:** the pipeline must also retain its own per-base
+calculation capability, including for samples without a vendor TSV. Vendor TSV inclusion
+and our own calculations should be independently controlled options. Either can be
+enabled alone, and both can be output side by side with their sources distinguished.
+Using vendor data therefore does not imply disabling or omitting our calculations.
+Exact parameter names, defaults and presentation remain to be designed.
 
 The plasmid AB1 represents aligned-base observations, not an independent measurement.
 The checked documentation describes the core workflow as proprietary, names
@@ -78,8 +85,9 @@ These are design inferences, not vendor guarantees:
   the supplied read population rather than treating all FASTQ inputs as equivalent.
 - Vendor per-base data are in the vendor consensus frame. Preserve that frame when
   comparing with an intended reference; any coordinate conversion needs its own contract.
-- Vendor evidence may add useful information without repeating vendor calculations.
-  Which products the pipeline accepts and how they influence its report remain open.
+- Vendor evidence and our calculations can both be useful. Their independence and
+  ability to appear side by side are established user directions; file schemas and
+  the treatment of differences between the two remain open design questions.
 
 The initial research agent suggested separating vendor import/review from independent
 verification. The user's later clarification fixes the operational boundary more

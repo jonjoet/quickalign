@@ -26,9 +26,13 @@ do not govern this discussion.
 | External automation | Plasmidsaurus detection/import and Benchling interaction belong in SLS or a new automation repo built on SLS and this pipeline. |
 | splicemid | Treat its existing approach as an unsuccessful attempt, with potentially useful code and lessons. Revisit later with an approach drawn from mitochondrial genome analysis. Its specific goal of mixed structural plasmid populations does not belong in the gcev successor. |
 | Vendor numerical evidence | Prefer Plasmidsaurus per-base TSVs over extracting numbers from AB1. The user generally trusts their bioinformatics and numbers; undocumented internals alone are not a reason to reject their evidence. |
+| Independent per-base calculations | Retain our own calculation capability for samples without vendor TSVs and for use alongside vendor data. Vendor TSV inclusion and our calculations are independently controlled options; both can be output side by side with their sources identified. |
 
 The original question of evolving gcev versus building a new gcev2 remains open.
 `gcev successor` is a working description, not a chosen project name.
+The user has proposed creating the successor repo and moving these records there;
+the user has specified a private repository under `jonjoet` and is choosing its name.
+Repository creation and document migration are waiting for that name.
 
 ## What goes where
 
@@ -94,7 +98,9 @@ moving calling between repos does not settle all three.
 
 The [Plasmidsaurus research note](../research/2026-10-11-plasmidsaurus-deliverables.md)
 records service differences and the user's preference to use vendor TSV evidence.
-It does not require reproducing vendor analysis before that evidence can be useful.
+Vendor evidence does not require independent recalculation as an acceptance gate,
+but the pipeline must still offer its own per-base calculations independently.
+Either source can be enabled alone, or both can be presented side by side.
 
 The first local repository survey also identified these adjacent projects:
 
@@ -118,8 +124,9 @@ Neither recorded the mitochondrial-analysis direction; no issue was created.
 2. Which basic calculated tracks belong in quickalign, and which PR17 components
    should be reused elsewhere or retained independently?
 3. What are the exact explicit file/metadata contracts for each evidence type?
-4. Which vendor outputs should be consumed, and should they annotate, corroborate
-   or substitute for particular calculations?
+4. Beyond the established independent vendor-TSV and per-base-calculation options,
+   which vendor outputs should be consumed and how should they influence the report?
+   Parameter names, defaults and the exact side-by-side presentation remain open.
 5. What do genome, plasmid and amplicon modes actually change? Which population and
    ploidy assumptions are configurable independently?
 6. How should circular references, indel/complex representations, counts and coordinate
@@ -144,6 +151,11 @@ Neither recorded the mitochondrial-analysis direction; no issue was created.
 - **2026-10-12:** user authorized these durable records. No new Opus second opinion
   on the suite architecture has been requested yet; the earlier circular-research
   Opus review is separate.
+- **2026-10-12:** user clarified that using vendor TSVs does not replace our per-base
+  calculation capability: the two options should be independently controlled and
+  support side-by-side output. User also proposed creating the successor repo and
+  moving the discussion/research there before further work, specifying private
+  visibility under `jonjoet`; the repository name is pending.
 
 Repository snapshots examined for this discussion:
 
