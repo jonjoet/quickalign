@@ -1,5 +1,10 @@
 # Design discussions and research
 
+> **Superseded on 2026-10-12.** The maintained index is in
+> [private jonjoet/schav](https://github.com/jonjoet/schav/blob/main/docs/README.md).
+> The contents below are preserved as a historical snapshot. Continue discussion
+> and research updates in SCHAV; historical status statements below are not current.
+
 The current public interface is in [the project README](../README.md). Existing
 implementation specifications remain under `superpowers/plans/`.
 

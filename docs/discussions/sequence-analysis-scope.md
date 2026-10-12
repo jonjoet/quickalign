@@ -1,5 +1,10 @@
 # Sequence analysis scope and responsibility record
 
+> **Superseded on 2026-10-12.** The maintained record is
+> [SCHAV scope and responsibilities](https://github.com/jonjoet/schav/blob/main/docs/discussions/sequence-analysis-scope.md).
+> The contents below are preserved as a historical snapshot. Continue updates in
+> SCHAV; the repository-name and creation questions below have since been settled.
+
 Started from discussion on 2026-10-11; updated through 2026-10-12.
 Recorded by GPT-6 Astra (`gpt-6-astra`).
 

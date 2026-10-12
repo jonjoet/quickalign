@@ -1,5 +1,10 @@
 # Plasmidsaurus evidence for sequence verification
 
+> **Superseded on 2026-10-12.** The maintained research note is
+> [Plasmidsaurus evidence in SCHAV](https://github.com/jonjoet/schav/blob/main/docs/research/2026-10-11-plasmidsaurus-deliverables.md).
+> The contents below are preserved as a historical snapshot. Continue research
+> updates in the private SCHAV repository.
+
 Vendor research checked 2026-10-11; discussion additions through 2026-10-12.
 Research: GPT-6.1 Sol (`gpt-6.1-sol`, Fast/priority). Synthesis and key-source checks:
 GPT-6 Astra (`gpt-6-astra`).

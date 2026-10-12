@@ -1,5 +1,10 @@
 # Circular reference findings informing sequence verification
 
+> **Superseded on 2026-10-12.** The maintained research note is
+> [Circular-reference findings in SCHAV](https://github.com/jonjoet/schav/blob/main/docs/research/2026-10-10-circular-reference-findings.md).
+> The contents below are preserved as a historical snapshot. Continue research
+> updates in the private SCHAV repository; original evidence paths remain historical.
+
 Research completed 2026-10-10; implementation handoff prepared 2026-10-11;
 discussion summary recorded 2026-10-12 by GPT-6 Astra (`gpt-6-astra`).
 Original analysis: GPT-6 Astra; independent research review: Claude Opus 5.5.
