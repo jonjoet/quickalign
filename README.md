@@ -9,8 +9,10 @@ assigned references and publishes **one portable JBrowse 2 Desktop bundle per re
   reference, and a read group can be assigned to several references.
 - A reference samplesheet (`--references`) lists the references, each with an optional GFF. The single-reference
   shortcut `--fasta` (with an optional `--gff`) replaces it.
-- Illumina read groups are aligned with BWA-MEM2 and Nanopore read groups with minimap2 (`map-ont`). Both are
-  coordinate-sorted and indexed with samtools. Each read group is aligned only to the references it is assigned to.
+- Illumina read groups are aligned with minimap2 (`-x sr -B4`) and Nanopore read groups with minimap2
+  (`-x map-ont`). BWA-MEM2 remains available for Illumina with `--illumina_aligner bwa-mem2`; see
+  [Illumina aligner](#illumina-aligner). Every BAM is coordinate-sorted and indexed with samtools. Each read
+  group is aligned only to the references it is assigned to.
 - Each reference gets a relocatable bundle, `<outdir>/jbrowse/<prefix>.jbrowse`. It holds:
   - the reference and its annotation (when a GFF was given);
   - per assigned read group: the full BAM, a full-data coverage BigWig, and sampled **display** BAMs that
@@ -22,7 +24,8 @@ assigned references and publishes **one portable JBrowse 2 Desktop bundle per re
 
 It replaces the quickalign 0.1.0 CLI and Streamlit tool (`jt-dockerfiles/CLI_tools/quickalign` at `d9cea0f`).
 It has no UI. Since 0.3.0 the bundle contract (manifest schema 3) is this pipeline's own; see
-[Differences from quickalign 0.1.0](#differences-from-quickalign-010).
+[Differences from quickalign 0.1.0](#differences-from-quickalign-010). Version 0.4.0 changed the default Illumina
+aligner from BWA-MEM2 to minimap2 and added `--skip_display_tracks`.
 
 ## Requirements
 
@@ -46,23 +49,24 @@ the utility image, which is built locally and so has a tag but no digest:
 |---|---|---|
 | `quay.io/biocontainers/samtools:1.22.1--h96c455f_0` | samtools 1.22.1 | `SAMTOOLS_FAIDX`, `SAMTOOLS_FLAGSTAT`, `SAMTOOLS_DISPLAY` |
 | `quay.io/biocontainers/htslib:1.22.1--h566b1c6_0` | bgzip, tabix 1.22.1 | `TABIX_BGZIPTABIX` |
-| `quay.io/biocontainers/bwa-mem2:2.3--he70b90d_0` | bwa-mem2 2.3 | `BWAMEM2_INDEX` |
-| `quay.io/biocontainers/mulled-v2-e5d375990341c5aef3c9aff74f96f66f65375ef6:8f3ad900103a4eb7fde71bb8b4841b1f18683f3f-0` | bwa-mem2 2.3 + samtools 1.22.1 | `BWAMEM2_MEM` (bwa-mem2 piped into `samtools sort`) |
-| `quay.io/biocontainers/mulled-v2-66534bcbb7031a148b13e2ad42583020b9cd25c4:b411340b52d82a9c276d87c7a3dcffc880be762f-0` | minimap2 2.31 + samtools 1.23.1 | `MINIMAP2_ALIGN` (minimap2 piped into `samtools sort`) |
+| `quay.io/biocontainers/mulled-v2-66534bcbb7031a148b13e2ad42583020b9cd25c4:b411340b52d82a9c276d87c7a3dcffc880be762f-0` | minimap2 2.31 + samtools 1.23.1 | `MINIMAP2_ALIGN` (minimap2 piped into `samtools sort`; Illumina and Nanopore) |
+| `quay.io/biocontainers/bwa-mem2:2.3--he70b90d_0` | bwa-mem2 2.3 | `BWAMEM2_INDEX` (only with `--illumina_aligner bwa-mem2`) |
+| `quay.io/biocontainers/mulled-v2-e5d375990341c5aef3c9aff74f96f66f65375ef6:8f3ad900103a4eb7fde71bb8b4841b1f18683f3f-0` | bwa-mem2 2.3 + samtools 1.22.1 | `BWAMEM2_MEM` (bwa-mem2 piped into `samtools sort`; only with `--illumina_aligner bwa-mem2`) |
 | `quay.io/biocontainers/mosdepth:0.3.14--h87be163_2` | mosdepth 0.3.14 | `MOSDEPTH` |
 | `quay.io/biocontainers/ucsc-bedgraphtobigwig:482--hdc0a859_0` | bedGraphToBigWig 482 | `UCSC_BEDGRAPHTOBIGWIG` |
 | `quay.io/biocontainers/jbrowse2:4.3.0--hdfd78af_0` | JBrowse CLI 4.3.0 | `JBROWSE_TEXT_INDEX` |
-| `localhost/quickalign-utils:0.1.0` (local build) | Python 3.12.12 | `PREPARE_REFERENCE`, `DISPLAY_WINDOWS`, `WINDOW_COUNTS`, `DISPLAY_LEVEL`, `CHECK_READS`, `JBROWSE_CONFIG`, `JBROWSE_BUNDLE`, `ZIP_BUNDLE`, `MAPPING_SUMMARY`, `DUMP_SOFTWARE_VERSIONS` |
+| `localhost/quickalign-utils:0.1.0` (local build) | Python 3.12.12 | `PREPARE_REFERENCE`, `DISPLAY_WINDOWS`, `WINDOW_COUNTS`, `DISPLAY_LEVEL`, `DISPLAY_SKIPPED`, `CHECK_READS`, `JBROWSE_CONFIG`, `JBROWSE_BUNDLE`, `ZIP_BUNDLE`, `MAPPING_SUMMARY`, `DUMP_SOFTWARE_VERSIONS` |
 
 The digests of the BioContainers are in each module's `container` line under `modules/local/`. Each module runs one
 tool from one image. Mulled images are used only where an aligner's SAM stream is piped straight into
 `samtools sort`. `BWAMEM2_INDEX` and `BWAMEM2_MEM` carry the same bwa-mem2 build, so the index format always
-matches.
+matches. That build is packaged as 2.3 but prints `2.2.1` as its version, so manifests and
+`software_versions.yml` record `bwa-mem2: 2.2.1`; the pinned image is what identifies it.
 
-No mulled image pairs minimap2 2.31 with samtools 1.22.1, so Nanopore BAMs are sorted by samtools 1.23.1, and
-every other samtools step uses 1.22.1. A bundle's manifest lists the versions of only the tools that touched
-its reference. A bundle with Nanopore tracks records `"samtools": "1.22.1, 1.23.1"`; an Illumina-only bundle
-records `"1.22.1"`.
+No mulled image pairs minimap2 2.31 with samtools 1.22.1, so BAMs aligned by minimap2 are sorted by samtools
+1.23.1, and every other samtools step uses 1.22.1. A bundle's manifest lists the versions of only the tools
+that touched its reference. A bundle with a minimap2 track records `"samtools": "1.22.1, 1.23.1"`; a bundle
+whose only tracks are Illumina groups aligned with `--illumina_aligner bwa-mem2` records `"1.22.1"`.
 
 ## Quick start
 
@@ -108,7 +112,7 @@ The built-in test data runs with `-profile test,docker` (three references) or `-
 
 **Resuming.** A bare `-resume` resumes the most recent session launched from the current directory. That is
 another reason to give each run its own directory: a run launched in between becomes the one that `-resume` picks
-up. Under `-resume`, reference preparation, BWA indexing, read checks and every alignment whose inputs did not
+up. Under `-resume`, reference preparation, any BWA indexing, read checks and every alignment whose inputs did not
 change stay cached, even when read-group assignments change. They also stay cached when `--sample_name` changes,
 but only with a new `--outdir`: a new prefix renames every bundle, and in the same outdir the old bundles count as
 outputs this run would not produce, so the run stops (see [Existing output directories](#outputs)).
@@ -237,8 +241,9 @@ ont,nanopore,single,ont.fastq.gz,,strainA
 - **Long format, many-to-many.** Each row pairs one read group with one reference. `group1` is repeated to align
   it to both `strainA` and `plasmid`, and `strainA` receives both `group1` and `ont`. There is no cross product:
   a read group is aligned only to the references its rows name. A reference that receives no read group is an
-  error (`no read groups are assigned to reference(s) ...`). BWA-MEM2 indexes only references that receive at
-  least one Illumina read group, so a Nanopore-only reference is never BWA-indexed.
+  error (`no read groups are assigned to reference(s) ...`). With `--illumina_aligner bwa-mem2`, BWA-MEM2
+  indexes only references that receive at least one Illumina read group, so a Nanopore-only reference is never
+  BWA-indexed. With the default aligner nothing is BWA-indexed.
 - **Legacy 5-column sheet.** A sheet without the `reference` column (the old `label,technology,layout,read1,read2`
   `reads.tsv`) is accepted only when exactly one reference is defined, by `--fasta` or by a one-row
   `--references` sheet. Every row then goes to that reference. With more references it fails with
@@ -258,11 +263,47 @@ ont,nanopore,single,ont.fastq.gz,,strainA
   `total` is 0). Counts come from `samtools flagstat` with the quickalign 0.1.0 rule, the same numbers the bundle
   manifest records.
 
+## Illumina aligner
+
+| `--illumina_aligner` | Command | When to use it |
+|---|---|---|
+| `minimap2` (default) | `minimap2 -ax sr -B4` | Always, unless you need BWA-MEM2 output specifically. |
+| `bwa-mem2` | `bwa-mem2 mem` after `bwa-mem2 index` | To reproduce 0.3.0 alignments or compare the two. Read the limitation below first. |
+
+Nanopore read groups always use `minimap2 -ax map-ont`; the option does not affect them. Each read group's
+manifest entry records what aligned it in `preset` (`minimap2 sr -B4`, `bwa-mem2 mem` or `minimap2 map-ont`).
+
+**How the layouts reach minimap2.**
+- `paired`: both files are given, and the reads are paired in file order.
+- `interleaved`: the one file is given and minimap2's short-read mode pairs adjacent reads by name.
+- `single`: `--frag=no` is added, so two adjacent reads that happen to share a name are not treated as a pair.
+- minimap2 groups a fragment by read name, for two files as well. Two consecutive pairs with the same name
+  would become one four-read fragment with wrong mate flags, so `CHECK_READS` fails a `paired` or `interleaved`
+  read group in which consecutive pairs share a read name (`Read pairs N and N+1 in <track> have the same read
+  name`), whichever aligner is selected. The alignment step also fails if any record of a paired group came out
+  unpaired.
+
+**Why BWA-MEM2 is no longer the default.** The pinned BWA-MEM2 build places some reads at the wrong position. A
+read whose true start is within the first few bases of a contig, but not at base 1, can be reported at position 1
+with a full-length match and mapping quality 60, although it mismatches the reference there almost everywhere.
+On the 12,447 bp test plasmid this happens to every forward read starting at bases 2–11. Which starts are
+affected depends on the reference, so masking a fixed interval does not fix it. `tests/mapper.sh` reproduces the
+defect and checks that the default aligner places the same reads correctly. If you select `bwa-mem2`, expect
+false mismatches piled up at the start of each contig, and do not use those alignments to judge variation there.
+
+**Circular references.** Every reference is aligned as a linear sequence. On a circular plasmid or genome, reads
+that span the origin are clipped or split at the ends of the contig, and coverage dips there. quickalign is for
+quick visualization and accepts this; it does not rotate references or stitch alignments across the origin.
+
+Changing `--illumina_aligner` under `-resume` re-runs the Illumina alignments and everything built from them.
+Reference preparation, read checks and Nanopore alignments are reused.
+
 ## Display tracks and coverage
 
 JBrowse 4.3.0 cannot draw an alignment track when too many records fall in view. Its decoder aborts with
 `RuntimeError: unreachable`, or the window runs out of memory. In tests on a 12,447 bp plasmid, a BAM failed
-at about 3.2–4 million records in view, whatever the zoom. So each read group gets three kinds of track.
+at about 3.2–4 million records in view, whatever the zoom. So each read group gets three kinds of track
+(the display tracks can be left out; see [Skipping display tracks](#skipping-display-tracks)).
 
 - **Full** (`<label> (<layout>) · full`) is every alignment, exactly as the aligner wrote it
   (`alignments/<track>.bam`). Where a window holds more than `--display_ceiling` records, its name adds
@@ -302,9 +343,29 @@ reached" on a deep alignment track is normal: JBrowse draws the rows that fit.
 | `display_targets` | `1000000` | Records per 100 kb window for each display level; comma-separated (or a YAML list) for several levels, e.g. `500000,1000000,2000000`. The first is the default view's level. |
 | `display_ceiling` | `2500000` | No display track may exceed this in any window; every target must be below it. Tested safe in JBrowse Web and Desktop 4.3.0. |
 | `display_seed` | `42` | Sampling seed. |
+| `skip_display_tracks` | `false` | Build no display tracks; see below. |
 
 Changing only these params under `-resume` re-runs the sampling for new targets and rebuilds the bundles.
 Alignments, window counts and coverage are reused.
+
+### Skipping display tracks
+
+`--skip_display_tracks true` builds no sampled display BAMs. `SAMTOOLS_DISPLAY` and `DISPLAY_LEVEL` do not run;
+`DISPLAY_SKIPPED` records each `--display_targets` level as `skipped` instead. Everything else is unchanged: the
+full BAM of every read group, the window counts, the coverage BigWigs and the coverage overlay are all produced.
+Use it when coverage is enough and the sampling time or the extra BAMs are not wanted.
+
+- The bundle has no `alignments/display/` directory, and each read group has only its full and coverage tracks.
+- An over-ceiling full track is named "… dense regions will not render; sampled display tracks disabled; use
+  coverage". JBrowse still cannot draw it in those regions.
+- **Default view.** The first read group's full BAM opens only when its densest window is at or below the first
+  `--display_targets` value, which is where a normal run opens the full BAM as well. Above that, the view opens
+  with the reference, the annotation and the coverage overlay only, and the manifest's `default_track_id` is
+  `null`. A dense full BAM is never opened in place of the display track that was not built; it stays available
+  in the track selector.
+- `--display_targets`, `--display_ceiling` and `--display_seed` are still validated and recorded, so the targets
+  must still be given and stay below the ceiling.
+- Turning it off again under `-resume` runs the sampling; alignments, window counts and coverage are reused.
 
 ## Outputs
 
@@ -314,12 +375,12 @@ Alignments, window counts and coverage are reused.
   jbrowse/<prefix>.jbrowse.zip       # with --zip
   summary/mapping_summary.tsv        # one row per (reference, assigned read group): mapped/total
   pipeline_info/execution_{report,timeline,trace}_<stamp>.*, pipeline_dag_<stamp>.html, software_versions.yml
-  intermediates/...                  # only with --save_intermediates (prepared references, BWA index, BAMs, read checks, display)
+  intermediates/...                  # only with --save_intermediates (prepared references, any BWA index, BAMs, read checks, display)
 ```
 
 `<stamp>` is `--trace_report_suffix`, by default the launch time. With `--save_intermediates true`, the
 intermediates are published as `intermediates/references/<reference id>/` (prepared FASTA, `.fai`,
-`contigs.json`, sorted GFF, bgzipped GFF and `.tbi`, and `bwamem2/`), `intermediates/alignments/<reference id>/`
+`contigs.json`, sorted GFF, bgzipped GFF and `.tbi`, and `bwamem2/` with `--illumina_aligner bwa-mem2`), `intermediates/alignments/<reference id>/`
 (`<track>.bam`, `.bam.bai` and `.flagstat.txt`) and `intermediates/read_checks/<track>.reads.json`.
 `intermediates/display/<reference id>/` holds `<track>.windows.tsv` (contig, start, end and record count per
 window), `<track>.<tag>.level.tsv`,
@@ -336,22 +397,27 @@ Each bundle (manifest schema 3):
   annotation/features.gff3.gz  annotation/features.gff3.gz.tbi       # only with a GFF
   trix/assembly.ix  trix/assembly.ixx  trix/assembly_meta.json        # only with a GFF
   alignments/<track>.bam  alignments/<track>.bam.bai  alignments/<track>.flagstat.txt
-  alignments/display/<track>.<tag>.bam  alignments/display/<track>.<tag>.bam.bai   # built levels only
+  alignments/display/<track>.<tag>.bam  alignments/display/<track>.<tag>.bam.bai   # built levels only; none with --skip_display_tracks
   coverage/<track>.bw
 ```
 
 `manifest.json` (`schema_version: 3`) records:
 - the reference;
 - the annotation, or `null`;
-- the display policy: targets, ceiling, seed and window rules;
-- for each read group, its files, its densest window, whether the full track is over the ceiling, the
-  coverage semantics, and each display level: `built` (with its probability, record count and densest
-  window) or `not_needed`;
-- the default track;
+- the display policy: targets, ceiling, seed, `skip_display_tracks` and window rules;
+- for each read group, its files, the aligner `preset`, its densest window, whether the full track is over the
+  ceiling, the coverage semantics, and each display level: `built` (with its probability, record count and
+  densest window), `not_needed`, or `skipped` (every level, with `--skip_display_tracks`);
+- the default track (`null` when a skipped bundle's full BAM is too dense to open by default);
+- the run parameters, including `illumina_aligner` and `skip_display_tracks`;
 - the versions of the tools that touched this reference;
 - an inventory of every file with its size and SHA-256.
 
-Every bundle is validated before it is published: `config.json` must be exactly what the manifest implies.
+Every bundle is validated before it is published: `config.json` must be exactly what the manifest implies,
+and `manifest.json` or `config.json` with a duplicated JSON field is rejected. The schema version stays 3, but
+0.4.0 manifests are not accepted by the 0.3.0 validator: the Illumina `preset` value is new, and so are
+`display_policy.skip_display_tracks`, `run.illumina_aligner`, `run.skip_display_tracks` and the `skipped` level
+status.
 A reference without a GFF has no `annotation/` or `trix/` files, no annotation track and no text search.
 
 **Existing output directories.** If `<outdir>/jbrowse` already holds any entry this run would not produce, the run
@@ -383,11 +449,13 @@ Every parameter defined in `nextflow.config`:
 | `outdir` | `results` | Output directory. |
 | `publish_dir_mode` | `copy` | Nextflow `publishDir` mode for every published file. Must be `copy`: `move` takes away outputs that later tasks still read, and the link modes publish links into `work/`, so bundles would not be relocatable. |
 | `zip` | `false` | Also publish `<prefix>.jbrowse.zip` for each bundle. Must be `true` or `false`. |
-| `save_intermediates` | `false` | Publish prepared references, BWA indexes, BAMs, read checks and display-track files under `intermediates/`. Must be `true` or `false`. |
+| `save_intermediates` | `false` | Publish prepared references, any BWA indexes, BAMs, read checks and display-track files under `intermediates/`. Must be `true` or `false`. |
+| `illumina_aligner` | `minimap2` | Aligner for Illumina read groups: `minimap2` (`-x sr -B4`) or `bwa-mem2`. Nanopore always uses minimap2 `-x map-ont`. See [Illumina aligner](#illumina-aligner). |
 | `sort_memory` | `256M` | `samtools sort -m`, memory per sort worker thread. A samtools size: a positive integer with an optional `K`, `M` or `G`. |
 | `display_targets` | `1000000` | Records per 100 kb window for each display level; comma-separated (or a YAML list) for several levels, e.g. `500000,1000000,2000000`. The first is the default view's level. Distinct positive integers, each below `display_ceiling`. See [Display tracks and coverage](#display-tracks-and-coverage). |
 | `display_ceiling` | `2500000` | No display track may exceed this in any window; every target must be below it. A positive integer. |
 | `display_seed` | `42` | Sampling seed (`samtools view --subsample-seed`). A non-negative integer. |
+| `skip_display_tracks` | `false` | Build no sampled display BAMs; full BAMs and coverage are still produced. Must be `true` or `false`. See [Skipping display tracks](#skipping-display-tracks). |
 | `max_cpus` | `8` | Ceiling on any task's CPUs (`process.resourceLimits`). An integer `>= 2`. |
 | `max_memory` | `32.GB` | Ceiling on any task's memory (`process.resourceLimits`). |
 | `max_time` | `72.h` | Ceiling on any task's time (`process.resourceLimits`). |
@@ -399,7 +467,8 @@ samplesheet, .csv or .tsv)`, `ERROR: --references and --fasta/--gff are mutually
 params fail with `ERROR: --display_targets must be one or more positive integers, comma-separated (e.g. 1000000 or
 500000,1000000)`, `ERROR: --display_targets must not repeat a value`, `ERROR: every --display_targets value must be
 below --display_ceiling (<ceiling>): <values>`, `ERROR: --display_ceiling must be a positive integer (records per
-window)` or `ERROR: --display_seed must be a non-negative integer`. `--max_memory` and
+window)`, `ERROR: --display_seed must be a non-negative integer` or `ERROR: --skip_display_tracks must be true or
+false`. A wrong aligner fails with `ERROR: --illumina_aligner must be minimap2 or bwa-mem2`. `--max_memory` and
 `--max_time` are the exception, because the config parses them before any check runs. A malformed value such as
 `--max_time 72` stops the launch with only `ERROR ~ Unable to parse config file: '.../nextflow.config'`, and the
 cause is in `.nextflow.log`. A `--max_memory` without a unit, such as `32`, is read as bytes and leaves the tasks
@@ -412,9 +481,9 @@ memory and time, and CPUs except for `process_single`, are multiplied by the att
 
 | Label | CPUs | Memory | Time | Processes |
 |---|---|---|---|---|
-| `process_single` | 1 | 6 GB | 4 h | `PREPARE_REFERENCE`, `SAMTOOLS_FAIDX`, `TABIX_BGZIPTABIX`, `CHECK_READS`, `DISPLAY_WINDOWS`, `WINDOW_COUNTS`, `DISPLAY_LEVEL`, `UCSC_BEDGRAPHTOBIGWIG`, `JBROWSE_CONFIG`, `JBROWSE_TEXT_INDEX`, `ZIP_BUNDLE`, `MAPPING_SUMMARY`, `DUMP_SOFTWARE_VERSIONS` |
+| `process_single` | 1 | 6 GB | 4 h | `PREPARE_REFERENCE`, `SAMTOOLS_FAIDX`, `TABIX_BGZIPTABIX`, `CHECK_READS`, `DISPLAY_WINDOWS`, `WINDOW_COUNTS`, `DISPLAY_LEVEL`, `DISPLAY_SKIPPED`, `UCSC_BEDGRAPHTOBIGWIG`, `JBROWSE_CONFIG`, `JBROWSE_TEXT_INDEX`, `ZIP_BUNDLE`, `MAPPING_SUMMARY`, `DUMP_SOFTWARE_VERSIONS` |
 | `process_low` | 2 | 12 GB | 4 h | `SAMTOOLS_FLAGSTAT`, `SAMTOOLS_DISPLAY`, `MOSDEPTH`, `JBROWSE_BUNDLE` |
-| `process_high` | 12 | 72 GB | 16 h | `BWAMEM2_INDEX`, `BWAMEM2_MEM`, `MINIMAP2_ALIGN` |
+| `process_high` | 12 | 72 GB | 16 h | `MINIMAP2_ALIGN`, and with `--illumina_aligner bwa-mem2` also `BWAMEM2_INDEX` and `BWAMEM2_MEM` |
 
 - **`resourceLimits`.** Every request is clamped to `--max_cpus`, `--max_memory` and `--max_time`. With the defaults
   (8 CPUs, 32 GB) an alignment task therefore gets 8 CPUs and 32 GB. Set the ceilings to what one task may use on
@@ -428,7 +497,7 @@ memory and time, and CPUs except for `process_single`, are multiplied by the att
   the aligner `max(1, cpus - 1 - sort)` threads. For example, 8 CPUs give 5 aligner threads and 2 sort workers.
 - **`--sort_memory`.** Passed to `samtools sort -m`, which applies it per sort thread, so the sort's total memory
   grows with the thread count. The default is `256M`.
-- **BWA-MEM2 indexing.** `BWAMEM2_INDEX` needs several times the genome size in memory. Its 72 GB label request
+- **BWA-MEM2 indexing** (only with `--illumina_aligner bwa-mem2`). `BWAMEM2_INDEX` needs several times the genome size in memory. Its 72 GB label request
   is clamped to `--max_memory` (default `32.GB`), and the `docker` profile limits each container to its task's
   memory. Raise `--max_memory` for large genomes.
 
@@ -484,6 +553,7 @@ disk operation, including ZIP CRC verification.
 | A label slugging to `annotation` got track ID `annotation`, duplicating the annotation track (invalid bundle) | `annotation` is reserved; such a label gets `annotation-2` (label unchanged) |
 | One BAM track per read group, the full data | Full BAM, display BAMs sampled below `--display_ceiling`, a coverage BigWig, and an all-read-group overlay (issue #2) |
 | Bundle contract fixed (manifest schema 1) | Manifest schema 3; schemas 1 and 2 are no longer written or validated |
+| Illumina reads aligned with BWA-MEM2 | minimap2 `-x sr -B4` by default (0.4.0); BWA-MEM2 with `--illumina_aligner bwa-mem2` |
 
 ## Testing
 

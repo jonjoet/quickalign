@@ -74,6 +74,21 @@ def test_paired_rejects_mismatches(tmp_path, r1, r2, message):
         reads.check_paired(write(tmp_path / "a.fq", r1), write(tmp_path / "b.fq", r2), "grp")
 
 
+def test_consecutive_pairs_may_not_share_a_read_name(tmp_path):
+    """minimap2 groups a fragment by name, so `p,p,p,p` would become one four-read fragment."""
+    repeated = rec("p/1") + rec("p/1") + rec("q/1"), rec("p/2") + rec("p/2") + rec("q/2")
+    with pytest.raises(ValidationError, match="Read pairs 1 and 2 in grp have the same read name"):
+        reads.check_paired(write(tmp_path / "a.fq", repeated[0]), write(tmp_path / "b.fq", repeated[1]), "grp")
+    interleaved = rec("q/1") + rec("q/2") + rec("p 1:N:0") + rec("p 2:N:0") + rec("p/1") + rec("p/2")
+    with pytest.raises(ValidationError, match="Read pairs 2 and 3 in grp have the same read name"):
+        reads.check_interleaved(write(tmp_path / "i.fq", interleaved), "grp")
+    # A name that returns later, or repeats in a single-end file, is not a pairing hazard.
+    apart = rec("p/1") + rec("q/1") + rec("p/1"), rec("p/2") + rec("q/2") + rec("p/2")
+    assert reads.check_paired(write(tmp_path / "c.fq", apart[0]), write(tmp_path / "d.fq", apart[1]), "grp") == \
+        {"records": 6, "pairs": 3}
+    assert reads.check_single(write(tmp_path / "s.fq", rec("p") + rec("p"))) == {"records": 2}
+
+
 def test_interleaved_counts_pairs_and_rejects_odd(tmp_path):
     ok = write(tmp_path / "i.fq", rec("p/1") + rec("p/2"))
     assert reads.check_interleaved(ok, "grp") == {"records": 2, "pairs": 1}

@@ -77,11 +77,16 @@ def normalize_mate_name(header: bytes) -> tuple[bytes, int | None]:
     return name, mate
 
 
-def _require_mates(h1: bytes, h2: bytes, name: str, pair_number: int) -> None:
+def _require_mates(h1: bytes, h2: bytes, name: str, pair_number: int, previous: bytes | None) -> bytes:
+    """Check one pair and return its template name. A pair may not repeat the previous pair's name: minimap2
+    groups a fragment by name, so two such pairs would become one four-read fragment with wrong mate flags."""
     name1, mate1 = normalize_mate_name(h1)
     name2, mate2 = normalize_mate_name(h2)
     if name1 != name2 or (mate1 is not None and mate1 != 1) or (mate2 is not None and mate2 != 2):
         raise ValidationError(f"Read pair {pair_number} in {name} has incompatible mate identifiers")
+    if name1 == previous:
+        raise ValidationError(f"Read pairs {pair_number - 1} and {pair_number} in {name} have the same read name")
+    return name1
 
 
 def check_single(path: Path) -> dict:
@@ -93,11 +98,12 @@ def check_single(path: Path) -> dict:
 
 def check_paired(read1: Path, read2: Path, name: str) -> dict:
     pairs = 0
+    previous = None
     for h1, h2 in itertools.zip_longest(iter_headers(read1), iter_headers(read2)):
         if h1 is None or h2 is None:
             raise ValidationError(f"Paired FASTQ files for {name} have unequal record counts")
         pairs += 1
-        _require_mates(h1, h2, name, pairs)
+        previous = _require_mates(h1, h2, name, pairs, previous)
     if pairs == 0:
         raise ValidationError(f"Paired input for {name} has no reads")
     return {"records": 2 * pairs, "pairs": pairs}
@@ -106,12 +112,13 @@ def check_paired(read1: Path, read2: Path, name: str) -> dict:
 def check_interleaved(read1: Path, name: str) -> dict:
     headers = iter_headers(read1)
     pairs = 0
+    previous = None
     for h1 in headers:
         h2 = next(headers, None)
         if h2 is None:
             raise ValidationError(f"Interleaved FASTQ for {name} has an odd record count")
         pairs += 1
-        _require_mates(h1, h2, name, pairs)
+        previous = _require_mates(h1, h2, name, pairs, previous)
     if pairs == 0:
         raise ValidationError(f"Interleaved input for {name} has no reads")
     return {"records": 2 * pairs, "pairs": pairs}

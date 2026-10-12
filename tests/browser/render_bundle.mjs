@@ -99,7 +99,8 @@ async function render(browser, url, name, artifacts) {
     }
     const failed = state.filter(part => part.error || part.blockError);
     if (failed.length) { result.outcome = 'error'; result.errors = failed; break; }
-    if (state.every(part => part.filled)) { result.outcome = 'rendered'; break; }
+    // [].every() is true: a view with no track besides the reference has rendered nothing to judge.
+    if (state.length > 0 && state.every(part => part.filled)) { result.outcome = 'rendered'; break; }
   }
   result.seconds = Math.round((Date.now() - started) / 1000);
   result.pageErrors = pageErrors.slice(0, 10);

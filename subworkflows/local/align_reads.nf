@@ -1,7 +1,8 @@
 /*
  * Check each read group once, then align it to each reference that
  * ch_assignments pairs it with (the samplesheet's explicit assignment).
- * Illumina -> BWA-MEM2, Nanopore -> minimap2 map-ont; both coordinate-sort and index.
+ * Illumina -> minimap2 sr -B4 (or BWA-MEM2 with --illumina_aligner bwa-mem2), Nanopore -> minimap2 map-ont;
+ * every route coordinate-sorts and indexes. The aligner choice only routes: it is in no meta map.
  * tmeta is gmeta plus the reference id only, so adding or removing another
  * assignment leaves every existing alignment cached.
  */
@@ -15,7 +16,8 @@ workflow ALIGN_READS {
     ch_read_groups  // [gmeta{id, track_id, label, technology, layout, read_names}, [reads]]
     ch_assignments  // [track_id, reference id]
     ch_fasta        // [rmeta, assembly.fasta]
-    ch_bwa_index    // [rmeta, bwamem2/]  (only references that receive Illumina reads)
+    ch_bwa_index    // [rmeta, bwamem2/]  (only references that BWA-MEM2 aligns Illumina reads to)
+    illumina_aligner // String: 'minimap2' or 'bwa-mem2' (illuminaAligner())
 
     main:
     CHECK_READS(ch_read_groups)
@@ -36,16 +38,17 @@ workflow ALIGN_READS {
     ch_branched = ch_pairs
         .map { tmeta, reads, fasta, _versions -> [tmeta, reads, fasta] }
         .branch { tmeta, _reads, _fasta ->
-            illumina: tmeta.technology == 'illumina'
-            nanopore: true
+            bwa: tmeta.technology == 'illumina' && illumina_aligner == 'bwa-mem2'
+            minimap2: true
         }
 
-    ch_bwa_input = ch_branched.illumina
+    ch_bwa_input = ch_branched.bwa
         .map { tmeta, reads, _fasta -> [tmeta.reference, tmeta, reads] }
         .combine(ch_bwa_index.map { rmeta, index -> [rmeta.id, index] }, by: 0)
         .map { _refId, tmeta, reads, index -> [tmeta, reads, index] }
     BWAMEM2_MEM(ch_bwa_input)
-    MINIMAP2_ALIGN(ch_branched.nanopore)
+    // MINIMAP2_ALIGN picks its preset from the technology and layout: sr -B4 for Illumina, map-ont for Nanopore.
+    MINIMAP2_ALIGN(ch_branched.minimap2)
 
     ch_bam = BWAMEM2_MEM.out.bam.mix(MINIMAP2_ALIGN.out.bam)
     SAMTOOLS_FLAGSTAT(ch_bam)

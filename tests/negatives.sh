@@ -38,6 +38,16 @@ expect_fail targets_ceiling "ERROR: every --display_targets value must be below 
 expect_fail targets_bare    "ERROR: --display_targets must be one or more positive integers" --input "$FIX/read-groups.tsv" "${REF[@]}" --display_targets
 expect_fail ceiling_value   "ERROR: --display_ceiling must be a positive integer" --input "$FIX/read-groups.tsv" "${REF[@]}" --display_ceiling 0
 expect_fail seed_value      "ERROR: --display_seed must be a non-negative integer" --input "$FIX/read-groups.tsv" "${REF[@]}" --display_seed x
+expect_fail aligner_value   "ERROR: --illumina_aligner must be minimap2 or bwa-mem2" --input "$FIX/read-groups.tsv" "${REF[@]}" --illumina_aligner bwa
+expect_fail skip_value      "ERROR: --skip_display_tracks must be true or false" --input "$FIX/read-groups.tsv" "${REF[@]}" --skip_display_tracks yes
+printf 'skip_display_tracks: maybe\n' > "$RUN/bad-skip.yaml"
+expect_fail skip_yaml       "ERROR: --skip_display_tracks must be true or false" --input "$FIX/read-groups.tsv" "${REF[@]}" -params-file "$RUN/bad-skip.yaml"
+# Skipping does not relax the display policy: the targets are still recorded, so they are still required.
+for skip in false true; do
+    printf 'display_targets: []\nskip_display_tracks: %s\n' "$skip" > "$RUN/empty-targets-$skip.yaml"
+    expect_fail "empty_targets_skip_$skip" "ERROR: --display_targets must be one or more positive integers" \
+        --input "$FIX/read-groups.tsv" "${REF[@]}" -params-file "$RUN/empty-targets-$skip.yaml"
+done
 
 # ---- content validation inside tasks ----
 mkdir -p "$RUN/in/seqid" && printf 'chrX\tt\tgene\t1\t10\t.\t+\t.\tID=x\n' > "$RUN/in/seqid/bad.gff3"
@@ -54,6 +64,16 @@ sheet mates "pairs,illumina,paired,r1.fastq,r2.fastq\n"
 cp "$FIX/mates1/pair.fastq" "$RUN/in/mates/r1.fastq"; sed 's/^@pair\/2/@other\/2/' "$FIX/mates2/pair.fastq" > "$RUN/in/mates/r2.fastq"
 expect_fail bad_mates "incompatible mate identifiers" --input "$RUN/in/mates/reads.csv" "${REF[@]}"
 
+# minimap2 groups a fragment by read name, so consecutive pairs that share one are refused before alignment.
+sheet repeat_paired "pairs,illumina,paired,r1.fastq,r2.fastq\n"
+for mate in 1 2; do  # the first pair twice in a row
+    { head -n 4 "$FIX/mates$mate/pair.fastq"; cat "$FIX/mates$mate/pair.fastq"; } > "$RUN/in/repeat_paired/r$mate.fastq"
+done
+expect_fail repeat_paired "have the same read name" --input "$RUN/in/repeat_paired/reads.csv" "${REF[@]}"
+sheet repeat_interleaved "pairs,illumina,interleaved,il.fastq.gz,\n"
+cat "$FIX/interleaved.fastq.gz" "$FIX/interleaved.fastq.gz" > "$RUN/in/repeat_interleaved/il.fastq.gz"
+expect_fail repeat_interleaved "have the same read name" --input "$RUN/in/repeat_interleaved/reads.csv" "${REF[@]}"
+
 sheet conflict "single,illumina,single,conflict.fastq,\n"
 printf '@r/1 2:N:0:1\nACGT\n+\nIIII\n' > "$RUN/in/conflict/conflict.fastq"
 expect_fail conflict_mates "conflicting mate designators" --input "$RUN/in/conflict/reads.csv" "${REF[@]}"
@@ -66,14 +86,24 @@ expect_fail truncated_gz "Could not read FASTQ cut.fastq.gz" --input "$RUN/in/tr
 mkdir -p "$RUN/foreign_outdir-out/jbrowse/other.jbrowse"
 expect_fail foreign_outdir "already holds outputs this run would not produce: other.jbrowse" --input "$FIX/read-groups.tsv" "${REF[@]}"
 
-# ---- edge positive: Nanopore-only run must not build a BWA index ----
+# ---- edge positive: a Nanopore-only run must not build a BWA index, even with --illumina_aligner bwa-mem2 ----
 sheet ontonly "Long reads,nanopore,single,$FIX/nanopore.fastq,\n"
-run_nf ontonly --input "$RUN/in/ontonly/reads.csv" "${REF[@]}" || { echo "FAIL ontonly (see $RUN/ontonly.log)" >&2; exit 1; }
-if grep -q 'BWAMEM2_INDEX' "$RUN"/ontonly-out/pipeline_info/execution_trace_*.txt; then
-    echo "FAIL ontonly: BWAMEM2_INDEX ran for a Nanopore-only run" >&2; exit 1
+run_nf ontonly --input "$RUN/in/ontonly/reads.csv" "${REF[@]}" --illumina_aligner bwa-mem2 \
+    || { echo "FAIL ontonly (see $RUN/ontonly.log)" >&2; exit 1; }
+if grep -q 'BWAMEM2' "$RUN"/ontonly-out/pipeline_info/execution_trace_*.txt; then
+    echo "FAIL ontonly: BWA-MEM2 ran for a Nanopore-only run" >&2; exit 1
 fi
 [[ -d "$RUN/ontonly-out/jbrowse/refa.jbrowse" ]] || { echo "FAIL ontonly: no bundle" >&2; exit 1; }
 echo "ok   ontonly"
+
+# ---- edge positive: the default Illumina aligner is minimap2, so an Illumina run builds no BWA index either ----
+run_nf default_aligner --input "$FIX/read-groups.tsv" "${REF[@]}" || { echo "FAIL default_aligner (see $RUN/default_aligner.log)" >&2; exit 1; }
+if grep -q 'BWAMEM2' "$RUN"/default_aligner-out/pipeline_info/execution_trace_*.txt; then
+    echo "FAIL default_aligner: BWA-MEM2 ran without --illumina_aligner bwa-mem2" >&2; exit 1
+fi
+grep -q 'MINIMAP2_ALIGN' "$RUN"/default_aligner-out/pipeline_info/execution_trace_*.txt \
+    || { echo "FAIL default_aligner: MINIMAP2_ALIGN did not run" >&2; exit 1; }
+echo "ok   default_aligner"
 
 # ---- edge positive: contig names with ':' and braces never reach a region string (window counts over a BED) ----
 mkdir -p "$RUN/in/colon"

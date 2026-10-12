@@ -16,6 +16,10 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
 - `docs/superpowers/plans/2026-10-01-window-counts.md` holds issue #12's design: one-pass window counts
   (`WINDOW_COUNTS`, `DISPLAY_LEVEL`, `bin/qa_window_counts.py`) replace `samtools bedcov`. It supersedes the
   2026-09-25 plan's counting method and rule (placed unmapped records now count).
+- `docs/superpowers/plans/2026-10-12-mapper-and-display-skip.md` holds the 0.4.0 design: minimap2 `-x sr -B4` as
+  the Illumina default, `--illumina_aligner bwa-mem2`, and `--skip_display_tracks`, with the scope table of what
+  was taken from PR17 (mixed-population analysis was not; it is preserved on
+  `preserve/pr17-mixed-population-for-schav`). It supersedes the earlier plans' "Illumina -> BWA-MEM2".
 
 ## Conventions (nf-core shape, as in cc_gcev)
 - One process per `modules/local/<tool>/main.nf` (UPPER_SNAKE_CASE). `subworkflows/local/{prepare_references,
@@ -31,12 +35,23 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
 - `bin/` Python scripts are stdlib-only and auto-added to PATH; **progress → stderr, data → files**. Invalid input
   raises `qa_common.ValidationError`: one line on stderr, exit 1.
 
+## Aligners
+- `MINIMAP2_ALIGN` aligns both technologies and picks the route inside the module from `meta.technology` and
+  `meta.layout`: `-ax map-ont` (`PL:ONT`) for Nanopore, `-ax sr -B4` (`PL:ILLUMINA`) for Illumina, plus `--frag=no`
+  for a declared single-end group. Keep the Nanopore command line as it is.
+- minimap2 pairs reads by name. `CHECK_READS` rejects consecutive pairs with one read name, and the module fails
+  a paired BAM holding any record that is not exactly read 1 or read 2 of a pair. Do not remove either.
+- `BWAMEM2_INDEX` and `BWAMEM2_MEM` run only with `--illumina_aligner bwa-mem2` (`planRun()`'s `needs_bwa`, the
+  `bwa` branch in `ALIGN_READS`). The pinned build misplaces reads at contig starts (README "Illumina aligner");
+  `tests/mapper.sh` pins both the defect and the default aligner's correct placements.
+- No circular-reference handling: references are linear, and origin artifacts are accepted.
+
 ## One container per tool
 - Each module runs one tool from its own pinned BioContainer (tag + digest in its `container` line), except the
   `bin/` script modules, which use the locally built utility image (tag only; see below).
 - Mulled images are only for aligner → `samtools sort` pipes: `BWAMEM2_MEM` (bwa-mem2 2.3 + samtools 1.22.1) and
   `MINIMAP2_ALIGN` (minimap2 2.31 + samtools 1.23.1; no 2.31 + 1.22.1 build exists). Every other samtools step is
-  1.22.1.
+  1.22.1. The bwa-mem2 2.3 build prints `2.2.1` as its version, and that is what the manifests record.
 - `localhost/quickalign-utils:0.1.0` (`containers/quickalign-utils/`) is Python-only and runs only `bin/` scripts.
   `tests/unit/test_image.py` fails if a tool (samtools, bgzip, tabix, minimap2, bwa-mem2, jbrowse, node) is
   added to it. Keep the `localhost/` prefix: an unqualified tag makes Docker pull `docker.io/...` when the image
@@ -54,7 +69,18 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
   equal `make_config()` of them. Change config and manifest together, never one alone.
 - Each read group has a full BAM (`alignments/<track>.bam`, byte-identical to the aligner output), a coverage
   BigWig (`coverage/<track>.bw`), and display BAMs (`alignments/display/<track>.<tag>.bam`) for the
-  `--display_targets` its densest window exceeds. `overlay:coverage` overlays the BigWigs. IDs with `:` are
+  `--display_targets` its densest window exceeds. With `--skip_display_tracks`, `DISPLAY_SKIPPED` replaces
+  `SAMTOOLS_DISPLAY` and `DISPLAY_LEVEL`: every level is `skipped`, a bundle's levels are all skipped or none
+  are, and no display file may exist. The full BAM is then the default track only when its densest window is at
+  or below the first target; otherwise `default_track_id` is `null` and no alignment track opens.
+- A read group's `preset` (`ILLUMINA_PRESETS`, `NANOPORE_PRESET`) comes from `run.illumina_aligner` in the bundle
+  inputs. The validator ties the manifest's `run` record to what was built from it (`_check_run`): every preset
+  must follow from its technology and `run.illumina_aligner`, and `run`'s display fields must equal
+  `display_policy`.
+- Schema 3 has gained fields without a version bump (0.4.0: `preset` values, `display_policy.skip_display_tracks`,
+  `run.illumina_aligner`, `run.skip_display_tracks`, the `skipped` status), so an older validator rejects newer
+  bundles. Bump the schema for a structural change, such as new per-read-group products.
+- `_read_json` rejects duplicate JSON fields in the manifest, config and local template. `overlay:coverage` overlays the BigWigs. IDs with `:` are
   generated, so they can never collide with a label. `annotation` stays reserved in both allocators.
 - Display thresholds are evidence-based (plan `2026-09-25-display-density.md`, Evidence). BAM, not CRAM: CRAM
   display files failed at about 2.5M records. `.bai`, not CSI: CSI crashed the Desktop window on dense contigs.
@@ -84,7 +110,9 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
 - A process's `val(meta)` holds only facts that determine its result (Nextflow hashes every input value):
   gmeta `{id, track_id, label, technology, layout, read_names}`, rmeta `{id, fasta_name, gff_name, has_gff}`,
   tmeta = gmeta + `{id: "<ref>.<track>", reference}`, lmeta = tmeta + `{target, tag}` (SAMTOOLS_DISPLAY and DISPLAY_LEVEL only).
-  The display seed and ceiling reach tasks through `task.ext`, never meta.
+  The display seed and ceiling reach tasks through `task.ext`, never meta. `--illumina_aligner` and
+  `--skip_display_tracks` only route (`illuminaAligner()`, `displayPolicy()`) and reach the bundle through
+  `inputs.run`; neither is in a meta map, so switching one re-runs only the tasks it replaces and the bundles.
 - Assignment-wide data (track counts, samplesheet order, bundle prefix, a read group's other references, the BWA
   decision) lives in `planRun()`'s `assignments` / `bundles` / `track_order`. Only routing and the bundle stage
   (`JBROWSE_CONFIG` onward, meta = bmeta) read it.
@@ -108,6 +136,7 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
 
 ## Verify
 `bash tests/lint.sh && bash tests/unit/run_unit.sh && bash tests/functions.sh && bash tests/sampling.sh &&
-bash tests/window_counts.sh && bash tests/pipeline.sh && bash tests/negatives.sh && bash tests/extreme.sh`.
+bash tests/window_counts.sh && bash tests/mapper.sh && bash tests/pipeline.sh && bash tests/negatives.sh &&
+bash tests/extreme.sh && bash tests/extreme.sh --skip_display_tracks true`.
 Build the images first: `docker build -t localhost/quickalign-utils:0.1.0 containers/quickalign-utils` and
 `docker build -t localhost/quickalign-browser-test:4.3.0 containers/quickalign-browser-test`.

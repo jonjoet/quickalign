@@ -25,9 +25,9 @@ TRACKS = [
 ]
 FLAGSTAT = ("4 + 0 in total (QC-passed reads + QC-failed reads)\n"
             "3 + 0 primary mapped (75.00% : N/A)\n3 + 0 mapped (75.00% : N/A)\n")
-RUN = {"engine": "nextflow", "pipeline_version": "0.3.0", "nextflow_version": "26.04.6",
-       "sort_memory_per_worker": "256M", "display_targets": [1000, 5000], "display_ceiling": 2_500_000,
-       "display_seed": 42}
+RUN = {"engine": "nextflow", "pipeline_version": "0.4.0", "nextflow_version": "26.04.6",
+       "sort_memory_per_worker": "256M", "illumina_aligner": "minimap2", "display_targets": [1000, 5000],
+       "display_ceiling": 2_500_000, "display_seed": 42, "skip_display_tracks": False}
 INPUTS = {
     "prefix": "sample_refA",
     "reference": {"id": "refA", "display_name": "ref original.fa", "order": 0},
@@ -36,6 +36,7 @@ INPUTS = {
     "run": RUN,
 }
 UNANNOTATED = {**INPUTS, "prefix": "sample_refC", "annotation": None}
+SKIPPED = {**INPUTS, "run": {**RUN, "skip_display_tracks": True}}
 # Densest-window counts: reads-one is above the 1000 target (level 1k built), long-reads-ont below both.
 DENSEST = {"reads-one": 3000, "long-reads-ont": 500}
 TRIX_ADAPTER = {
@@ -47,11 +48,14 @@ TRIX_ADAPTER = {
 }
 
 
-def level_text(track_id, target, densest, *, ceiling=2_500_000, seed=42):
-    """A level record exactly as DISPLAY_LEVEL writes it; a built level keeps `target` records."""
+def level_text(track_id, target, densest, *, ceiling=2_500_000, seed=42, skipped=False):
+    """A level record exactly as DISPLAY_LEVEL writes it (a built level keeps `target` records), or as
+    DISPLAY_SKIPPED does."""
     lines = [f"track_id\t{track_id}", f"target\t{target}", f"ceiling\t{ceiling}", f"seed\t{seed}",
              "source_contig\tctg", "source_start\t0", "source_end\t4", f"source_count\t{densest}"]
-    if densest <= target:
+    if skipped:
+        lines.append("status\tskipped")
+    elif densest <= target:
         lines.append("status\tnot_needed")
     else:
         lines += ["status\tbuilt", f"probability\t{target / densest:.10f}", f"display_records\t{target}",
@@ -68,7 +72,8 @@ def stage(tmp_path: Path, inputs=INPUTS, densest=DENSEST, symlinks=False) -> Pat
     ids = [track["track_id"] for track in inputs["tracks"]]
     levels = {
         f"levels/{track_id}.{level_tag(target)}.level.tsv":
-            level_text(track_id, target, densest[track_id], ceiling=run["display_ceiling"], seed=run["display_seed"])
+            level_text(track_id, target, densest[track_id], ceiling=run["display_ceiling"], seed=run["display_seed"],
+                       skipped=run["skip_display_tracks"])
         for track_id in ids for target in run["display_targets"]
     }
     parsed = load_levels(list(levels.values()), ids, run["display_targets"])
@@ -77,7 +82,7 @@ def stage(tmp_path: Path, inputs=INPUTS, densest=DENSEST, symlinks=False) -> Pat
         "reference/assembly.fasta": ">ctg\nACGT\n",
         "reference/assembly.fasta.fai": "ctg\t4\t5\t4\t5\n",
         "contigs.json": json.dumps([[name, length] for name, length in CONTIGS.items()]),
-        "versions/v1.yml": '"Q:BWAMEM2_MEM":\n    bwa-mem2: 2.3\n    samtools: 1.22.1\n',
+        "versions/v1.yml": '"Q:MINIMAP2_ALIGN":\n    minimap2: 2.31-r1302\n    samtools: 1.23.1\n',
         "versions/v2.yml": '"Q:MOSDEPTH":\n    mosdepth: 0.3.14\n',
         **levels,
     }
@@ -220,7 +225,11 @@ def test_builds_a_valid_schema_3_bundle(tmp_path):
     assert first["default_track_id"] == "reads-one:display-1k"
     assert second["default_track_id"] == "long-reads-ont"
     assert manifest["display_policy"]["targets"] == [1000, 5000]
-    assert manifest["tool_versions"] == {"bwa-mem2": "2.3", "jbrowse": "4.3.0", "mosdepth": "0.3.14", "samtools": "1.22.1"}
+    assert manifest["display_policy"]["skip_display_tracks"] is False
+    assert [group["preset"] for group in manifest["read_groups"]] == ["minimap2 sr -B4", "minimap2 map-ont"]
+    assert manifest["run"]["illumina_aligner"] == "minimap2" and manifest["run"]["skip_display_tracks"] is False
+    assert manifest["tool_versions"] == {"jbrowse": "4.3.0", "minimap2": "2.31-r1302", "mosdepth": "0.3.14",
+                                         "samtools": "1.23.1"}
     assert sorted(p.relative_to(out).as_posix() for p in (out / "alignments").rglob("*") if p.is_file()) == [
         "alignments/display/reads-one.1k.bam", "alignments/display/reads-one.1k.bam.bai",
         "alignments/long-reads-ont.bam", "alignments/long-reads-ont.bam.bai", "alignments/long-reads-ont.flagstat.txt",
@@ -247,6 +256,117 @@ def test_full_track_over_the_ceiling_says_so(tmp_path):
     names = {track["trackId"]: track["name"] for track in config_of(out)["tracks"]}
     assert names["reads-one"] == "reads one (paired) · full — dense regions will not render; use a display track"
     assert names["long-reads-ont"] == "Long reads, ONT (single) · full"
+
+
+def test_bwa_mem2_is_recorded_as_the_illumina_preset(tmp_path):
+    out, _ = build(tmp_path, {**INPUTS, "run": {**RUN, "illumina_aligner": "bwa-mem2"}})
+    manifest = validate_bundle(out)
+    assert [group["preset"] for group in manifest["read_groups"]] == ["bwa-mem2 mem", "minimap2 map-ont"]
+    assert manifest["run"]["illumina_aligner"] == "bwa-mem2"
+
+
+# ---- --skip_display_tracks ----
+
+def test_skipped_bundle_has_full_bams_and_coverage_but_no_display_files(tmp_path):
+    out, counts = build(tmp_path, SKIPPED)
+    manifest = validate_bundle(out)
+    assert manifest["schema_version"] == 3
+    assert manifest["display_policy"]["skip_display_tracks"] is True and manifest["run"]["skip_display_tracks"] is True
+    assert manifest["display_policy"]["targets"] == [1000, 5000]
+    for group in manifest["read_groups"]:
+        assert group["display_levels"] == [{"target": 1000, "tag": "1k", "status": "skipped"},
+                                           {"target": 5000, "tag": "5k", "status": "skipped"}]
+    config = config_of(out)
+    assert [track["trackId"] for track in config["tracks"]] == [
+        ANNOTATION_TRACK_ID, OVERLAY_TRACK_ID, "reads-one", "reads-one:coverage", "long-reads-ont",
+        "long-reads-ont:coverage"]
+    assert not (out / "alignments" / "display").exists()
+    assert not [record["path"] for record in manifest["files"] if "display" in record["path"]]
+    assert sorted(p.name for p in (out / "alignments").iterdir()) == [
+        "long-reads-ont.bam", "long-reads-ont.bam.bai", "long-reads-ont.flagstat.txt",
+        "reads-one.bam", "reads-one.bam.bai", "reads-one.flagstat.txt"]
+    assert sorted(p.name for p in (out / "coverage").iterdir()) == ["long-reads-ont.bw", "reads-one.bw"]
+    assert [(g["track_id"], g["mapped"], g["total"]) for g in counts["read_groups"]] == [
+        ("reads-one", 3, 4), ("long-reads-ont", 3, 4)]
+    readme = (out / "README.txt").read_text()
+    assert "Sampled display tracks were disabled" in readme and "display ~N/100 kb" not in readme
+
+
+def test_skipped_default_view_opens_the_full_bam_only_at_or_below_the_first_target(tmp_path):
+    # reads-one has 3000 records in its densest window, above the first target (1000): a sampled run would have
+    # opened its display track, so the skipped bundle opens no alignment track rather than the full BAM.
+    out, _ = build(tmp_path / "dense", SKIPPED)
+    assert config_of(out)["defaultSession"]["views"][0]["init"]["tracks"] == [
+        "assembly-ReferenceSequenceTrack", ANNOTATION_TRACK_ID, OVERLAY_TRACK_ID]
+    first, second = validate_bundle(out)["read_groups"]
+    assert first["default_track_id"] is None and second["default_track_id"] == "long-reads-ont"
+    assert "without an alignment track" in (out / "README.txt").read_text()
+    # With the first target at 5000 the same read group is below it: the full BAM is what a sampled run opens too.
+    out, _ = build(tmp_path / "sparse", {**SKIPPED, "run": {**SKIPPED["run"], "display_targets": [5000, 1000]}})
+    assert config_of(out)["defaultSession"]["views"][0]["init"]["tracks"][-1] == "reads-one"
+    assert validate_bundle(out)["read_groups"][0]["default_track_id"] == "reads-one"
+    assert "with the first read group's full alignments" in (out / "README.txt").read_text()
+
+
+def test_skipped_full_track_over_the_ceiling_points_to_coverage(tmp_path):
+    out, _ = build(tmp_path, {**SKIPPED, "run": {**SKIPPED["run"], "display_targets": [1000], "display_ceiling": 2000}})
+    assert validate_bundle(out)["read_groups"][0]["full"]["over_ceiling"] is True
+    names = {track["trackId"]: track["name"] for track in config_of(out)["tracks"]}
+    assert names["reads-one"] == ("reads one (paired) · full — dense regions will not render; "
+                                  "sampled display tracks disabled; use coverage")
+    assert names["long-reads-ont"] == "Long reads, ONT (single) · full"
+
+
+@pytest.mark.parametrize("damage, message", [
+    # a level sampled by a run that did not skip
+    (lambda s: (s / "levels" / "long-reads-ont.1k.level.tsv").write_text(level_text("long-reads-ont", 1000, 500)),
+     "is not_needed but run.skip_display_tracks is true"),
+    (lambda s: [(s / "display").mkdir(), (s / "display" / "reads-one.1k.bam").write_text("stray")],
+     "do not match built levels"),
+    (lambda s: (s / "levels" / "reads-one.1k.level.tsv").write_text(level_text("reads-one", 1000, 3000, seed=7, skipped=True)),
+     "disagree on the density scan, ceiling or seed"),
+])
+def test_skipped_staging_must_be_all_skipped_and_hold_no_display_files(tmp_path, damage, message):
+    staged = stage(tmp_path, SKIPPED)
+    damage(staged)
+    with pytest.raises(ValidationError, match=message):
+        qa_build_bundle.build(SKIPPED, staged, tmp_path / "out.jbrowse")
+
+
+def test_sampled_staging_rejects_a_skipped_level(tmp_path):
+    staged = stage(tmp_path)
+    (staged / "levels" / "long-reads-ont.1k.level.tsv").write_text(level_text("long-reads-ont", 1000, 500, skipped=True))
+    with pytest.raises(ValidationError, match="is skipped but run.skip_display_tracks is false"):
+        qa_build_bundle.build(INPUTS, staged, tmp_path / "out.jbrowse")
+
+
+def test_staged_levels_must_carry_the_bundle_ceiling_and_seed(tmp_path):
+    staged = stage(tmp_path)
+    for path in (staged / "levels").glob("*.level.tsv"):
+        path.write_text(path.read_text().replace("seed\t42", "seed\t7"))
+    with pytest.raises(ValidationError, match="different ceiling or seed"):
+        qa_build_bundle.build(INPUTS, staged, tmp_path / "out.jbrowse")
+
+
+@pytest.mark.parametrize("tamper, message", [
+    (lambda out: [(out / "alignments" / "display").mkdir(), (out / "alignments" / "display" / "x.1k.bam").write_text("stale")],
+     "must not contain display files"),
+    (lambda out: edit_json(out / "manifest.json", lambda m: m["display_policy"].update(skip_display_tracks=False)),
+     "display_policy is inconsistent"),
+    (lambda out: edit_json(out / "manifest.json", lambda m: m["run"].update(skip_display_tracks=False)),
+     "run display fields disagree with display_policy"),
+    (lambda out: edit_json(out / "manifest.json", lambda m: m["display_policy"].pop("skip_display_tracks")),
+     "display_policy is inconsistent"),
+    (lambda out: edit_json(out / "manifest.json", lambda m: m["read_groups"][1]["display_levels"][0].update(status="not_needed")),
+     "mixes skipped and sampled display levels"),
+    (lambda out: edit_json(out / "manifest.json", lambda m: m["read_groups"][0].update(default_track_id="reads-one")),
+     "inconsistent"),
+])
+def test_validator_detects_tampering_with_a_skipped_bundle(tmp_path, tamper, message):
+    out, _ = build(tmp_path, SKIPPED)
+    tamper(out)
+    with pytest.raises(ValidationError, match=message):
+        validate_bundle(out)
 
 
 def test_unannotated_bundle_has_no_annotation_trix_or_jbrowse_version(tmp_path):
@@ -314,6 +434,28 @@ def test_rejects_reserved_annotation_track_id(tmp_path):
         build(tmp_path, {**INPUTS, "tracks": tracks}, densest={"annotation": 3000, "long-reads-ont": 500})
 
 
+@pytest.mark.parametrize("change, message", [
+    (lambda i: i.update(prefix="sample\n"), "Unsafe bundle prefix"),
+    (lambda i: i.update(reference={**i["reference"], "id": "../ref"}), "safe reference.id"),
+    (lambda i: i.update(reference={**i["reference"], "id": 7}), "safe reference.id"),
+    (lambda i: i.update(tracks=[{**TRACKS[0], "track_id": "reads/one"}, TRACKS[1]]), "Unsafe track ID"),
+    (lambda i: i["run"].pop("illumina_aligner"), "run.illumina_aligner"),
+    (lambda i: i["run"].update(illumina_aligner="bowtie2"), "run.illumina_aligner"),
+    (lambda i: i["run"].update(display_ceiling=5000), "run.display_ceiling above every display target"),
+    (lambda i: i["run"].update(display_ceiling="2500000"), "run.display_ceiling"),
+    (lambda i: i["run"].update(display_seed=-1), "run.display_seed"),
+    (lambda i: i["run"].update(display_seed=True), "run.display_seed"),
+    (lambda i: i["run"].pop("skip_display_tracks"), "boolean run.skip_display_tracks"),
+    (lambda i: i["run"].update(skip_display_tracks="false"), "boolean run.skip_display_tracks"),
+])
+def test_rejects_unsafe_or_incomplete_bundle_inputs(tmp_path, change, message):
+    staged = stage(tmp_path)
+    inputs = json.loads(json.dumps(INPUTS))
+    change(inputs)
+    with pytest.raises(ValidationError, match=message):
+        qa_build_bundle.build(inputs, staged, tmp_path / "out.jbrowse")
+
+
 def test_rejects_existing_outdir(tmp_path):
     staged = stage(tmp_path)
     (tmp_path / "out.jbrowse").mkdir()
@@ -357,9 +499,65 @@ def test_annotation_and_trix_must_agree_with_inputs(tmp_path):
     (lambda out: (out / "alignments" / "display" / "reads-one.1k.bam").unlink(), "Missing file"),
     (lambda out: (out / "coverage" / "reads-one.bw").write_text("longer bigwig"), "Size mismatch"),
     (lambda out: edit_tracked(out, "local.template.jbrowse", lambda c: c["tracks"].pop()), "Local template"),
+    (lambda out: edit_json(out / "manifest.json", lambda m: m["reference"].update(id="../refA")),
+     "reference.id must be a safe identifier"),
+    (lambda out: edit_json(out / "manifest.json", lambda m: m["reference"].update(id=["refA"])),
+     "reference.id must be a safe identifier"),
+    (lambda out: edit_json(out / "manifest.json", lambda m: m["read_groups"][0].update(preset="bowtie2")),
+     "does not follow from its technology and run.illumina_aligner 'minimap2'"),
+    # a legal Illumina preset, but not the one this run's aligner produces
+    (lambda out: edit_json(out / "manifest.json", lambda m: m["read_groups"][0].update(preset="bwa-mem2 mem")),
+     "does not follow from its technology and run.illumina_aligner 'minimap2'"),
+    (lambda out: edit_json(out / "manifest.json", lambda m: m["read_groups"][1].update(preset="minimap2 sr -B4")),
+     "does not follow from its technology"),
+    (lambda out: edit_json(out / "manifest.json", lambda m: m["run"].update(illumina_aligner="bwa-mem2")),
+     "does not follow from its technology and run.illumina_aligner 'bwa-mem2'"),
+    (lambda out: edit_json(out / "manifest.json", lambda m: m["run"].pop("illumina_aligner")),
+     "run needs illumina_aligner"),
+    (lambda out: edit_json(out / "manifest.json", lambda m: m["run"].pop("skip_display_tracks")),
+     "run needs illumina_aligner and a boolean skip_display_tracks"),
+    (lambda out: edit_json(out / "manifest.json", lambda m: m["run"].update(skip_display_tracks="false")),
+     "run needs illumina_aligner and a boolean skip_display_tracks"),
+    (lambda out: edit_json(out / "manifest.json", lambda m: m["run"].update(skip_display_tracks=True)),
+     "run display fields disagree with display_policy"),
+    (lambda out: edit_json(out / "manifest.json", lambda m: m["run"].update(display_seed=7)),
+     "run display fields disagree with display_policy"),
+    (lambda out: edit_json(out / "manifest.json", lambda m: m.pop("run")), "run needs illumina_aligner"),
+    (lambda out: edit_json(out / "manifest.json", lambda m: m["read_groups"][0].update(technology="pacbio")),
+     "No aligner preset for technology 'pacbio'"),
+    (lambda out: edit_json(out / "manifest.json", lambda m: m["read_groups"][0].pop("preset")), "malformed"),
+    (lambda out: edit_json(out / "manifest.json", lambda m: m["display_policy"].update(seed=42.0)),
+     "non-integer target, ceiling or seed"),
+    (lambda out: edit_json(out / "manifest.json", lambda m: m["read_groups"][0]["display_levels"][0].update(target=True)),
+     "non-integer target, ceiling or seed"),
 ])
 def test_validator_detects_tampering(tmp_path, tamper, message):
     out, _ = build(tmp_path)
     tamper(out)
     with pytest.raises(ValidationError, match=message):
+        validate_bundle(out)
+
+
+def test_validator_requires_every_illumina_group_to_carry_the_run_aligner_preset(tmp_path):
+    tracks = [TRACKS[0], {**TRACKS[0], "track_id": "reads-two", "label": "reads two", "order": 1}]
+    out, _ = build(tmp_path, {**INPUTS, "tracks": tracks}, densest={"reads-one": 3000, "reads-two": 3000})
+    assert [group["preset"] for group in validate_bundle(out)["read_groups"]] == ["minimap2 sr -B4"] * 2
+    edit_json(out / "manifest.json", lambda m: m["read_groups"][1].update(preset="bwa-mem2 mem"))
+    with pytest.raises(ValidationError, match="Read group reads-two has preset 'bwa-mem2 mem'"):
+        validate_bundle(out)
+
+
+@pytest.mark.parametrize("name", ["manifest.json", "config.json", "local.template.jbrowse"])
+def test_validator_rejects_duplicate_json_fields(tmp_path, name):
+    """json.loads keeps the last of two equal keys; an earlier one must not ride along unseen."""
+    out, _ = build(tmp_path)
+    text = (out / name).read_text()
+    assert text.startswith("{")
+    # The duplicate comes first, so the parsed value is unchanged and only the duplicate check can fire.
+    (out / name).write_text('{"tracks": "hidden", "schema": "hidden",' + text[1:])
+    if name != "manifest.json":
+        data = (out / name).read_bytes()
+        edit_json(out / "manifest.json", lambda m: next(r for r in m["files"] if r["path"] == name).update(
+            size=len(data), sha256=hashlib.sha256(data).hexdigest()))
+    with pytest.raises(ValidationError, match=f"{name} is not valid bounded UTF-8 JSON without duplicate fields"):
         validate_bundle(out)

@@ -43,11 +43,20 @@ def main(run_dir):
                     ("refC", "refC.fasta", False, False)], refs
     assert multi["references"][2]["gff_name"] is None
     bundles = [(b["id"], b["prefix"], b["order"], b["has_gff"], b["needs_bwa"], b["n_tracks"]) for b in multi["bundles"]]
+    # minimap2 is the default Illumina aligner, so no reference needs a BWA-MEM2 index.
     assert bundles == [
-        ("refA", "fixture_refA", 0, True, True, 4),
+        ("refA", "fixture_refA", 0, True, False, 4),
         ("refB", "fixture_refB", 1, True, False, 1),
-        ("refC", "fixture_refC", 2, False, True, 3),
+        ("refC", "fixture_refC", 2, False, False, 3),
     ], bundles
+    # --illumina_aligner bwa-mem2 indexes the references that receive Illumina reads (not Nanopore-only refB)
+    # and changes nothing a process hashes.
+    bwa = load(run, "bwa")
+    assert [(b["id"], b["needs_bwa"]) for b in bwa["bundles"]] == [("refA", True), ("refB", False), ("refC", True)]
+    assert [{k: v for k, v in b.items() if k != "needs_bwa"} for b in bwa["bundles"]] == \
+        [{k: v for k, v in b.items() if k != "needs_bwa"} for b in multi["bundles"]]
+    assert (bwa["references"], bwa["groups"], bwa["assignments"]) == \
+        (multi["references"], multi["groups"], multi["assignments"])
 
     # reads-reduced.csv drops (Long reads, refA) and the run is renamed: only bundle metadata may change.
     reduced = load(run, "reduced")
@@ -73,8 +82,13 @@ def main(run_dir):
     tags = load(run, "tags")
     targets = [1, 40, 999, 1000, 1500, 500000, 1000000, 1100000, 2500000, 12300000, 1250000, 999999999999]
     assert tags["level_tags"] == [level_tag(t) for t in targets], tags["level_tags"]
-    assert tags["display"] == {"targets": [500000, 1000000], "ceiling": 2500000, "seed": 42}, tags["display"]
-    assert load(run, "display_yaml")["display"] == {"targets": [2000000, 1000000], "ceiling": 3000000, "seed": 7}
+    assert tags["display"] == {"targets": [500000, 1000000], "ceiling": 2500000, "seed": 42,
+                               "skip_display_tracks": False}, tags["display"]
+    assert load(run, "display_yaml")["display"] == {"targets": [2000000, 1000000], "ceiling": 3000000, "seed": 7,
+                                                    "skip_display_tracks": False}
+    # A YAML boolean, a bare flag and the string 'false' (which Groovy would treat as true).
+    assert [load(run, name)["display"]["skip_display_tracks"] for name in ("skip_yaml", "skip_bare", "skip_false")] == \
+        [True, True, False]
     print("check_functions: OK")
 
 

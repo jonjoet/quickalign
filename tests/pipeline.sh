@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Capstone: multi-reference test profile (3 references, explicit assignment, one unannotated),
 # a -resume re-run with one assignment removed into the same outdir, a second -resume that changes
-# only --display_targets, the single-reference profile, and every acceptance check. One RUN.txt directory.
+# only --display_targets, a third that only adds --skip_display_tracks, the single-reference profile, and every
+# acceptance check. One RUN.txt directory.
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$REPO/tests/lib/common.sh"
@@ -21,11 +22,18 @@ cp -a "$RUN/rerun" "$RUN/retarget"
 "$NF" run "$REPO/main.nf" -profile test,docker --outdir "$RUN/retarget" --trace_report_suffix retarget \
     --input "$REPO/tests/fixtures/reads-reduced.csv" --display_targets 1 -resume 2>&1 | tee "$RUN/retarget.log"
 
+# A third -resume straight after `retarget`: only --skip_display_tracks changes. The outdir starts as a copy of
+# the sampled run, so its display BAMs must be gone afterwards.
+cp -a "$RUN/retarget" "$RUN/skip"
+"$NF" run "$REPO/main.nf" -profile test,docker --outdir "$RUN/skip" --trace_report_suffix skip \
+    --input "$REPO/tests/fixtures/reads-reduced.csv" --display_targets 1 --skip_display_tracks true -resume 2>&1 | tee "$RUN/skip.log"
+
 "$NF" run "$REPO/main.nf" -profile test_single_reference,docker --outdir "$RUN/single" 2>&1 | tee "$RUN/single.log"
 
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_bundles.py" "$RUN" | tee "$RUN/check_bundles.log"
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_rerun.py" "$RUN/rerun" | tee "$RUN/check_rerun.log"
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_retarget.py" "$RUN/retarget" | tee "$RUN/check_retarget.log"
+qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_skip.py" "$RUN/skip" | tee "$RUN/check_skip.log"
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_display.py" "$RUN/multi" | tee "$RUN/check_display.log"
 mkdir -p "$RUN/coverage"
 for bw in "$RUN"/multi/intermediates/display/*/*.bw; do
@@ -36,7 +44,7 @@ for bw in "$RUN"/multi/intermediates/display/*/*.bw; do
 done
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_coverage.py" "$RUN/coverage" | tee "$RUN/check_coverage.log"
 
-for bundle in "$RUN"/multi/jbrowse/*.jbrowse "$RUN"/single/jbrowse/*.jbrowse; do
+for bundle in "$RUN"/multi/jbrowse/*.jbrowse "$RUN"/skip/jbrowse/*.jbrowse "$RUN"/single/jbrowse/*.jbrowse; do
     run_name=$(basename "$(dirname "$(dirname "$bundle")")")
     qa_in_browser "$bundle" "$RUN/browser/$run_name-$(basename "$bundle" .jbrowse)" | tee -a "$RUN/browser.log"
 done

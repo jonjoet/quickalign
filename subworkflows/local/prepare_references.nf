@@ -1,8 +1,8 @@
 /*
  * Validate and index every reference once. Annotation is prepared only for
  * references with a GFF (meta.has_gff); BWA-MEM2 indexing only for the references
- * in bwa_references (those that receive Illumina read groups). Both are decided
- * before launch. rmeta holds only facts about the reference itself, so assignment
+ * in bwa_references (those that receive Illumina read groups when --illumina_aligner
+ * is bwa-mem2; none by default). Both are decided before launch. rmeta holds only facts about the reference itself, so assignment
  * changes leave these tasks cached.
  */
 include { PREPARE_REFERENCE } from '../../modules/local/prepare_reference/main'
@@ -31,7 +31,7 @@ workflow PREPARE_REFERENCES {
     )
 
     // Each reference's preparation versions, as one list: PREPARE_REFERENCE, SAMTOOLS_FAIDX and
-    // DISPLAY_WINDOWS always, TABIX_BGZIPTABIX when annotated, BWAMEM2_INDEX when it receives Illumina reads. A wrong count
+    // DISPLAY_WINDOWS always, TABIX_BGZIPTABIX when annotated, BWAMEM2_INDEX when it is in bwa_references. A wrong count
     // would drop the group, and the failOnMismatch join below turns that into a failed run.
     ch_ref_versions = PREPARE_REFERENCE.out.versions
         .mix(SAMTOOLS_FAIDX.out.versions, TABIX_BGZIPTABIX.out.versions, BWAMEM2_INDEX.out.versions, DISPLAY_WINDOWS.out.versions)
