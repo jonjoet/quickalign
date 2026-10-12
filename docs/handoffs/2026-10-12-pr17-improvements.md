@@ -179,4 +179,3 @@ the old implementation handoff as a current instruction.
 Success is a reviewable branch containing only agreed quickalign improvements,
 with the excluded features still preserved remotely for SCHAV. Do not merge it.
 Follow the repository's model-attribution rule when committing.
-
