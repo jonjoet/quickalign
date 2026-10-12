@@ -544,18 +544,21 @@ def _preset(technology: Any, illumina_aligner: Any) -> str:
     return ILLUMINA_PRESETS[illumina_aligner]
 
 
-def _check_presets(tracks: tuple[BundleTrack, ...]) -> None:
-    """Each preset is one its technology can have, and a bundle's Illumina read groups share one aligner."""
-    illumina = set()
+def _check_run(run: Any, tracks: tuple[BundleTrack, ...], policy: tuple[list[int], int, int, bool]) -> None:
+    """The run record is what the presets and the display policy were made from, so it must agree with both:
+    each preset is the one its technology gets from run.illumina_aligner, and run's display fields equal the
+    policy the levels carry."""
+    if not isinstance(run, dict) or run.get("illumina_aligner") not in ILLUMINA_PRESETS \
+            or type(run.get("skip_display_tracks")) is not bool:
+        raise ValidationError("Manifest run needs illumina_aligner and a boolean skip_display_tracks")
     for track in tracks:
-        legal = {"illumina": set(ILLUMINA_PRESETS.values()), "nanopore": {NANOPORE_PRESET}}.get(track.technology, set())
-        if not isinstance(track.preset, str) or track.preset not in legal:
-            raise ValidationError(f"Read group {track.track_id} has preset {track.preset!r}, which its technology "
-                                  f"{track.technology!r} cannot have")
-        if track.technology == "illumina":
-            illumina.add(track.preset)
-    if len(illumina) > 1:
-        raise ValidationError(f"Illumina read groups in one bundle have different presets: {sorted(illumina)}")
+        if track.preset != _preset(track.technology, run["illumina_aligner"]):
+            raise ValidationError(f"Read group {track.track_id} has preset {track.preset!r}, which does not follow "
+                                  f"from its technology and run.illumina_aligner {run['illumina_aligner']!r}")
+    targets, ceiling, seed, skip = policy
+    recorded = (run.get("display_targets"), run.get("display_ceiling"), run.get("display_seed"), run["skip_display_tracks"])
+    if recorded != (targets, ceiling, seed, skip):
+        raise ValidationError("Manifest run display fields disagree with display_policy")
 
 
 def make_manifest(
@@ -761,7 +764,6 @@ def validate_bundle(path: Path) -> dict[str, Any]:
                               for name, length in contigs.items()):
         raise ValidationError("Manifest reference contigs are invalid")
     tracks = tracks_from_manifest(manifest)
-    _check_presets(tracks)
     for group, track in zip(manifest["read_groups"], tracks, strict=True):
         if group != _read_group_record(track):
             raise ValidationError(f"Manifest read group {track.track_id} is inconsistent")
@@ -770,6 +772,7 @@ def validate_bundle(path: Path) -> dict[str, Any]:
     policy = _shared_policy(tracks)
     if manifest.get("display_policy") != _policy_record(*policy):
         raise ValidationError("Manifest display_policy is inconsistent with its read groups")
+    _check_run(manifest.get("run"), tracks, policy)
     display_dir = root / "alignments" / "display"
     if policy[3] and (any(name.startswith("alignments/display/") for name in seen)
                       or (display_dir.is_dir() and any(display_dir.iterdir()))):

@@ -34,8 +34,9 @@ process MINIMAP2_ALIGN {
     def bam = "${meta.track_id}.bam"
     // minimap2 pairs reads by name, for two files as well: a name repeated on consecutive pairs makes one
     // multi-segment fragment. Every record of a paired group must be exactly read 1 or read 2 of a pair.
+    // flag.read1 and flag.read2 are the masked bits (64, 128), hence the negations (tests/mapper.sh checks this).
     def pairCheck = illumina && meta.layout != 'single'
-        ? "unpaired=\$(samtools view -c -e '!flag.paired || flag.read1 == flag.read2' ${bam})\n" +
+        ? "unpaired=\$(samtools view -c -e '!flag.paired || (!flag.read1 == !flag.read2)' ${bam})\n" +
           "    [ \"\$unpaired\" -eq 0 ] || { echo \"quickalign: minimap2 did not pair \$unpaired records of ${bam}: " +
           "mate names must match and must not repeat on consecutive pairs\" >&2; exit 1; }"
         : ''

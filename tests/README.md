@@ -39,8 +39,8 @@ the commit being reviewed with `dirty: no` counts as evidence for that commit.
 `tests/mapper.sh` and `tests/extreme.sh` also snapshot the source they test (`qa_snapshot_source` in
 `tests/lib/common.sh`): `source.diff` (the working tree against `HEAD`), `source-files.list`, `source.tar` (every
 tracked and untracked file) and `source.sha256`, whose own hash is appended to `RUN.txt` as a `snapshot:` line.
-Before writing `RESULTS.txt` they re-check those hashes (`source-after.log`) and fail if the checkout changed
-while the run was going. A `dirty: yes` run is still not evidence for a commit, but its snapshot says exactly
+Before writing `RESULTS.txt` they re-check the file list and those hashes (`source-after.log`) and fail if a file
+was added, removed or changed while the run was going. A `dirty: yes` run is still not evidence for a commit, but its snapshot says exactly
 what was run.
 
 Environment overrides, from `tests/lib/common.sh` and the scripts:
@@ -70,7 +70,7 @@ Runs `nextflow lint .` from the repository root. **Proves** every `.nf` and `.co
 
 ### `tests/unit/run_unit.sh [pytest targets]`
 
-Runs pytest (default target `tests/unit`, 212 tests) in `localhost/quickalign-utils:0.1.0` as the calling user.
+Runs pytest (default target `tests/unit`, 222 tests) in `localhost/quickalign-utils:0.1.0` as the calling user.
 **Proves** the `bin/` scripts: shared helpers, the track-ID rule and display level tags (`test_common.py`), density
 windows at the 100 kb boundaries (`test_windows.py`), the one-pass window counter against a brute-force count
 (window edges, every flag, reference spans, the long-CIGAR placeholder), its fail-closed BAM reading and the
@@ -79,7 +79,8 @@ fail-closed FASTQ and mate-pairing check, including consecutive pairs that share
 (`test_check_reads.py`), the skipped level records (`test_display_skipped.py`), the schema-3 bundle builder, level
 records, config and manifest shape, the aligner presets, the default-track and too-dense naming rules, bundles
 built with `--skip_display_tracks` (no display files, the default-view rule, the README), unsafe or incomplete
-bundle inputs, and validator tamper detection including duplicate JSON fields (`test_build_bundle.py`), ZIP and
+bundle inputs, and validator tamper detection, including a `run` record that contradicts the presets or the
+display policy and duplicate JSON fields (`test_build_bundle.py`), ZIP and
 mapping summary
 (`test_zip_and_summary.py`), versions merging (`test_versions.py`), the committed fixture (`test_fixtures.py`), and
 that the utility image is Python 3.12.12 with no bioinformatics tools (`test_image.py`).
@@ -251,7 +252,12 @@ The raw-alignment truth regression for the Illumina aligner. `tests/lib/make_map
 at known positions of the 12,447 bp test plasmid, concentrated on the first 30 bases of the contig, plus interior
 and right-edge loci, on both strands: a `single` group (74 reads, three names repeated on adjacent records), a
 `paired` and an `interleaved` group (66 pairs each, with each mate in turn at the contig start) and a Nanopore
-group (8 reads of 3 kb), with `truth.json`. Two pipeline runs in one directory:
+group (8 reads of 3 kb), with `truth.json`.
+
+First it checks `MINIMAP2_ALIGN`'s paired-BAM guard on its own: the samtools filter and the image are read from
+the module, and of synthetic records flagged 0, 1, 65, 129, 193, 99, 147, 77 and 141 the filter must select
+exactly 0, 1 and 193 (unpaired, paired with neither mate bit, paired with both). Then two pipeline runs in one
+directory:
 
 1. `minimap2`: the default aligner. **Proves** (`check_mapper.py`, on `samtools view` text of every full BAM):
    each BAM holds exactly the panel's records, all primary and mapped, in coordinate order, each at its true
@@ -270,8 +276,8 @@ group (8 reads of 3 kb), with `truth.json`. Two pipeline runs in one directory:
    at its true position. This is a sensitivity check. If it fails because nothing is misplaced, the BWA-MEM2
    build changed and the README's caveat needs revisiting.
 
-**Artifacts:** `<stamp>-mapper-<pid>/` with `RUN.txt`, the source snapshot, `input/` (FASTA, FASTQs, `reads.csv`,
-`truth.json`), `minimap2/` and `bwa-mem2/` (each a full `--outdir` with intermediates), `minimap2.log`,
+**Artifacts:** `<stamp>-mapper-<pid>/` with `RUN.txt`, the source snapshot, `guard/` (`flags.sam`, `filter.txt`,
+`selected.txt`), `input/` (FASTA, FASTQs, `reads.csv`, `truth.json`), `minimap2/` and `bwa-mem2/` (each a full `--outdir` with intermediates), `minimap2.log`,
 `bwa-mem2.log`, `sam/<run>/<track>.sam` and `.region_count`, `check_minimap2.log`, `check_bwa-mem2.log`,
 `browser/<run>/`, `browser.log`, `work/` and `RESULTS.txt`.
 

@@ -74,7 +74,9 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
   are, and no display file may exist. The full BAM is then the default track only when its densest window is at
   or below the first target; otherwise `default_track_id` is `null` and no alignment track opens.
 - A read group's `preset` (`ILLUMINA_PRESETS`, `NANOPORE_PRESET`) comes from `run.illumina_aligner` in the bundle
-  inputs. The validator requires a preset its technology can have and one Illumina preset per bundle.
+  inputs. The validator ties the manifest's `run` record to what was built from it (`_check_run`): every preset
+  must follow from its technology and `run.illumina_aligner`, and `run`'s display fields must equal
+  `display_policy`.
 - Schema 3 has gained fields without a version bump (0.4.0: `preset` values, `display_policy.skip_display_tracks`,
   `run.illumina_aligner`, `run.skip_display_tracks`, the `skipped` status), so an older validator rejects newer
   bundles. Bump the schema for a structural change, such as new per-read-group products.

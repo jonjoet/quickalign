@@ -353,6 +353,8 @@ def test_staged_levels_must_carry_the_bundle_ceiling_and_seed(tmp_path):
      "must not contain display files"),
     (lambda out: edit_json(out / "manifest.json", lambda m: m["display_policy"].update(skip_display_tracks=False)),
      "display_policy is inconsistent"),
+    (lambda out: edit_json(out / "manifest.json", lambda m: m["run"].update(skip_display_tracks=False)),
+     "run display fields disagree with display_policy"),
     (lambda out: edit_json(out / "manifest.json", lambda m: m["display_policy"].pop("skip_display_tracks")),
      "display_policy is inconsistent"),
     (lambda out: edit_json(out / "manifest.json", lambda m: m["read_groups"][1]["display_levels"][0].update(status="not_needed")),
@@ -502,9 +504,27 @@ def test_annotation_and_trix_must_agree_with_inputs(tmp_path):
     (lambda out: edit_json(out / "manifest.json", lambda m: m["reference"].update(id=["refA"])),
      "reference.id must be a safe identifier"),
     (lambda out: edit_json(out / "manifest.json", lambda m: m["read_groups"][0].update(preset="bowtie2")),
-     "which its technology 'illumina' cannot have"),
+     "does not follow from its technology and run.illumina_aligner 'minimap2'"),
+    # a legal Illumina preset, but not the one this run's aligner produces
+    (lambda out: edit_json(out / "manifest.json", lambda m: m["read_groups"][0].update(preset="bwa-mem2 mem")),
+     "does not follow from its technology and run.illumina_aligner 'minimap2'"),
     (lambda out: edit_json(out / "manifest.json", lambda m: m["read_groups"][1].update(preset="minimap2 sr -B4")),
-     "which its technology 'nanopore' cannot have"),
+     "does not follow from its technology"),
+    (lambda out: edit_json(out / "manifest.json", lambda m: m["run"].update(illumina_aligner="bwa-mem2")),
+     "does not follow from its technology and run.illumina_aligner 'bwa-mem2'"),
+    (lambda out: edit_json(out / "manifest.json", lambda m: m["run"].pop("illumina_aligner")),
+     "run needs illumina_aligner"),
+    (lambda out: edit_json(out / "manifest.json", lambda m: m["run"].pop("skip_display_tracks")),
+     "run needs illumina_aligner and a boolean skip_display_tracks"),
+    (lambda out: edit_json(out / "manifest.json", lambda m: m["run"].update(skip_display_tracks="false")),
+     "run needs illumina_aligner and a boolean skip_display_tracks"),
+    (lambda out: edit_json(out / "manifest.json", lambda m: m["run"].update(skip_display_tracks=True)),
+     "run display fields disagree with display_policy"),
+    (lambda out: edit_json(out / "manifest.json", lambda m: m["run"].update(display_seed=7)),
+     "run display fields disagree with display_policy"),
+    (lambda out: edit_json(out / "manifest.json", lambda m: m.pop("run")), "run needs illumina_aligner"),
+    (lambda out: edit_json(out / "manifest.json", lambda m: m["read_groups"][0].update(technology="pacbio")),
+     "No aligner preset for technology 'pacbio'"),
     (lambda out: edit_json(out / "manifest.json", lambda m: m["read_groups"][0].pop("preset")), "malformed"),
     (lambda out: edit_json(out / "manifest.json", lambda m: m["display_policy"].update(seed=42.0)),
      "non-integer target, ceiling or seed"),
@@ -518,12 +538,12 @@ def test_validator_detects_tampering(tmp_path, tamper, message):
         validate_bundle(out)
 
 
-def test_validator_requires_one_illumina_preset_per_bundle(tmp_path):
+def test_validator_requires_every_illumina_group_to_carry_the_run_aligner_preset(tmp_path):
     tracks = [TRACKS[0], {**TRACKS[0], "track_id": "reads-two", "label": "reads two", "order": 1}]
     out, _ = build(tmp_path, {**INPUTS, "tracks": tracks}, densest={"reads-one": 3000, "reads-two": 3000})
     assert [group["preset"] for group in validate_bundle(out)["read_groups"]] == ["minimap2 sr -B4"] * 2
     edit_json(out / "manifest.json", lambda m: m["read_groups"][1].update(preset="bwa-mem2 mem"))
-    with pytest.raises(ValidationError, match="different presets"):
+    with pytest.raises(ValidationError, match="Read group reads-two has preset 'bwa-mem2 mem'"):
         validate_bundle(out)
 
 

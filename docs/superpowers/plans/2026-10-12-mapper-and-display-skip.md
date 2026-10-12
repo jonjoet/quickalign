@@ -120,6 +120,24 @@ default-view rule, the BWA-MEM2 sensitivity check and leaving out `--reuse-sourc
 all taken: the repeated-pair-name policy above (blocking), full read-group and record-count checks in
 `tests/mapper.sh`, and the corrected ONT cache statement.
 
+## Implementation review
+
+GPT-6 Astra reviewed `0ccf004` read-only on 2026-10-12 and found routing, version cardinalities, skip
+construction, scope and the ONT route sound. Three findings, all taken:
+
+- (blocking) The manifest's `run` record was not tied to what it produced: a preset or `run.skip_display_tracks`
+  could contradict it and still validate. `validate_bundle` now requires each preset to follow from
+  `run.illumina_aligner` and `run`'s display fields to equal `display_policy`.
+- The paired-BAM guard compared samtools' masked mate bits (64 and 128), so a record with both set passed. The
+  filter is now `!flag.paired || (!flag.read1 == !flag.read2)`, and `tests/mapper.sh` checks it on synthetic
+  flags (probe: `/home/qbk/qbk-code/tmp/quickalign/20261012T174914Z-probe-mate-flag-expr-3980698`).
+- The source snapshot check compared hashes of the original file list only; it now also fails when a file is
+  added or removed.
+
+Two departures from the design above, made during implementation: `display_policy.skip_display_tracks`,
+`run.illumina_aligner` and `run.skip_display_tracks` are written in every manifest rather than only when set,
+and PR17's integer check on density windows was not ported because main already rejects those values.
+
 ## Order of work
 
 1. Aligner routing, param, provenance, unit and function tests.
