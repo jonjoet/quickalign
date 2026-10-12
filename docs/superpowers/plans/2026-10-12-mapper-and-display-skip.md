@@ -36,19 +36,24 @@ Prepared 2026-10-12 by Claude Opus 5.5 (`claude-opus-5-5`). Branch `improve/pr17
 
 - New param `illumina_aligner`, `'minimap2'` (default) or `'bwa-mem2'`; `validateParams()` rejects anything else.
 - `MINIMAP2_ALIGN` serves both technologies. The route is part of the module, as `map-ont` is today:
-  - nanopore: `minimap2 -ax map-ont ...`, `PL:ONT` — the rendered command is byte-identical to main, so ONT
-    tasks stay `CACHED` across this change;
+  - nanopore: `minimap2 -ax map-ont ...`, `PL:ONT` — the rendered command is byte-identical to main. (Nextflow
+    hashes the process script source, so ONT tasks from a 0.3.0 work directory still re-run once after this
+    upgrade.)
   - illumina: `minimap2 -ax sr -B4 ...`, `PL:ILLUMINA`; declared `single` adds `--frag=no` after the preset, so
     adjacent reads with the same name are not inferred to be a fragment. `paired` passes two files;
     `interleaved` passes one file and relies on `sr`'s fragment mode (`CHECK_READS` has already required mate
     names to agree).
+  - minimap2 groups a fragment by name, in two-file mode too: consecutive pairs that share a template name
+    become one multi-segment fragment with wrong mate flags (probe below). So `CHECK_READS` rejects consecutive
+    pairs with the same template name for `paired` and `interleaved` input, and `MINIMAP2_ALIGN` fails a
+    `paired`/`interleaved` BAM in which any record is unpaired or is neither exactly read 1 nor read 2.
   - `ext.args` / `ext.args2` are unchanged (`-m ${params.sort_memory}` for `samtools sort`).
 - `BWAMEM2_INDEX` and `BWAMEM2_MEM` are unchanged and receive input only with `--illumina_aligner bwa-mem2`.
   `ALIGN_READS` takes the aligner as a value and branches `bwa` / `minimap2`. `planRun()` sets
   `needs_bwa = illumina reads assigned && illumina_aligner == 'bwa-mem2'`, so the index, its publication and its
   version cardinality in `PREPARE_REFERENCES` follow from the existing `bwa_references` list.
-- The aligner is not in any process meta. Switching it under `-resume` re-runs Illumina alignments and what
-  depends on them; reference preparation, read checks and ONT alignments stay cached.
+- The aligner is not in any process meta. Switching `--illumina_aligner` under `-resume` re-runs Illumina
+  alignments and what depends on them; reference preparation, read checks and ONT alignments stay cached.
 - Provenance: bundle inputs carry `run.illumina_aligner`. Each read group's manifest `preset` is
   `minimap2 sr -B4`, `bwa-mem2 mem` or `minimap2 map-ont`. `BundleTrack` gains `preset`; `validate_bundle`
   requires a preset legal for the technology and one Illumina preset per bundle.
@@ -81,10 +86,10 @@ Prepared 2026-10-12 by Claude Opus 5.5 (`claude-opus-5-5`). Branch `improve/pr17
 
 | Entry point | Change |
 | --- | --- |
-| `tests/unit` | `test_display_skipped.py` (PR17). `test_build_bundle.py`: skip on/off, default-view rule, skipped bundle with a display file, mixed skipped/non-skipped levels, duplicate JSON keys in manifest and config, non-integer level values, unsafe `reference.id`, bad input ceiling/seed, preset per aligner, illegal or mixed Illumina presets. |
+| `tests/unit` | `test_display_skipped.py` (PR17). `test_check_reads.py`: consecutive pairs with one template name are rejected for paired and interleaved input, and accepted for single. `test_build_bundle.py`: skip on/off, default-view rule, skipped bundle with a display file, mixed skipped/non-skipped levels, duplicate JSON keys in manifest and config, non-integer level values, unsafe `reference.id`, bad input ceiling/seed, preset per aligner, illegal or mixed Illumina presets. |
 | `tests/functions.sh` | `displayPolicy()` carries `skip_display_tracks`; `needs_bwa` is false by default and true with `--illumina_aligner bwa-mem2`. |
-| `tests/negatives.sh` | Bad `--illumina_aligner`, bad `--skip_display_tracks` (CLI and YAML), empty targets with skip on and off. The Nanopore-only "no BWA index" positive is kept and gains a default Illumina run that must not index either. |
-| `tests/mapper.sh` (new) | Raw-alignment truth panel on the 12,447 bp test plasmid: exact reads at starts 1–30, interior and the right edge, both strands, as `single` (with adjacent duplicate names), `paired`, `interleaved`, plus one ONT group. Run 1, default: every primary record sits at its true position; flags match the layout (no `0x1` for single; `0x1` with `0x40`/`0x80` for the others); `@RG` has `PL:ILLUMINA`; `@PG` shows `-ax sr -B4`, with `--frag=no` only for single; the ONT `@PG` shows `-ax map-ont`; BAMs are sorted and indexed; the bundle validates and renders. Run 2, `-resume --illumina_aligner bwa-mem2`: `BWAMEM2_INDEX` and `BWAMEM2_MEM` run, reference preparation, read checks and the ONT alignment are `CACHED`, presets say `bwa-mem2 mem`, and the panel still shows the known misplacement (a sensitivity check that the panel can detect the defect). |
+| `tests/negatives.sh` | Repeated pair names (paired and interleaved) fail in `CHECK_READS`. Bad `--illumina_aligner`, bad `--skip_display_tracks` (CLI and YAML), empty targets with skip on and off. The Nanopore-only "no BWA index" positive is kept and gains a default Illumina run that must not index either. |
+| `tests/mapper.sh` (new) | Raw-alignment truth panel on the 12,447 bp test plasmid: exact reads at starts 1–30, interior and the right edge, both strands, as `single` (with adjacent duplicate names), `paired`, `interleaved`, plus one ONT group. Run 1, default: each BAM holds exactly the panel's records, all primary and mapped, each at its true position; flags match the layout (no `0x1` for single; `0x1` with `0x40`/`0x80` for the others); the header's only `@RG` is `ID:<track>`, `SM:<label>`, `PL:ILLUMINA` (`PL:ONT` for the ONT group) and every record carries that `RG` tag; `@PG` shows `-ax sr -B4`, with `--frag=no` only for single; the ONT `@PG` shows `-ax map-ont`; BAMs are sorted and indexed; the bundle validates and renders. Run 2, `-resume --illumina_aligner bwa-mem2`: `BWAMEM2_INDEX` and `BWAMEM2_MEM` run, reference preparation, read checks and the ONT alignment are `CACHED`, presets say `bwa-mem2 mem`, and the panel still shows the known misplacement (a sensitivity check that the panel can detect the defect). |
 | `tests/pipeline.sh` | Expectations move to the minimap2 default (process counts, tool lists, no BWA index). Adds a `-resume --skip_display_tracks true` run into a copy of the previous outdir: no `SAMTOOLS_DISPLAY`/`DISPLAY_LEVEL` tasks, one `DISPLAY_SKIPPED` per track, alignments/counts/coverage cached, every level skipped, no stale display files, bundles validate and render. |
 | `tests/extreme.sh` | Source snapshot. `--skip_display_tracks true` variant: skipped level, no display files, full BAM absent from the default view, default view renders, full BAM at the densest window still fails. |
 
@@ -103,6 +108,17 @@ Probe, not acceptance: `/home/qbk/qbk-code/tmp/quickalign/20261012T172130Z-probe
 (`RUN.txt`: commit `a2863b5`, clean). 34 exact 150-base loci on the 12,447 bp plasmid, both strands, 68 single
 reads. Pinned bwa-mem2 placed forward reads from starts 2–11 at `POS 1`, `150M`, `MAPQ 60`, `NM` 109–123
 (10 of 68 wrong). Pinned minimap2 2.31 `-ax sr -B4 --frag=no` placed all 68 correctly.
+
+Pair-name probe: `/home/qbk/qbk-code/tmp/quickalign/20261012T172808Z-probe-minimap2-pair-names-3799536`. Two
+consecutive pairs named `x/1`,`x/2` came out as one four-segment fragment (flags 97, 17, 33, 145) from both
+two-file and interleaved input. Mates written `x/1` + `x`, or with `1:N:0` / `2:N:0` comments, paired normally.
+
+## Plan review
+
+GPT-6 Astra reviewed `4a1c943` read-only on 2026-10-12: no scope misclassification, decisions on schema 3, the
+default-view rule, the BWA-MEM2 sensitivity check and leaving out `--reuse-source-run` accepted. Three findings,
+all taken: the repeated-pair-name policy above (blocking), full read-group and record-count checks in
+`tests/mapper.sh`, and the corrected ONT cache statement.
 
 ## Order of work
 
