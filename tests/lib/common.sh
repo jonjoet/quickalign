@@ -16,6 +16,31 @@ qa_start_run() {
     printf '%s\n' "$dir"
 }
 
+# qa_snapshot_source RUN -> record exactly which source RUN tests, beyond RUN.txt's commit and dirty flag:
+# source.diff (against HEAD), source.tar (every tracked and untracked file) and source.sha256, whose own hash
+# is appended to RUN.txt. qa_check_source RUN then fails if the checkout changed while the run was going.
+qa_snapshot_source() {
+    local run=$1 repo
+    repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+    (
+        cd "$repo"
+        git diff --binary --full-index --no-ext-diff --no-textconv HEAD > "$run/source.diff"
+        git ls-files -co --exclude-standard -z | while IFS= read -r -d '' file; do
+            if [[ -e "$file" ]]; then printf '%s\0' "$file"; fi
+        done | sort -zu > "$run/source-files.list"
+        tar --null -T "$run/source-files.list" -cf "$run/source.tar"
+        xargs -0 sha256sum < "$run/source-files.list" > "$run/source.sha256"
+    )
+    printf 'snapshot: %s sha256 %s\n' "$run/source.sha256" "$(sha256sum "$run/source.sha256" | cut -d' ' -f1)" >> "$run/RUN.txt"
+}
+
+qa_check_source() {
+    local run=$1 repo
+    repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+    (cd "$repo" && sha256sum --quiet -c "$run/source.sha256") > "$run/source-after.log" 2>&1 \
+        || { echo "quickalign tests: the checkout changed during this run (see $run/source-after.log)" >&2; return 1; }
+}
+
 # qa_in_image IMAGE REPO RUN CMD... -> run CMD in IMAGE as the caller, with REPO
 # (read-only) and RUN mounted at their host paths so absolute paths line up.
 qa_in_image() {

@@ -17,10 +17,12 @@ sys.path.insert(0, str(REPO / "bin"))
 from qa_bundle import OVERLAY_TRACK_ID, validate_bundle  # noqa: E402
 
 BIGWIG_MAGIC = bytes.fromhex("26fc8f88")  # 0x888FFC26, little-endian
-# M1: a bundle lists only tools that touched its reference (refB is Nanopore-only; refC is Illumina-only and unannotated).
-MUST_LIST = {"refA": {"bwa-mem2", "minimap2", "jbrowse", "mosdepth", "ucsc-bedgraphtobigwig"},
-             "refB": {"minimap2", "jbrowse", "mosdepth"}, "refC": {"bwa-mem2", "mosdepth"}}
-MUST_NOT_LIST = {"refA": set(), "refB": {"bwa-mem2"}, "refC": {"minimap2", "jbrowse"}}
+# M1: a bundle lists only tools that touched its reference (refC is unannotated, so no jbrowse text index).
+# minimap2 aligns every read group by default, so no bundle lists bwa-mem2.
+MUST_LIST = {"refA": {"minimap2", "jbrowse", "mosdepth", "ucsc-bedgraphtobigwig"},
+             "refB": {"minimap2", "jbrowse", "mosdepth"}, "refC": {"minimap2", "mosdepth"}}
+MUST_NOT_LIST = {"refA": {"bwa-mem2"}, "refB": {"bwa-mem2"}, "refC": {"bwa-mem2", "jbrowse"}}
+PRESETS = {"illumina": "minimap2 sr -B4", "nanopore": "minimap2 map-ont"}
 
 
 def sha256(path: Path) -> str:
@@ -43,8 +45,10 @@ def check_bundle(bundle: Path, prefix: str, reference_id: str, tracks: list[str]
     manifest = validate_bundle(bundle)
     assert manifest["sample_name"] == prefix and manifest["reference"]["id"] == reference_id
     assert manifest["schema_version"] == 3 and manifest["display_policy"]["targets"] == targets, bundle
+    assert manifest["display_policy"]["skip_display_tracks"] is False, bundle
     groups = manifest["read_groups"]
     assert [g["track_id"] for g in groups] == tracks, bundle
+    assert all(g["preset"] == PRESETS[g["technology"]] for g in groups), [(g["track_id"], g["preset"]) for g in groups]
     config = json.loads((bundle / "config.json").read_text())
     head = ["annotation"] if annotated else []
     expected = [*head, OVERLAY_TRACK_ID]
@@ -111,18 +115,19 @@ def main(run_dir):
                                 run / "multi" / "intermediates")
         tools = set(manifest["tool_versions"])
         assert MUST_LIST[ref] <= tools and not (MUST_NOT_LIST[ref] & tools), (ref, sorted(tools))
+        # MINIMAP2_ALIGN's mulled image has samtools 1.23.1; every other samtools step is 1.22.1.
+        assert manifest["tool_versions"]["samtools"] == "1.22.1, 1.23.1", manifest["tool_versions"]
         if ref == "refC":
             assert manifest["jbrowse"]["cli_version"] == "not used", manifest["jbrowse"]
-            assert manifest["tool_versions"]["samtools"] == "1.22.1", manifest["tool_versions"]
         check_zip(bundle)
     with (run / "multi" / "summary" / "mapping_summary.tsv").open() as handle:
         rows = list(csv.DictReader(handle, delimiter="\t"))
     assert [(r["reference"], r["track_id"]) for r in rows] == [
         (ref, t) for ref, tracks in REF_TRACKS.items() for t in tracks]
     versions = (run / "multi" / "pipeline_info" / "software_versions.yml").read_text()
-    for tool in ("bwa-mem2:", "minimap2:", "samtools:", "bgzip:", "jbrowse:", "mosdepth:", "ucsc-bedgraphtobigwig:",
-                 "Nextflow:"):
+    for tool in ("minimap2:", "samtools:", "bgzip:", "jbrowse:", "mosdepth:", "ucsc-bedgraphtobigwig:", "Nextflow:"):
         assert tool in versions, tool
+    assert "bwa-mem2" not in versions and "BWAMEM2" not in versions, "BWA-MEM2 ran without --illumina_aligner bwa-mem2"
 
     single = run / "single" / "jbrowse"
     assert sorted(p.name for p in single.iterdir()) == ["refa.jbrowse"]

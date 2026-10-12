@@ -3,7 +3,7 @@
  * references, align each read group to its assigned references, and build one
  * bundle per reference.
  */
-include { planRun; checkOutdir; displayPolicy } from '../subworkflows/local/utils_quickalign'
+include { planRun; checkOutdir; displayPolicy; illuminaAligner } from '../subworkflows/local/utils_quickalign'
 include { PREPARE_REFERENCES     } from '../subworkflows/local/prepare_references'
 include { ALIGN_READS            } from '../subworkflows/local/align_reads'
 include { DISPLAY_TRACKS         } from '../subworkflows/local/display_tracks'
@@ -24,11 +24,12 @@ workflow QUICKALIGN {
         channel.fromList(plan.groups),
         channel.fromList(plan.assignments),
         PREPARE_REFERENCES.out.fasta,
-        PREPARE_REFERENCES.out.bwa_index
+        PREPARE_REFERENCES.out.bwa_index,
+        illuminaAligner()
     )
 
     def display = displayPolicy()
-    DISPLAY_TRACKS(ALIGN_READS.out.tracks, PREPARE_REFERENCES.out.windows, PREPARE_REFERENCES.out.fai, display.targets)
+    DISPLAY_TRACKS(ALIGN_READS.out.tracks, PREPARE_REFERENCES.out.windows, PREPARE_REFERENCES.out.fai, display)
 
     BUILD_BUNDLES(
         PREPARE_REFERENCES.out.assets,
@@ -36,7 +37,8 @@ workflow QUICKALIGN {
         file("${projectDir}/assets/jbrowse", glob: false),
         plan.bundles,
         plan.track_order,
-        display
+        display,
+        illuminaAligner()
     )
 
     MAPPING_SUMMARY(BUILD_BUNDLES.out.counts.map { _bmeta, counts -> counts }.collect())

@@ -20,6 +20,9 @@ def validateParams() {
     if (params.sample_name != null && !(params.sample_name.toString() ==~ /^[A-Za-z0-9][A-Za-z0-9_.-]*$/)) {
         error("ERROR: --sample_name must start with a letter or digit and contain only letters, digits, '.', '_' or '-'")
     }
+    if (!(params.illumina_aligner.toString() in ['minimap2', 'bwa-mem2'])) {
+        error("ERROR: --illumina_aligner must be minimap2 or bwa-mem2")
+    }
     if (!(params.sort_memory.toString() ==~ /^[1-9][0-9]*[KMG]?$/)) {
         error("ERROR: --sort_memory must be a samtools size such as 256M, 2G or 1048576")
     }
@@ -39,6 +42,9 @@ def validateParams() {
     }
     if (!(params.save_intermediates.toString() in ['true', 'false'])) {
         error("ERROR: --save_intermediates must be true or false")
+    }
+    if (!(params.skip_display_tracks.toString() in ['true', 'false'])) {
+        error("ERROR: --skip_display_tracks must be true or false")
     }
     if (!(params.display_ceiling.toString() ==~ /^[1-9][0-9]{0,11}$/)) {
         error("ERROR: --display_ceiling must be a positive integer (records per window)")
@@ -68,12 +74,19 @@ def displayTargets() {
 }
 
 // The validated display policy. The targets keep the user's order: the first is the default-view level.
+// skip_display_tracks only routes DISPLAY_TRACKS and reaches the bundle; it never enters a process meta.
 def displayPolicy() {
     return [
         targets: displayTargets().collect { target -> target as Long },
         ceiling: params.display_ceiling.toString() as Long,
         seed   : params.display_seed.toString() as Long,
+        skip_display_tracks: params.skip_display_tracks.toString() == 'true',
     ]
+}
+
+// The validated --illumina_aligner: 'minimap2' or 'bwa-mem2'. Routing and bundle provenance only, never meta.
+def illuminaAligner() {
+    return params.illumina_aligner.toString()
 }
 
 // Display level tag for file names and track IDs (1000000 -> 1M, 2500000 -> 2500k, 500000 -> 500k, 40 -> 40).
@@ -288,6 +301,8 @@ def parseReadGroups(String location, List referenceIds) {
  *   groups      [[gmeta{id, track_id, label, technology, layout, read_names}, reads]]   process inputs
  *   assignments [[track_id, reference id]]                                              routing
  *   bundles     [bmeta{rmeta + prefix, order, n_tracks, needs_bwa}]                      bundle stage
+ *
+ * needs_bwa: the reference receives Illumina reads and --illumina_aligner is bwa-mem2.
  *   track_order [track_id: samplesheet order]                                           bundle stage
  */
 def planRun() {
@@ -297,11 +312,12 @@ def planRun() {
         [group[0].subMap(['id', 'track_id', 'label', 'technology', 'layout', 'read_names']), group[1]]
     }
     def assignments = parsed.collectMany { group -> group[0].references.collect { refId -> [group[0].track_id, refId] } }
+    def bwa = illuminaAligner() == 'bwa-mem2'
     def bundles = references.withIndex().collect { ref, index ->
         def id = ref[0].id
         def mine = parsed.findAll { group -> id in group[0].references }
         ref[0] + [prefix: params.sample_name ? "${params.sample_name}_${id}".toString() : id, order: index,
-                  n_tracks: mine.size(), needs_bwa: mine.any { group -> group[0].technology == 'illumina' }]
+                  n_tracks: mine.size(), needs_bwa: bwa && mine.any { group -> group[0].technology == 'illumina' }]
     }
     def trackOrder = parsed.collectEntries { group -> [group[0].track_id, group[0].order] }
     return [references: references, groups: groups, assignments: assignments, bundles: bundles, track_order: trackOrder]

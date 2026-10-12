@@ -17,7 +17,7 @@ FIXTURES = REPO / "tests" / "fixtures"
 REFERENCES = {"refA": FIXTURES / "refA.fasta", "refB": FIXTURES / "refB" / "assembly.fasta",
               "refC": FIXTURES / "refC.fasta"}
 ANNOTATED = {"refA", "refB"}          # refC has no GFF -> schema_version 2 bundle
-NEEDS_BWA = {"refA", "refC"}          # refB only receives Nanopore reads
+ILLUMINA_REFS = {"refA", "refC"}      # refB only receives Nanopore reads
 TRACKS = ["short-reads", "paired-lane-1-o-brien", "interleaved-reads", "long-reads-ont"]
 REF_TRACKS = {"refA": TRACKS, "refB": ["long-reads-ont"], "refC": TRACKS[:3]}          # reads.csv
 REDUCED_REF_TRACKS = {"refA": TRACKS[:3], "refB": ["long-reads-ont"], "refC": TRACKS[:3]}  # reads-reduced.csv
@@ -33,3 +33,10 @@ READ_REPORTS = {"short-reads": {"records": 2}, "paired-lane-1-o-brien": {"record
                 "interleaved-reads": {"records": 2, "pairs": 1}, "long-reads-ont": {"records": 2}}
 ZERO_MAPPED = {"refA": set(), "refB": set(), "refC": {"interleaved-reads"}}
 BWA_INDEX_FILES = ["reference.0123", "reference.amb", "reference.ann", "reference.bwt.2bit.64", "reference.pac"]
+
+
+def illumina_aligner(outdir: Path) -> str:
+    """The --illumina_aligner of a finished run, from any of its bundle manifests (minimap2 unless bwa-mem2)."""
+    import json
+    manifest = next(Path(outdir).glob("jbrowse/*.jbrowse/manifest.json"))
+    return json.loads(manifest.read_text())["run"]["illumina_aligner"]

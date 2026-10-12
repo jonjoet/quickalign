@@ -21,14 +21,16 @@ workflow BUILD_BUNDLES {
     jbrowse_assets  // Path: assets/jbrowse
     bundles         // List<Map>: planRun().bundles, bmeta per reference
     track_order     // Map: track_id -> samplesheet order
-    display         // Map: displayPolicy() [targets: List<Long>, ceiling: Long, seed: Long]
+    display         // Map: displayPolicy() [targets: List<Long>, ceiling: Long, seed: Long, skip_display_tracks: Boolean]
+    illumina_aligner // String: 'minimap2' or 'bwa-mem2' (illuminaAligner())
 
     main:
     def bundleMeta = bundles.collectEntries { bmeta -> [bmeta.id, bmeta] }
     def run = [engine: 'nextflow', pipeline_version: workflow.manifest.version,
                nextflow_version: workflow.nextflow.version.toString(),
-               sort_memory_per_worker: params.sort_memory.toString(),
-               display_targets: display.targets, display_ceiling: display.ceiling, display_seed: display.seed]
+               sort_memory_per_worker: params.sort_memory.toString(), illumina_aligner: illumina_aligner,
+               display_targets: display.targets, display_ceiling: display.ceiling, display_seed: display.seed,
+               skip_display_tracks: display.skip_display_tracks]
 
     ch_grouped = ch_tracks
         .map { tmeta, bam, bai, flagstat, levels, displays, bigwig, versions ->
@@ -64,7 +66,7 @@ workflow BUILD_BUNDLES {
     ch_config = JBROWSE_CONFIG.out.config
         .join(ch_bundle.map { bmeta, _inputs, _fasta, _fai, gff, tbi, _contigs, _bams, _bais, _flagstats, _levels, _displays, _bigwigs, _versions ->
             [bmeta, gff, tbi]
-        })
+        }, failOnMismatch: true, failOnDuplicate: true)
         .branch { bmeta, _config, _gff, _tbi ->
             annotated: bmeta.has_gff
             unannotated: true

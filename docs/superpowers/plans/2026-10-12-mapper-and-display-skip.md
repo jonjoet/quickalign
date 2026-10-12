@@ -36,7 +36,7 @@ Prepared 2026-10-12 by Claude Opus 5.5 (`claude-opus-5-5`). Branch `improve/pr17
 
 - New param `illumina_aligner`, `'minimap2'` (default) or `'bwa-mem2'`; `validateParams()` rejects anything else.
 - `MINIMAP2_ALIGN` serves both technologies. The route is part of the module, as `map-ont` is today:
-  - nanopore: `minimap2 -ax map-ont ...`, `PL:ONT` — the rendered command is byte-identical to main. (Nextflow
+  - nanopore: `minimap2 -ax map-ont ...`, `PL:ONT` — the minimap2 command line is the same as on main. (Nextflow
     hashes the process script source, so ONT tasks from a 0.3.0 work directory still re-run once after this
     upgrade.)
   - illumina: `minimap2 -ax sr -B4 ...`, `PL:ILLUMINA`; declared `single` adds `--frag=no` after the preset, so

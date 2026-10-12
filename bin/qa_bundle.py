@@ -2,9 +2,9 @@
 """quickalign bundle contract, manifest schema 3 (standard library only).
 
 A bundle holds one reference and, per read group, the full BAM, a full-data coverage BigWig and zero or more
-sampled display BAMs (README.md, "Outputs" and "Display tracks and coverage"). This module writes config.json,
-manifest.json and the READMEs, and validates a finished bundle. Schemas 1 and 2 (quickalign 0.1.0 parity) were
-retired in issue #2.
+sampled display BAMs (README.md, "Outputs" and "Display tracks and coverage"); none with --skip_display_tracks,
+whose levels are recorded as "skipped". This module writes config.json, manifest.json and the READMEs, and
+validates a finished bundle. Schemas 1 and 2 (quickalign 0.1.0 parity) were retired in issue #2.
 """
 from __future__ import annotations
 
@@ -47,6 +47,10 @@ SAMPLING_METHOD = (
     "read name, so every record of a template is kept or dropped together, and levels sampled with one seed are nested"
 )
 TOO_DENSE = " — dense regions will not render; use a display track"
+SKIPPED_TOO_DENSE = " — dense regions will not render; sampled display tracks disabled; use coverage"
+# A read group's manifest "preset": --illumina_aligner picks the Illumina one, Nanopore has only one.
+ILLUMINA_PRESETS = {"minimap2": "minimap2 sr -B4", "bwa-mem2": "bwa-mem2 mem"}
+NANOPORE_PRESET = "minimap2 map-ont"
 LEVEL_FIELDS = ("track_id", "status", "target", "ceiling", "seed",
                 "source_contig", "source_start", "source_end", "source_count")
 BUILT_FIELDS = ("probability", "display_records", "display_contig", "display_start", "display_end", "display_count")
@@ -157,6 +161,16 @@ def _config_uris(value: Any) -> Iterable[str]:
             yield from _config_uris(nested)
 
 
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """json.loads keeps the last of two equal keys, so a duplicate could hide a value from every check here."""
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON field {key!r}")
+        result[key] = value
+    return result
+
+
 def _read_json(path: Path, *, label: str, maximum: int) -> Any:
     try:
         if path.stat().st_size > maximum:
@@ -165,11 +179,11 @@ def _read_json(path: Path, *, label: str, maximum: int) -> Any:
             payload = stream.read(maximum + 1)
         if len(payload) > maximum:
             raise ValidationError(f"{label} exceeds the {maximum}-byte limit")
-        return json.loads(payload.decode("utf-8"))
+        return json.loads(payload.decode("utf-8"), object_pairs_hook=_unique_object)
     except ValidationError:
         raise
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
-        raise ValidationError(f"{label} is not valid bounded UTF-8 JSON") from exc
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError) as exc:
+        raise ValidationError(f"{label} is not valid bounded UTF-8 JSON without duplicate fields: {exc}") from exc
 
 
 def parse_flagstat(text: str) -> tuple[int, int]:
@@ -205,10 +219,11 @@ class Window:
 
 @dataclass(frozen=True)
 class DisplayLevel:
-    """One --display_targets value for one track, as SAMTOOLS_DISPLAY and DISPLAY_LEVEL recorded it."""
+    """One --display_targets value for one track, as SAMTOOLS_DISPLAY and DISPLAY_LEVEL recorded it, or as
+    DISPLAY_SKIPPED did under --skip_display_tracks."""
     track_id: str
     target: int
-    status: str                      # "built" or "not_needed"
+    status: str                      # "built", "not_needed" or "skipped"
     ceiling: int
     seed: int
     source: Window                   # densest window of the full BAM
@@ -239,6 +254,7 @@ class BundleTrack:
     read1: str
     read2: str | None
     levels: tuple[DisplayLevel, ...]
+    preset: str                      # aligner and preset that made the full BAM (ILLUMINA_PRESETS, NANOPORE_PRESET)
     mapped: int = 0
     total: int = 0
 
@@ -259,9 +275,20 @@ class BundleTrack:
         return tuple(level for level in self.levels if level.status == "built")
 
     @property
-    def default_track_id(self) -> str:
+    def skipped(self) -> bool:
+        return self.levels[0].status == "skipped"
+
+    @property
+    def default_track_id(self) -> str | None:
+        """The alignment track the default view opens. With display tracks skipped, that is the full BAM only where
+        a sampled run would have opened it too (densest window at or below the first target); otherwise None, so
+        a possibly huge full BAM never stands in for the display track that was not built."""
         first = self.levels[0]
-        return first.display_track_id if first.status == "built" else self.track_id
+        if first.status == "built":
+            return first.display_track_id
+        if first.status == "skipped" and first.source.count > first.target:
+            return None
+        return self.track_id
 
     @property
     def coverage_track_id(self) -> str:
@@ -288,17 +315,19 @@ def _check_window(window: Window, where: str) -> None:
 
 
 def _check_level(level: DisplayLevel) -> None:
-    if not SAFE_TOKEN.match(level.track_id):
+    if not isinstance(level.track_id, str) or not SAFE_TOKEN.fullmatch(level.track_id):
         raise ValidationError(f"Unsafe track ID in display level: {level.track_id!r}")
+    if any(type(value) is not int for value in (level.target, level.ceiling, level.seed)):
+        raise ValidationError(f"A display level of {level.track_id} has a non-integer target, ceiling or seed")
     where = f"display level {level.tag} of {level.track_id}"
     if level.target < 1 or level.ceiling <= level.target or level.seed < 0:
         raise ValidationError(f"Invalid target, ceiling or seed in {where}")
     _check_window(level.source, where)
-    if level.status == "not_needed":
-        if level.source.count > level.target:
+    if level.status in ("not_needed", "skipped"):
+        if level.status == "not_needed" and level.source.count > level.target:
             raise ValidationError(f"{where} is marked not needed but its densest window is above the target")
         if (level.probability, level.records, level.display) != (None, None, None):
-            raise ValidationError(f"{where} is marked not needed but has sampling results")
+            raise ValidationError(f"{where} is marked {level.status.replace('_', ' ')} but has sampling results")
         return
     if level.status != "built" or level.probability is None or level.records is None or level.display is None:
         raise ValidationError(f"Invalid status in {where}")
@@ -314,7 +343,7 @@ def _check_level(level: DisplayLevel) -> None:
 
 
 def parse_level(text: str) -> DisplayLevel:
-    """Parse a DISPLAY_LEVEL level record (key<TAB>value lines)."""
+    """Parse a DISPLAY_LEVEL or DISPLAY_SKIPPED level record (key<TAB>value lines)."""
     fields: dict[str, str] = {}
     for line in text.splitlines():
         key, sep, value = line.partition("\t")
@@ -364,8 +393,18 @@ def load_levels(texts: Iterable[str], track_ids: list[str], targets: list[int]) 
 
 
 def levels_from_dir(directory: Path, inputs: dict) -> dict[str, tuple[DisplayLevel, ...]]:
+    """The staged levels of one bundle; they must carry the bundle's own ceiling, seed and skip state."""
     texts = [path.read_text(encoding="utf-8") for path in sorted(Path(directory).glob("*.level.tsv"))]
-    return load_levels(texts, [item["track_id"] for item in inputs["tracks"]], inputs["run"]["display_targets"])
+    run = inputs["run"]
+    levels = load_levels(texts, [item["track_id"] for item in inputs["tracks"]], run["display_targets"])
+    for level in (level for records in levels.values() for level in records):
+        where = f"Display level {level.tag} of {level.track_id}"
+        if (level.ceiling, level.seed) != (run["display_ceiling"], run["display_seed"]):
+            raise ValidationError(f"{where} was made with a different ceiling or seed than this bundle's")
+        if (level.status == "skipped") != run["skip_display_tracks"]:
+            raise ValidationError(f"{where} is {level.status} but run.skip_display_tracks is "
+                                  f"{str(run['skip_display_tracks']).lower()}")
+    return levels
 
 
 def _alignments_track(track_id: str, name: str, category: list[str], metadata: dict[str, Any], bam: str) -> dict[str, Any]:
@@ -411,8 +450,9 @@ def make_config(contigs: dict[str, int], annotation_display: str | None,
         metadata = {"technology": track.technology, "layout": track.layout, "read1": track.read1,
                     "read2": track.read2, "readGroupId": track.track_id}
         jbrowse_tracks.append(_alignments_track(
-            track.track_id, f"{track.name} · full" + (TOO_DENSE if track.over_ceiling else ""), category, metadata,
-            track.full_files[0]))
+            track.track_id,
+            f"{track.name} · full" + ((SKIPPED_TOO_DENSE if track.skipped else TOO_DENSE) if track.over_ceiling else ""),
+            category, metadata, track.full_files[0]))
         for level in track.built:
             jbrowse_tracks.append(_alignments_track(
                 level.display_track_id, f"{track.name} · display ~{level.tag}/100 kb", category,
@@ -425,8 +465,9 @@ def make_config(contigs: dict[str, int], annotation_display: str | None,
             "adapter": {"type": "BigWigAdapter", "bigWigLocation": _location(track.coverage_file)},
         })
     first_contig, first_length = next(iter(contigs.items()))
+    default = tracks[0].default_track_id
     visible = [REFERENCE_TRACK_ID, *([ANNOTATION_TRACK_ID] if annotated else []), OVERLAY_TRACK_ID,
-               tracks[0].default_track_id]
+               *([default] if default else [])]
     return {
         "assemblies": [{
             "name": ASSEMBLY,
@@ -449,8 +490,8 @@ def make_config(contigs: dict[str, int], annotation_display: str | None,
     }
 
 
-def _policy_record(targets: list[int], ceiling: int, seed: int) -> dict[str, Any]:
-    return {"targets": targets, "ceiling": ceiling, "seed": seed, "window_bp": WINDOW_BP,
+def _policy_record(targets: list[int], ceiling: int, seed: int, skip: bool) -> dict[str, Any]:
+    return {"targets": targets, "ceiling": ceiling, "seed": seed, "skip_display_tracks": skip, "window_bp": WINDOW_BP,
             "window_step_bp": WINDOW_STEP_BP, "long_contig_window_bp": WINDOW_BP + WINDOW_STEP_BP,
             "count": DENSITY_COUNT, "method": SAMPLING_METHOD}
 
@@ -467,7 +508,7 @@ def _read_group_record(track: BundleTrack) -> dict[str, Any]:
     return {
         "label": track.label, "technology": track.technology, "layout": track.layout, "track_id": track.track_id,
         "input_display_names": [track.read1, *([track.read2] if track.read2 else [])],
-        "preset": "bwa-mem2 mem" if track.technology == "illumina" else "minimap2 map-ont",
+        "preset": track.preset,
         "counts": {"mapped": track.mapped, "total": track.total},
         "files": list(track.files),
         "full": {"track_id": track.track_id, "densest_window": track.densest.as_dict(),
@@ -479,14 +520,42 @@ def _read_group_record(track: BundleTrack) -> dict[str, Any]:
     }
 
 
-def _shared_policy(tracks: tuple[BundleTrack, ...]) -> tuple[list[int], int, int]:
+def _shared_policy(tracks: tuple[BundleTrack, ...]) -> tuple[list[int], int, int, bool]:
+    """(targets, ceiling, seed, skip) of a bundle: every track has the same, and levels are all skipped or none."""
     first = tracks[0].levels[0]
     targets = [level.target for level in tracks[0].levels]
+    skip = first.status == "skipped"
+    if not targets or len(set(targets)) != len(targets):
+        raise ValidationError("Display targets must be nonempty and distinct")
     for track in tracks:
         if [level.target for level in track.levels] != targets or any(
                 (level.ceiling, level.seed) != (first.ceiling, first.seed) for level in track.levels):
             raise ValidationError(f"Track {track.track_id} was sampled with a different display policy")
-    return targets, first.ceiling, first.seed
+        if any((level.status == "skipped") != skip for level in track.levels):
+            raise ValidationError(f"Track {track.track_id} mixes skipped and sampled display levels with the bundle's")
+    return targets, first.ceiling, first.seed, skip
+
+
+def _preset(technology: Any, illumina_aligner: Any) -> str:
+    if technology == "nanopore":
+        return NANOPORE_PRESET
+    if technology != "illumina" or illumina_aligner not in ILLUMINA_PRESETS:
+        raise ValidationError(f"No aligner preset for technology {technology!r} with aligner {illumina_aligner!r}")
+    return ILLUMINA_PRESETS[illumina_aligner]
+
+
+def _check_presets(tracks: tuple[BundleTrack, ...]) -> None:
+    """Each preset is one its technology can have, and a bundle's Illumina read groups share one aligner."""
+    illumina = set()
+    for track in tracks:
+        legal = {"illumina": set(ILLUMINA_PRESETS.values()), "nanopore": {NANOPORE_PRESET}}.get(track.technology, set())
+        if not isinstance(track.preset, str) or track.preset not in legal:
+            raise ValidationError(f"Read group {track.track_id} has preset {track.preset!r}, which its technology "
+                                  f"{track.technology!r} cannot have")
+        if track.technology == "illumina":
+            illumina.add(track.preset)
+    if len(illumina) > 1:
+        raise ValidationError(f"Illumina read groups in one bundle have different presets: {sorted(illumina)}")
 
 
 def make_manifest(
@@ -519,7 +588,7 @@ def make_manifest(
     }
 
 
-README_TEMPLATE = """quickalign JBrowse Desktop bundle: {sample}
+README_OPENING = """quickalign JBrowse Desktop bundle: {sample}
 
 Opening the bundle
 1. Keep this entire directory together.
@@ -529,7 +598,9 @@ Opening the bundle
 4. Open the generated {sample}.local.jbrowse file in JBrowse Desktop 4.3.0.
    If the folder was renamed, the generated filename uses its current name.
 
-The initial view shows the reference{annotation}, the coverage overlay and the first read group's default
+"""
+
+README_SAMPLED = """The initial view shows the reference{annotation}, the coverage overlay and the first read group's default
 alignment track at the first contig (up to 100,000 bases). Every other track is in the track selector.
 
 The tracks
@@ -543,7 +614,24 @@ The tracks
   The full BAM stays complete for downloads and command-line tools.
 - "<label> (<layout>) · coverage (all reads)": one read group's coverage on its own.
 - "Max layout height reached" on a deep alignment track is normal: JBrowse draws the rows that fit.
+"""
 
+README_SKIPPED = """Sampled display tracks were disabled for this run (--skip_display_tracks). The initial view shows the
+reference{annotation} and the coverage overlay at the first contig (up to 100,000 bases), {first}.
+Every other track is in the track selector.
+
+The tracks
+- "Coverage (all read groups)": every read group's full-data coverage, one line each (coverage/<track>.bw).
+  Switch it to a log scale with the track menu: Score > Scale type > Log scale.
+- "<label> (<layout>) · full": every alignment (alignments/<track>.bam). When its name says dense regions will
+  not render, JBrowse cannot draw it in those regions at any zoom; use the coverage tracks there, or run again
+  without --skip_display_tracks to get sampled display tracks. The full BAM stays complete for downloads and
+  command-line tools.
+- "<label> (<layout>) · coverage (all reads)": one read group's coverage on its own.
+- "Max layout height reached" on a deep alignment track is normal: JBrowse draws the rows that fit.
+"""
+
+README_CLOSING = """
 config.json stays portable and unchanged; local.template.jbrowse uses a bundle-root token.
 The generated local file contains paths for the bundle's current location. Run the resolver
 again after moving the directory. Browser-downloaded archives may be blocked by Windows
@@ -551,8 +639,15 @@ Mark-of-the-Web; unblock the archive or scripts in Windows Properties if necessa
 """
 
 
-def write_readmes(root: Path, sample: str, *, annotated: bool) -> None:
-    text = README_TEMPLATE.format(sample=sample, annotation=", the annotation" if annotated else "")
+def write_readmes(root: Path, sample: str, *, annotated: bool, tracks: tuple[BundleTrack, ...]) -> None:
+    annotation = ", the annotation" if annotated else ""
+    if tracks[0].skipped:
+        first = ("with the first read group's full alignments" if tracks[0].default_track_id
+                 else "without an alignment track: the first read group's full alignments are too dense to open by default")
+        body = README_SKIPPED.format(annotation=annotation, first=first)
+    else:
+        body = README_SAMPLED.format(annotation=annotation)
+    text = README_OPENING.format(sample=sample) + body + README_CLOSING
     (root / "README.txt").write_text(text, encoding="utf-8", newline="\n")
     escaped = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     (root / "README.html").write_text(
@@ -607,7 +702,7 @@ def tracks_from_manifest(manifest: dict[str, Any]) -> tuple[BundleTrack, ...]:
             names = group["input_display_names"]
             tracks.append(BundleTrack(group["track_id"], group["label"], group["technology"], group["layout"],
                                       names[0], names[1] if len(names) > 1 else None, tuple(levels),
-                                      group["counts"]["mapped"], group["counts"]["total"]))
+                                      group["preset"], group["counts"]["mapped"], group["counts"]["total"]))
     except (KeyError, TypeError, IndexError, AttributeError) as exc:
         raise ValidationError(f"Manifest read groups are malformed: {exc!r}") from exc
     if not tracks or len({track.track_id for track in tracks}) != len(tracks) or any(not track.levels for track in tracks):
@@ -630,7 +725,7 @@ def _check_trix(search: Any) -> None:
 def validate_bundle(path: Path) -> dict[str, Any]:
     """Check a finished bundle: inventory safety and sizes, the schema-3 manifest, and that config.json and
     local.template.jbrowse are exactly what the manifest implies. Hashes are creation provenance; payloads are
-    not re-read, and untracked additions are tolerated."""
+    not re-read, and untracked additions are tolerated, except display files in a bundle whose levels are skipped."""
     root = Path(path)
     if not root.is_dir() or root.is_symlink():
         raise ValidationError("Bundle path must be a non-symlink directory")
@@ -653,6 +748,8 @@ def validate_bundle(path: Path) -> dict[str, Any]:
         raise ValidationError("Unannotated bundles must not contain annotation or Trix files")
     try:
         reference = manifest["reference"]
+        if not isinstance(reference["id"], str) or not SAFE_TOKEN.fullmatch(reference["id"]):
+            raise ValidationError("Manifest reference.id must be a safe identifier")
         contigs = {contig["name"]: contig["length"] for contig in reference["contigs"]}
         annotation_display = annotation["display_name"] if annotated else None
         if reference["files"] != list(REFERENCE_FILES) or (annotated and annotation != {
@@ -664,13 +761,19 @@ def validate_bundle(path: Path) -> dict[str, Any]:
                               for name, length in contigs.items()):
         raise ValidationError("Manifest reference contigs are invalid")
     tracks = tracks_from_manifest(manifest)
+    _check_presets(tracks)
     for group, track in zip(manifest["read_groups"], tracks, strict=True):
         if group != _read_group_record(track):
             raise ValidationError(f"Manifest read group {track.track_id} is inconsistent")
         if not set(track.files) <= seen:
             raise ValidationError(f"Track files missing from manifest: {track.track_id}")
-    if manifest.get("display_policy") != _policy_record(*_shared_policy(tracks)):
+    policy = _shared_policy(tracks)
+    if manifest.get("display_policy") != _policy_record(*policy):
         raise ValidationError("Manifest display_policy is inconsistent with its read groups")
+    display_dir = root / "alignments" / "display"
+    if policy[3] and (any(name.startswith("alignments/display/") for name in seen)
+                      or (display_dir.is_dir() and any(display_dir.iterdir()))):
+        raise ValidationError("A bundle with skipped display levels must not contain display files")
     if manifest.get("coverage_overlay_track_id") != OVERLAY_TRACK_ID:
         raise ValidationError("Manifest coverage_overlay_track_id is wrong")
 
@@ -695,27 +798,45 @@ def validate_bundle(path: Path) -> dict[str, Any]:
 
 
 def check_inputs(inputs: dict) -> None:
-    """Shared by both bundle CLIs: safe prefix, unique IDs, tracks in samplesheet order, a display policy."""
-    if not SAFE_TOKEN.match(inputs["prefix"]):
+    """Shared by both bundle CLIs: safe prefix and IDs, unique IDs, tracks in samplesheet order, an aligner and
+    a complete display policy."""
+    if not isinstance(inputs["prefix"], str) or not SAFE_TOKEN.fullmatch(inputs["prefix"]):
         raise ValidationError(f"Unsafe bundle prefix: {inputs['prefix']!r}")
+    reference = inputs.get("reference")
+    if not isinstance(reference, dict) or not isinstance(reference.get("id"), str) \
+            or not SAFE_TOKEN.fullmatch(reference["id"]):
+        raise ValidationError("Bundle inputs need a safe reference.id")
     ids = [item["track_id"] for item in inputs["tracks"]]
     orders = [item["order"] for item in inputs["tracks"]]
     if not ids or len(set(ids)) != len(ids):
         raise ValidationError("A bundle needs at least one track and unique track IDs")
+    if any(not isinstance(track_id, str) or not SAFE_TOKEN.fullmatch(track_id) for track_id in ids):
+        raise ValidationError(f"Unsafe track ID in bundle inputs: {ids!r}")
     if ANNOTATION_TRACK_ID in ids:
         raise ValidationError(f"Track ID {ANNOTATION_TRACK_ID!r} is reserved for the annotation track")
     if orders != sorted(set(orders)):
         raise ValidationError("Tracks must arrive sorted by samplesheet order")
-    targets = inputs["run"].get("display_targets")
+    run = inputs["run"]
+    if run.get("illumina_aligner") not in ILLUMINA_PRESETS:
+        raise ValidationError(f"Bundle inputs need run.illumina_aligner, one of {sorted(ILLUMINA_PRESETS)}")
+    targets = run.get("display_targets")
     if not isinstance(targets, list) or not targets or len(set(targets)) != len(targets) or any(
             type(target) is not int or target < 1 for target in targets):
         raise ValidationError("Bundle inputs need distinct positive integer run.display_targets")
+    if type(run.get("display_ceiling")) is not int or run["display_ceiling"] <= max(targets):
+        raise ValidationError("Bundle inputs need an integer run.display_ceiling above every display target")
+    if type(run.get("display_seed")) is not int or run["display_seed"] < 0:
+        raise ValidationError("Bundle inputs need a non-negative integer run.display_seed")
+    if type(run.get("skip_display_tracks")) is not bool:
+        raise ValidationError("Bundle inputs need a boolean run.skip_display_tracks")
 
 
 def tracks_from_inputs(inputs: dict, levels: dict[str, tuple[DisplayLevel, ...]]) -> tuple[BundleTrack, ...]:
+    aligner = inputs["run"]["illumina_aligner"]
     return tuple(
         BundleTrack(item["track_id"], item["label"], item["technology"], item["layout"], item["read_names"][0],
-                    item["read_names"][1] if len(item["read_names"]) > 1 else None, levels[item["track_id"]])
+                    item["read_names"][1] if len(item["read_names"]) > 1 else None, levels[item["track_id"]],
+                    _preset(item["technology"], aligner))
         for item in inputs["tracks"]
     )
 

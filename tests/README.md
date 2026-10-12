@@ -8,7 +8,7 @@ directory: each one locates the repository itself.
 - Nextflow `>= 26.04` on `PATH` (or set `NEXTFLOW_BIN`), and Docker.
 - The utility image: `docker build -t localhost/quickalign-utils:0.1.0 containers/quickalign-utils`. The unit
   tests and every `check_*.py` script run in it.
-- The browser test image, for `tests/pipeline.sh` and `tests/extreme.sh`:
+- The browser test image, for `tests/pipeline.sh`, `tests/mapper.sh` and `tests/extreme.sh`:
   `docker build -t localhost/quickalign-browser-test:4.3.0 containers/quickalign-browser-test` (JBrowse Web 4.3.0
   and Playwright 1.55; tests only, never used by the pipeline).
 
@@ -36,6 +36,13 @@ by the scripts.
 **A handoff must cite the exact `Artifacts:` path each script prints**, and only a directory whose `RUN.txt` shows
 the commit being reviewed with `dirty: no` counts as evidence for that commit.
 
+`tests/mapper.sh` and `tests/extreme.sh` also snapshot the source they test (`qa_snapshot_source` in
+`tests/lib/common.sh`): `source.diff` (the working tree against `HEAD`), `source-files.list`, `source.tar` (every
+tracked and untracked file) and `source.sha256`, whose own hash is appended to `RUN.txt` as a `snapshot:` line.
+Before writing `RESULTS.txt` they re-check those hashes (`source-after.log`) and fail if the checkout changed
+while the run was going. A `dirty: yes` run is still not evidence for a commit, but its snapshot says exactly
+what was run.
+
 Environment overrides, from `tests/lib/common.sh` and the scripts:
 
 | Variable | Default | Used for |
@@ -52,7 +59,8 @@ The full verification runs these in order:
 
 ```bash
 bash tests/lint.sh && bash tests/unit/run_unit.sh && bash tests/functions.sh && bash tests/sampling.sh && \
-bash tests/window_counts.sh && bash tests/pipeline.sh && bash tests/negatives.sh && bash tests/extreme.sh
+bash tests/window_counts.sh && bash tests/mapper.sh && bash tests/pipeline.sh && bash tests/negatives.sh && \
+bash tests/extreme.sh && bash tests/extreme.sh --skip_display_tracks true
 ```
 
 ### `tests/lint.sh`
@@ -62,14 +70,17 @@ Runs `nextflow lint .` from the repository root. **Proves** every `.nf` and `.co
 
 ### `tests/unit/run_unit.sh [pytest targets]`
 
-Runs pytest (default target `tests/unit`, 156 tests) in `localhost/quickalign-utils:0.1.0` as the calling user.
+Runs pytest (default target `tests/unit`, 212 tests) in `localhost/quickalign-utils:0.1.0` as the calling user.
 **Proves** the `bin/` scripts: shared helpers, the track-ID rule and display level tags (`test_common.py`), density
 windows at the 100 kb boundaries (`test_windows.py`), the one-pass window counter against a brute-force count
 (window edges, every flag, reference spans, the long-CIGAR placeholder), its fail-closed BAM reading and the
 display level record and ceiling message (`test_window_counts.py`), reference preparation (`test_prepare_reference.py`), the
-fail-closed FASTQ and mate-pairing check (`test_check_reads.py`), the schema-3 bundle builder, level records,
-config and manifest shape, the default-track and too-dense naming rules, and validator tamper detection
-(`test_build_bundle.py`), ZIP and mapping summary
+fail-closed FASTQ and mate-pairing check, including consecutive pairs that share a read name
+(`test_check_reads.py`), the skipped level records (`test_display_skipped.py`), the schema-3 bundle builder, level
+records, config and manifest shape, the aligner presets, the default-track and too-dense naming rules, bundles
+built with `--skip_display_tracks` (no display files, the default-view rule, the README), unsafe or incomplete
+bundle inputs, and validator tamper detection including duplicate JSON fields (`test_build_bundle.py`), ZIP and
+mapping summary
 (`test_zip_and_summary.py`), versions merging (`test_versions.py`), the committed fixture (`test_fixtures.py`), and
 that the utility image is Python 3.12.12 with no bioinformatics tools (`test_image.py`).
 **Artifacts:** `<stamp>-unit-<pid>/` with `RUN.txt`, `pytest.log` and `pytest/` (pytest's `--basetemp` trees).
@@ -82,10 +93,13 @@ process or container runs, apart from the check script in the utility image.
 
 - `check_functions.py`: the Groovy track IDs equal the Python `qa_common.track_ids` for awkward labels (including
   the reserved `annotation`); the multi-reference plan (assignments, bundle prefixes, per-reference track counts,
-  BWA need, track order restored after shuffling); process meta maps hold only the pinned key sets; a changed
-  assignment and `--sample_name` leave the process inputs unchanged; the single-reference, no-GFF and Excel-style
-  (BOM, CRLF, trailing blank line) sheets; the Groovy `levelTag` equals the Python `qa_common.level_tag`; and
-  `displayPolicy()` parses `--display_targets` from a comma-separated string and from a `-params-file` YAML list.
+  track order restored after shuffling); no reference needs a BWA-MEM2 index by default, and
+  `--illumina_aligner bwa-mem2` marks exactly the references that receive Illumina reads while leaving every
+  process input unchanged; process meta maps hold only the pinned key sets; a changed assignment and
+  `--sample_name` leave the process inputs unchanged; the single-reference, no-GFF and Excel-style (BOM, CRLF,
+  trailing blank line) sheets; the Groovy `levelTag` equals the Python `qa_common.level_tag`; `displayPolicy()`
+  parses `--display_targets` from a comma-separated string and from a `-params-file` YAML list; and
+  `skip_display_tracks` is read correctly from a YAML boolean, a bare flag and the string `false`.
 - 17 fail-closed cases, each of which must fail with its specific console message: bad header, duplicate
   assignment, a relabelled read group, missing `read2`, unsupported technology, a missing file (with the
   relative-path hint), identical mates, a bad FASTQ suffix, the legacy sheet with several references, blank and
@@ -99,18 +113,20 @@ process or container runs, apart from the check script in the utility image.
 
 ### `tests/run_stage.sh alignments check_alignments.py`
 
-Usage: `tests/run_stage.sh SLUG CHECK.py [nextflow args]`. Runs the full pipeline with
+Usage: `tests/run_stage.sh SLUG CHECK.py [nextflow args]`, for example
+`tests/run_stage.sh references check_references.py --illumina_aligner bwa-mem2`. Runs the full pipeline with
 `-profile test,docker --save_intermediates true` into `$RUN/results`, then runs `tests/integration/CHECK.py` on
 it in the utility image. These are stage checks from development; `tests/pipeline.sh` covers the published
 outputs.
 
 - **`references` / `check_references.py` proves** the published reference intermediates: the prepared FASTA equals
-  the input (including a source FASTA literally named `assembly.fasta`), `contigs.json` matches the `.fai`, a BWA
-  index exists only for the references that receive Illumina reads (refA and refC, not the Nanopore-only refB),
+  the input (including a source FASTA literally named `assembly.fasta`), `contigs.json` matches the `.fai`, no BWA
+  index exists by default, and with `--illumina_aligner bwa-mem2` one exists only for the references that receive
+  Illumina reads (refA and refC, not the Nanopore-only refB; the check reads the aligner from a bundle manifest),
   the bgzipped GFF is sorted and has no `##FASTA` section, and the unannotated refC has no annotation files.
 - **`alignments` / `check_alignments.py` proves** each reference has BAMs for its assigned read groups only; every
   BAM is coordinate-sorted, has the expected `@RG ID/SM/PL` line (labels with quotes, `$` and parentheses intact)
-  and no host paths in its header; the expected read groups have zero mapped reads; and the read-check reports
+  and no host paths in its header, with either Illumina aligner; the expected read groups have zero mapped reads; and the read-check reports
   match the fixture (including same-basename mates in different directories).
 
 **Artifacts:** `<stamp>-references-<pid>/` or `<stamp>-alignments-<pid>/` with `RUN.txt`, `nextflow.log`,
@@ -146,16 +162,18 @@ The capstone. In one run directory it runs:
    one assignment. It runs straight after `multi`, because a bare `-resume` resumes the most recent session
    launched from the directory.
 3. `retarget`: a copy of `rerun`'s outdir, re-run straight after it with `-resume` and `--display_targets 1`.
-4. `single`: `-profile test_single_reference,docker`, the legacy 5-column sheet with `--fasta`/`--gff` and the
+4. `skip`: a copy of `retarget`'s outdir, re-run straight after it with `-resume` and `--skip_display_tracks true`.
+5. `single`: `-profile test_single_reference,docker`, the legacy 5-column sheet with `--fasta`/`--gff` and the
    default display policy.
 
 **Proves:**
 
 - `check_bundles.py`: the published bundle and ZIP names; each bundle passes the schema-3 validator; track lists
   (annotation, overlay, then each read group's full, built display and coverage tracks) and default views; which
-  levels are built; BigWig files; executable resolver, no symlinks, no host paths in BAM headers; each bundle's
+  levels are built; every read group's aligner preset (`minimap2 sr -B4` or `minimap2 map-ont`); BigWig files;
+  executable resolver, no symlinks, no host paths in BAM headers; each bundle's
   full BAM is byte-identical to the aligner's output in `intermediates/`; the zero-mapped tracks; each manifest
-  lists only the tools that touched its reference (#1 M1); ZIP contents; `mapping_summary.tsv` rows;
+  lists only the tools that touched its reference (#1 M1) and never bwa-mem2; ZIP contents; `mapping_summary.tsv` rows;
   `software_versions.yml` tools; the single-reference bundle is `refa.jbrowse` with the full BAM as every default
   track; and a relocated annotated and unannotated bundle resolves every location, including the overlay's nested
   BigWig locations, with `resolve-local.sh` from a path containing shell metacharacters.
@@ -165,29 +183,38 @@ The capstone. In one run directory it runs:
   stay `CACHED` (#1 M2).
 - `check_retarget.py`: after the targets edit, every task up to and including the target-1 display levels is
   `CACHED`, and every bundle is rebuilt with `display_policy.targets == [1]`.
+- `check_skip.py`: after `--skip_display_tracks true`, no `SAMTOOLS_DISPLAY` or `DISPLAY_LEVEL` task ran and one
+  `DISPLAY_SKIPPED` per track did; every preparation, alignment, window-count and coverage task is `CACHED`; every
+  level is `skipped`; no display BAM remains in a bundle, its manifest or its ZIP, although the outdir started as
+  a copy of the sampled run; each full BAM, its index and its coverage BigWig are byte-identical to the sampled
+  run's; and a read group's full BAM is the default track only when its densest window is at or below the target.
 - `check_display.py`: the window BEDs, window counts, level records (status, probability, ceiling, seed) and
   display BAMs in `multi/intermediates/display/`, including a built level that kept zero records.
 - `check_coverage.py`: every BigWig (read back with `bigWigToBedGraph`) equals `samtools depth -aa -s` of its BAM.
 - The browser step: each bundle's default view renders every track without error in pinned JBrowse Web 4.3.0
   (`tests/browser/render_bundle.mjs`).
 
-**Artifacts:** `<stamp>-capstone-<pid>/` with `RUN.txt`, `multi/`, `rerun/`, `retarget/`, `single/` (each a full
-`--outdir`), `multi.log`, `rerun.log`, `retarget.log`, `single.log`, `check_*.log`, `coverage/` (the BigWig and
+**Artifacts:** `<stamp>-capstone-<pid>/` with `RUN.txt`, `multi/`, `rerun/`, `retarget/`, `skip/`, `single/` (each a
+full `--outdir`), `multi.log`, `rerun.log`, `retarget.log`, `skip.log`, `single.log`, `check_*.log`, `coverage/` (the BigWig and
 depth dumps), `browser/<run>-<bundle>/` (`default.json`, `default.png`) and `browser.log`, `relocation*/`, `work/`
-and `RESULTS.txt`. The re-runs' traces are `rerun/pipeline_info/execution_trace_rerun.txt` and
-`retarget/pipeline_info/execution_trace_retarget.txt`.
+and `RESULTS.txt`. The re-runs' traces are `rerun/pipeline_info/execution_trace_rerun.txt`,
+`retarget/pipeline_info/execution_trace_retarget.txt` and `skip/pipeline_info/execution_trace_skip.txt`.
 
 ### `tests/negatives.sh`
 
-Runs `main.nf -profile docker` on invalid inputs. **Proves** 26 cases:
+Runs `main.nf -profile docker` on invalid inputs. **Proves** 34 cases:
 
-- 21 must fail with their specific console message: missing `--input`; `--references` with `--fasta`; `--gff`
+- 28 must fail with their specific console message: missing `--input`; `--references` with `--fasta`; `--gff`
   alone; bad `--sample_name`, `--sort_memory` and `--max_cpus`; `--zip yes`; `--publish_dir_mode symlink`; a
-  non-integer, repeated, too-high or empty `--display_targets`; `--display_ceiling 0`; `--display_seed x`; a GFF
-  seqid missing from the FASTA; a duplicate FASTA contig; paired files with unequal record counts; incompatible
-  mate names; conflicting mate designators in a single-end header; a truncated `.fastq.gz`; and an outdir holding
-  a foreign bundle.
-- 5 edge positives must succeed: a Nanopore-only run builds no BWA index (`ontonly`); a contig named
+  non-integer, repeated, too-high or empty `--display_targets`; `--display_ceiling 0`; `--display_seed x`;
+  `--illumina_aligner bwa`; `--skip_display_tracks yes` and a non-boolean YAML value for it; an empty
+  `display_targets` list with skipping off and on; a GFF seqid missing from the FASTA; a duplicate FASTA contig;
+  paired files with unequal record counts; incompatible mate names; paired and interleaved input in which
+  consecutive pairs share a read name; conflicting mate designators in a single-end header; a truncated
+  `.fastq.gz`; and an outdir holding a foreign bundle.
+- 6 edge positives must succeed: a Nanopore-only run builds no BWA index even with `--illumina_aligner bwa-mem2`
+  (`ontonly`); an Illumina run with the default aligner runs `MINIMAP2_ALIGN` and no BWA-MEM2 task
+  (`default_aligner`); a contig named
   `chr1:alt{1}` gets its records counted, because counting never builds a region string (`colon_contig`); labels
   `rep` and `rep.1` with `--display_targets 1200000,2000000` get four distinct level records (`rep.1200k`,
   `rep.2M`, `rep.1.1200k`, `rep.1.2M`) and a bundle, because level tags never contain a dot (`tag_collision`);
@@ -197,18 +224,56 @@ Runs `main.nf -profile docker` on invalid inputs. **Proves** 26 cases:
 **Artifacts:** `<stamp>-negatives-<pid>/` with `RUN.txt`, one `<case>.log` and `<case>-out/` per case, the
 generated inputs under `in/`, `work/` and `RESULTS.txt`.
 
-### `tests/extreme.sh`
+### `tests/extreme.sh [--skip_display_tracks true]`
 
 A few minutes (about 3 on a 20-core host; allow up to 30 on a small machine). It generates a 12,447 bp plasmid
 with `EXTREME_PAIRS` (default 4,000,000) 2×150 read pairs (`tests/lib/make_extreme.py`) and runs the pipeline
 with the default display policy. `EXTREME_CPUS` and `EXTREME_MEMORY` set the resource ceilings. **Proves:**
-- `check_extreme.py`: the bundle validates, the full track is over the ceiling, and the 1M display level is
-  built at about 1M records per window, under the ceiling, as the default track;
+- `check_extreme.py`: the bundle validates, the read group was aligned by `minimap2 sr -B4`, the full track is
+  over the ceiling, and the 1M display level is built at about 1M records per window, under the ceiling, as the
+  default track;
 - in pinned JBrowse Web 4.3.0, the default view and the densest window render, and the full BAM alone at the
   densest window fails, which shows the fixture reproduces the original failure.
 
-**Artifacts:** `<stamp>-extreme-<pid>/` with `RUN.txt`, `input/`, `results/`, `work/`, `nextflow.log`,
-`check_extreme.log`, `browser/` (`<case>.json`, `<case>.png`), `browser.log` and `RESULTS.txt`.
+With `--skip_display_tracks true` it runs the same data without sampling (each run aligns the reads itself; no
+run reuses another's work directory). **Proves:** the level is `skipped`; one `DISPLAY_SKIPPED` task and no
+`SAMTOOLS_DISPLAY` or `DISPLAY_LEVEL` task ran; the bundle has no display BAM but has the full BAM and the
+coverage BigWig; `default_track_id` is `null` and the default view holds only the reference and the coverage
+overlay; that view and the densest window render; and the full BAM alone at the densest window still fails.
+
+**Artifacts:** `<stamp>-extreme-<pid>/` with `RUN.txt`, the source snapshot (see [Artifacts](#artifacts)),
+`input/`, `results/`, `work/`, `nextflow.log`, `check_extreme.log`, `browser/` (`<case>.json`, `<case>.png`),
+`browser.log` and `RESULTS.txt`. `RUN.txt`'s purpose line says which variant ran.
+
+### `tests/mapper.sh`
+
+The raw-alignment truth regression for the Illumina aligner. `tests/lib/make_mapper_panel.py` writes exact reads
+at known positions of the 12,447 bp test plasmid, concentrated on the first 30 bases of the contig, plus interior
+and right-edge loci, on both strands: a `single` group (74 reads, three names repeated on adjacent records), a
+`paired` and an `interleaved` group (66 pairs each, with each mate in turn at the contig start) and a Nanopore
+group (8 reads of 3 kb), with `truth.json`. Two pipeline runs in one directory:
+
+1. `minimap2`: the default aligner. **Proves** (`check_mapper.py`, on `samtools view` text of every full BAM):
+   each BAM holds exactly the panel's records, all primary and mapped, in coordinate order, each at its true
+   position and strand; single and Nanopore records carry no pair flags, and paired and interleaved records are
+   read 1 or read 2 of a pair whose mate position is right; the only `@RG` is `ID:<track> SM:<label>` with
+   `PL:ILLUMINA` (`PL:ONT` for Nanopore) and every record carries that `RG` tag; `@PG` shows
+   `minimap2 -ax sr -B4`, with `--frag=no` only for the single group, and `minimap2 -ax map-ont` for Nanopore; no
+   host path is in a header; an indexed region query returns the expected count; the bundle validates with the
+   presets `minimap2 sr -B4` and `minimap2 map-ont`, lists no bwa-mem2 version, and renders in JBrowse Web 4.3.0;
+   and no BWA-MEM2 task or index exists.
+2. `bwa-mem2`: `-resume --illumina_aligner bwa-mem2`. **Proves** `BWAMEM2_INDEX` ran once and `BWAMEM2_MEM` three
+   times; reference preparation, the read checks and the Nanopore alignment with everything built from it are
+   `CACHED`; the Illumina BAMs carry the same read groups and a `bwa-mem2 mem` `@PG` (`-p` only for interleaved);
+   the presets say `bwa-mem2 mem`; and the panel still shows the pinned build's defect, and only that: in each
+   Illumina group some forward reads starting at bases 2–11 are reported at position 1, and every other read is
+   at its true position. This is a sensitivity check. If it fails because nothing is misplaced, the BWA-MEM2
+   build changed and the README's caveat needs revisiting.
+
+**Artifacts:** `<stamp>-mapper-<pid>/` with `RUN.txt`, the source snapshot, `input/` (FASTA, FASTQs, `reads.csv`,
+`truth.json`), `minimap2/` and `bwa-mem2/` (each a full `--outdir` with intermediates), `minimap2.log`,
+`bwa-mem2.log`, `sam/<run>/<track>.sam` and `.region_count`, `check_minimap2.log`, `check_bwa-mem2.log`,
+`browser/<run>/`, `browser.log`, `work/` and `RESULTS.txt`.
 
 ## Fixtures
 

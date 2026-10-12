@@ -25,12 +25,23 @@ process MINIMAP2_ALIGN {
     def sortThreads = total <= 2 ? 0 : Math.max(1, total.intdiv(3))
     def alignThreads = total <= 2 ? 1 : Math.max(1, total - 1 - sortThreads)
     def sample = meta.label.collect { ch -> def code = ch.charAt(0) as int; (ch == '\\' || code < 32 || code == 127) ? ' ' : ch }.join('')
-    def rg = "@RG\\tID:${meta.track_id}\\tSM:${sample}\\tPL:ONT"
+    // Nanopore: map-ont. Illumina: sr -B4. A declared single-end group adds --frag=no (after the preset, which
+    // turns fragment mode on), so adjacent reads that share a name are not taken for a pair.
+    def illumina = meta.technology == 'illumina'
+    def preset = !illumina ? 'map-ont' : meta.layout == 'single' ? 'sr -B4 --frag=no' : 'sr -B4'
+    def rg = "@RG\\tID:${meta.track_id}\\tSM:${sample}\\tPL:${illumina ? 'ILLUMINA' : 'ONT'}"
     def readArgs = (reads instanceof List ? reads : [reads]).collect { read -> shellQuote(read) }.join(' ')
     def bam = "${meta.track_id}.bam"
+    // minimap2 pairs reads by name, for two files as well: a name repeated on consecutive pairs makes one
+    // multi-segment fragment. Every record of a paired group must be exactly read 1 or read 2 of a pair.
+    def pairCheck = illumina && meta.layout != 'single'
+        ? "unpaired=\$(samtools view -c -e '!flag.paired || flag.read1 == flag.read2' ${bam})\n" +
+          "    [ \"\$unpaired\" -eq 0 ] || { echo \"quickalign: minimap2 did not pair \$unpaired records of ${bam}: " +
+          "mate names must match and must not repeat on consecutive pairs\" >&2; exit 1; }"
+        : ''
     """
     set -euo pipefail
-    minimap2 -ax map-ont -t ${alignThreads} -R ${shellQuote(rg)} ${args} ${shellQuote(fasta)} ${readArgs} \\
+    minimap2 -ax ${preset} -t ${alignThreads} -R ${shellQuote(rg)} ${args} ${shellQuote(fasta)} ${readArgs} \\
         | samtools sort -@ ${sortThreads} ${args2} -T sort_tmp -o ${bam} -
     samtools index -b ${bam} ${bam}.bai
     samtools quickcheck -v ${bam}
@@ -39,6 +50,7 @@ process MINIMAP2_ALIGN {
         || { echo "quickalign: ${bam} is not coordinate sorted" >&2; exit 1; }
     awk -F'\\t' '\$1 == "@RG" && \$2 == "ID:${meta.track_id}" { ok = 1 } END { exit !ok }' header.sam \\
         || { echo "quickalign: ${bam} lacks its @RG ID:${meta.track_id} header" >&2; exit 1; }
+    ${pairCheck}
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
