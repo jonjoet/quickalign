@@ -1,10 +1,17 @@
 include { MOSDEPTH_STRAND_PASSES } from '../../modules/local/mosdepth/strand_passes/main'
 include { MERGE_STRAND_DEPTH } from '../../modules/local/merge_strand_depth/main'
 
-def readStrandMethods(descriptor) {
+// Readable recipes can outlive a writer. Only these explicit IDs feed the current engine.
+def activeStrandWriters(descriptor) {
     def methods = new groovy.json.JsonSlurper().parseText(file(descriptor).text)
-    return methods.collectEntries { id, recipe ->
-        [(id): [layouts: recipe.layouts, passes: recipe.passes.collect { pass ->
+    def active = [single: 'mosdepth-orientation-v1',
+                  paired: 'mosdepth-subtraction-v1', interleaved: 'mosdepth-subtraction-v1']
+    return active.collectEntries { layout, id ->
+        def recipe = methods[id]
+        if (recipe == null || !(layout in recipe.layouts)) {
+            error("Active strand writer '${id}' needs a recipe for layout '${layout}'")
+        }
+        [(layout): [id: id, passes: recipe.passes.collect { pass ->
             [name: pass.name, include: pass.include, exclude: pass.exclude]
         }]]
     }
@@ -17,20 +24,19 @@ workflow STRAND_DEPTH {
     descriptor
 
     main:
-    def methods = readStrandMethods(descriptor)
+    def writers = activeStrandWriters(descriptor)
     def binDir = file(descriptor).parent
     def scripts = [file(descriptor), binDir.resolve('qa_strand_depth.py'), binDir.resolve('qa_common.py')]
-    MOSDEPTH_STRAND_PASSES(ch_tracks.map { meta, bam, bai, _total, _fai ->
-        def recipe = methods.find { _id, value -> meta.layout in value.layouts }
-        [meta, bam, bai, recipe.value.passes]
+    ch_selected = ch_tracks.map { meta, bam, bai, total, fai ->
+        [meta, bam, bai, total, fai, writers[meta.layout]]
+    }
+    MOSDEPTH_STRAND_PASSES(ch_selected.map { meta, bam, bai, _total, _fai, writer ->
+        [meta, bam, bai, writer.passes]
     })
     MERGE_STRAND_DEPTH(
-        ch_tracks.map { meta, _bam, _bai, total, fai -> [meta, total, fai] }
+        ch_selected.map { meta, _bam, _bai, total, fai, writer -> [meta, total, fai, writer.id] }
             .join(MOSDEPTH_STRAND_PASSES.out.bedgraphs, failOnMismatch: true, failOnDuplicate: true)
-            .map { meta, total, fai, passes ->
-                def recipe = methods.find { _id, value -> meta.layout in value.layouts }
-                [meta, total, passes, fai, recipe.key]
-            },
+            .map { meta, total, fai, id, passes -> [meta, total, passes, fai, id] },
         library,
         scripts
     )

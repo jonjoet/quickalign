@@ -1,9 +1,12 @@
 import gzip
+import json
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+import qa_strand_depth
 from qa_common import ValidationError
 from qa_strand_depth import merge
 
@@ -95,3 +98,47 @@ def test_invalid_arithmetic(tmp_path, x, y):
                        "a": "", "b": ""}, method=PAIRED)
     with pytest.raises(ValidationError, match=r"group U/F/V z:0-10: F\+V=1 differs from U=0"):
         run(tmp_path, {"u": "", "f": "z\t0\t10\t1\n", "v": ""})
+
+
+def test_pass_order_does_not_change_operand_binding(tmp_path, monkeypatch):
+    methods = json.loads(qa_strand_depth.METHODS_PATH.read_text())
+    methods[SINGLE]["passes"].reverse()
+    descriptor = tmp_path / "methods.json"
+    descriptor.write_text(json.dumps(methods))
+    monkeypatch.setattr(qa_strand_depth, "METHODS_PATH", descriptor)
+    plus, minus = run(tmp_path, {"u": "z\t0\t10\t3\n", "f": "z\t0\t10\t2\n", "v": "z\t0\t10\t1\n"})
+    assert "z\t0\t10\t2\n" in plus
+    assert "z\t0\t10\t-1\n" in minus
+
+
+@pytest.mark.parametrize("changes", [
+    {"minus_sign": 1},
+    {"library": {"forward": ["V", "F"], "reverse": ["F", "V"]}},
+    {"formula": "F - V = U"},
+])
+def test_contradictory_recipe_is_rejected(tmp_path, monkeypatch, changes):
+    methods = json.loads(qa_strand_depth.METHODS_PATH.read_text())
+    methods[SINGLE].update(changes)
+    descriptor = tmp_path / "methods.json"
+    descriptor.write_text(json.dumps(methods))
+    monkeypatch.setattr(qa_strand_depth, "METHODS_PATH", descriptor)
+    with pytest.raises(ValidationError, match="contradicts the implemented formula or sign convention"):
+        run(tmp_path, {"u": "", "f": "", "v": ""})
+
+
+def test_optimized_python_checks_trailing_rows(tmp_path):
+    fai = tmp_path / "assembly.fasta.fai"
+    fai.write_text("c\t1\n")
+    passes = tmp_path / "passes"
+    passes.mkdir()
+    total = tmp_path / "total.gz"
+    write_bgzf(total, [b"c\t0\t1\t0\n"])
+    write_bgzf(passes / "f.per-base.bed.gz", [])
+    write_bgzf(passes / "v.per-base.bed.gz", [b"c\t0\t1\t0\nextra\t0\t1\t0\n"])
+    result = subprocess.run([
+        sys.executable, "-O", qa_strand_depth.__file__, "--track", "trailing", "--method", SINGLE,
+        "--library", "forward", "--fai", str(fai), "--total", str(total), "--pass-dir", str(passes),
+    ], cwd=tmp_path, capture_output=True, text=True)
+    assert result.returncode == 1
+    assert "trailing V" in result.stderr and "unknown contig" in result.stderr
+    assert not list(tmp_path.glob("*.bedgraph.gz"))

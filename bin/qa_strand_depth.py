@@ -80,15 +80,32 @@ def tiles(path: Path, label: str, contigs: dict[bytes, int], order: dict[bytes, 
 def merge(track: str, method: str, library: str, fai: Path, paths: dict[str, Path],
           plus: Path, minus: Path) -> None:
     recipes = json.loads(METHODS_PATH.read_text())
-    if method not in recipes or library not in recipes[method]["library"]:
-        raise ValidationError(f"{track}: unknown strand method or library direction")
-    roles = ["u", *(item["name"] for item in recipes[method]["passes"])]
-    if paths.keys() != set(roles):
-        raise ValidationError(f"{track}: expected strand streams {', '.join(roles)}")
+    if method not in ("mosdepth-subtraction-v1", "mosdepth-orientation-v1") or method not in recipes:
+        raise ValidationError(f"{track}: unknown strand method {method!r}")
+    if library not in ("forward", "reverse"):
+        raise ValidationError(f"{track}: unknown library direction {library!r}")
+    paired = method == "mosdepth-subtraction-v1"
+    reverse_role = "R" if paired else "V"
+    formula = "R = X2 - Y2 + A - B; F = U - R" if paired else "F + V = U"
+    recipe = recipes[method]
+    if (recipe.get("formula"), recipe.get("library"), recipe.get("minus_sign")) != (
+        formula, {"forward": ["F", reverse_role], "reverse": [reverse_role, "F"]}, -1,
+    ):
+        raise ValidationError(f"{track}: strand method {method} contradicts the implemented formula or sign convention")
+    roles = ["u", *(item["name"] for item in recipe["passes"])]
+    operands = ("x2", "y2", "a", "b") if paired else ("f", "v")
+    expected_roles = {"u", *operands}
+    if len(roles) != len(expected_roles) or set(roles) != expected_roles or paths.keys() != expected_roles:
+        raise ValidationError(f"{track}: expected strand streams {', '.join(('u', *operands))}")
+    # Resolve each operand once, outside the run-boundary loop.
+    u = roles.index("u")
+    if paired:
+        x2, y2, a, b = map(roles.index, operands)
+    else:
+        forward, backward = map(roles.index, operands)
     contigs = read_contigs(fai)
     order = {name: i for i, name in enumerate(contigs)}
     streams = [tiles(paths[role], f"{track} {role.upper()}", contigs, order) for role in roles]
-    paired = method == "mosdepth-subtraction-v1"
     reverse = library == "reverse"
 
     try:
@@ -100,16 +117,16 @@ def merge(track: str, method: str, library: str, fai: Path, paths: dict[str, Pat
                 last_plus = last_minus = None
                 while left < length:
                     right = min(run[0] for run in runs)
-                    total = runs[0][1]
+                    total = runs[u][1]
                     if paired:
-                        r = runs[1][1] - runs[2][1] + runs[3][1] - runs[4][1]
+                        r = runs[x2][1] - runs[y2][1] + runs[a][1] - runs[b][1]
                         if not 0 <= r <= total:
                             raise ValidationError(
                                 f"{track} U/X2/Y2/A/B {name.decode()}:{left}-{right}: R={r} outside [0, U={total}]"
                             )
                         f = total - r
                     else:
-                        f, r = runs[1][1], runs[2][1]
+                        f, r = runs[forward][1], runs[backward][1]
                         if f + r != total:
                             raise ValidationError(
                                 f"{track} U/F/V {name.decode()}:{left}-{right}: F+V={f + r} differs from U={total}"
@@ -130,8 +147,9 @@ def merge(track: str, method: str, library: str, fai: Path, paths: dict[str, Pat
                                 runs[i] = next(streams[i])
                 positive.write(prefix + b"%d\t%d\t%d\n" % (plus_start, length, last_plus))
                 negative.write(prefix + b"%d\t%d\t%d\n" % (minus_start, length, last_minus))
-            for stream in streams:
-                assert next(stream, None) is None
+            for role, stream in zip(roles, streams, strict=True):
+                if next(stream, None) is not None:
+                    raise ValidationError(f"{track} {role.upper()}: interval after final contig")
     except (OSError, ValidationError):
         plus.unlink(missing_ok=True)
         minus.unlink(missing_ok=True)
@@ -152,7 +170,10 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     paths = {"u": args.total}
     for path in args.pass_dir.glob("*.per-base.bed.gz"):
-        paths[path.name.removesuffix(".per-base.bed.gz")] = path
+        role = path.name.removesuffix(".per-base.bed.gz")
+        if role in paths:
+            raise ValidationError(f"{args.track}: duplicate strand stream {role!r}")
+        paths[role] = path
     merge(args.track, args.method, args.library, args.fai, paths,
           Path("plus.bedgraph.gz"), Path("minus.bedgraph.gz"))
     return 0
