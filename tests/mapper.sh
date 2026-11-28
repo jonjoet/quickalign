@@ -21,7 +21,7 @@ mkdir -p "$RUN/guard"
     for flag in 0 1 65 129 193 99 147 77 141; do
         printf 'f%s\t%s\tc\t1\t60\t4M\t*\t0\t0\tACGT\tFFFF\n' "$flag" "$flag"
     done
-    awk '$1 == "singleR"' "$REPO/tests/fixtures/strand-depth/single.sam"
+    awk '$1 == "singleR"' "$REPO/tests/lib/strand-fixtures/single.sam"
 } > "$RUN/guard/flags.sam"
 for route in minimap2/align bwamem2/mem; do
     MODULE="$REPO/modules/local/$route/main.nf"

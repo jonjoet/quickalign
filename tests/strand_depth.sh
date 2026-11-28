@@ -34,7 +34,7 @@ echo "Artifacts: $RUN"
 qa_snapshot_source "$RUN"
 cd "$RUN"
 mkdir panel
-cp "$REPO"/tests/fixtures/strand-depth/*.sam panel/
+cp "$REPO"/tests/lib/strand-fixtures/*.sam panel/
 printf 'x2\tpaired\nschematic\tinterleaved\nsingle\tsingle\nzero\tpaired\nassumptions\tpaired\n' > panel/layouts.tsv
 qa_in_image "$QA_SAMTOOLS_IMAGE" "$REPO" "$RUN" bash -euc '
     cd panel
