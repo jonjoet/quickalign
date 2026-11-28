@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Scale integer bedGraph depths per million qualifying read records."""
+from __future__ import annotations
+
+import argparse
+import gzip
+import re
+import zlib
+from pathlib import Path
+
+from qa_common import ValidationError, gzip_writer, run_cli
+
+_COUNTS = r"([0-9]+) \+ [0-9]+"
+_PERCENT = r"(?:[0-9]+\.[0-9]+%|N/A)"
+_PRIMARY_LINES = {
+    "primary mapped": re.compile(rf"{_COUNTS} primary mapped \({_PERCENT} : {_PERCENT}\)"),
+    "primary duplicates": re.compile(rf"{_COUNTS} primary duplicates"),
+}
+_DEPTH_ROW = re.compile(rb"([^\s]+\t([0-9]+)\t([0-9]+))\t(-?[0-9]+)\n?")
+
+
+def qualifying_reads(text: str, track: str) -> int:
+    counts = {}
+    for label, pattern in _PRIMARY_LINES.items():
+        lines = [line for line in text.splitlines() if label in line]
+        match = pattern.fullmatch(lines[0]) if len(lines) == 1 else None
+        if match is None:
+            raise ValidationError(f"{track}: expected exactly one valid flagstat {label} line")
+        try:
+            counts[label] = int(match[1])
+        except ValueError as exc:
+            raise ValidationError(f"{track}: invalid flagstat {label} count") from exc
+    if counts["primary duplicates"]:
+        raise ValidationError(f"{track}: {counts['primary duplicates']} QC-passed primary duplicates in flagstat")
+    return counts["primary mapped"]
+
+
+def scale(bedgraph: Path, output: Path, n: int, track: str) -> None:
+    try:
+        if bedgraph.stat().st_size == 0:
+            raise ValidationError(f"{track}: empty gzip file {bedgraph}")
+        with gzip.open(bedgraph, "rb") as source, gzip_writer(output, compresslevel=1) as dest:
+            for number, row in enumerate(source, 1):
+                match = _DEPTH_ROW.fullmatch(row)
+                try:
+                    if match is None or int(match[2]) >= int(match[3]):
+                        raise ValueError
+                    depth = int(match[4])
+                    score = repr(depth * 1_000_000 / n).encode() if n and depth else b"0"
+                except (ValueError, OverflowError) as exc:
+                    raise ValidationError(f"{track}: invalid integer depth row {number} in {bedgraph}") from exc
+                dest.write(match[1] + b"\t" + score + b"\n")
+    except ValidationError:
+        output.unlink(missing_ok=True)
+        raise
+    except (OSError, EOFError, zlib.error) as exc:
+        output.unlink(missing_ok=True)
+        raise ValidationError(f"{track}: cannot scale {bedgraph}: {exc}") from exc
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--track", required=True)
+    parser.add_argument("--flagstat", type=Path, required=True)
+    parser.add_argument("--bedgraph", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args(argv)
+    try:
+        report = args.flagstat.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise ValidationError(f"{args.track}: cannot read flagstat {args.flagstat}: {exc}") from exc
+    scale(args.bedgraph, args.output, qualifying_reads(report, args.track), args.track)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_cli(main))
