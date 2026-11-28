@@ -44,7 +44,7 @@ def check_bundle(bundle: Path, prefix: str, reference_id: str, tracks: list[str]
                  targets: list[int], intermediates: Path | None = None) -> dict:
     manifest = validate_bundle(bundle)
     assert manifest["sample_name"] == prefix and manifest["reference"]["id"] == reference_id
-    assert manifest["schema_version"] == 3 and manifest["display_policy"]["targets"] == targets, bundle
+    assert manifest["schema_version"] == 5 and manifest["display_policy"]["targets"] == targets, bundle
     assert manifest["display_policy"]["skip_display_tracks"] is False, bundle
     groups = manifest["read_groups"]
     assert [g["track_id"] for g in groups] == tracks, bundle
@@ -67,7 +67,7 @@ def check_bundle(bundle: Path, prefix: str, reference_id: str, tracks: list[str]
         assert [level["status"] for level in g["display_levels"]] == [
             "built" if densest > target else "not_needed" for target in targets], (bundle, track)
         assert (g["counts"]["mapped"] == 0) == (track in zero) and (densest == 0) == (track in zero), (bundle, track)
-        assert (bundle / g["coverage"]["file"]).read_bytes()[:4] == BIGWIG_MAGIC, (bundle, track)
+        assert (bundle / g["coverage"]["unstranded"]["file"]).read_bytes()[:4] == BIGWIG_MAGIC, (bundle, track)
         bams = [bundle / "alignments" / f"{track}.bam"] + [
             bundle / level["files"][0] for level in g["display_levels"] if level["status"] == "built"]
         for bam in bams:

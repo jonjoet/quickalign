@@ -34,7 +34,7 @@ def main(outdir):
         bundle = out / "jbrowse" / f"fixture_{ref}.jbrowse"
         manifest = validate_bundle(bundle)
         policy = manifest["display_policy"]
-        assert manifest["schema_version"] == 3 and policy["skip_display_tracks"] is True and policy["targets"] == [TARGET]
+        assert manifest["schema_version"] == 5 and policy["skip_display_tracks"] is True and policy["targets"] == [TARGET]
         assert manifest["run"]["skip_display_tracks"] is True, manifest["run"]
         groups = manifest["read_groups"]
         assert [g["track_id"] for g in groups] == kept, ref
@@ -49,7 +49,7 @@ def main(outdir):
             # The full BAM is the default track only where the sampled run would have opened it too.
             assert g["default_track_id"] == (track if densest <= TARGET else None), (ref, track, densest)
             defaults.append(g["default_track_id"])
-            for relative in (f"alignments/{track}.bam", f"alignments/{track}.bam.bai", g["coverage"]["file"]):
+            for relative in (f"alignments/{track}.bam", f"alignments/{track}.bam.bai", g["coverage"]["unstranded"]["file"]):
                 assert sha256(bundle / relative) == sha256(sampled / bundle.name / relative), (ref, relative)
         config = json.loads((bundle / "config.json").read_text())
         head = ["annotation"] if ref in ANNOTATED else []

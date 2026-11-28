@@ -47,5 +47,60 @@ def main(outdir):
     print("check_rerun: OK")
 
 
+SEAM_PREFIX = "QUICKALIGN:DISPLAY_TRACKS:STRAND_DEPTH:"
+REFERENCES = {"mixed", "ont-only"}
+GROUPS = {"rep", "rep.plus", "interleaved", "ont"}
+SIGNED = {"mixed." + track for track in GROUPS - {"ont"}}
+TRACKS = SIGNED | {"mixed.ont", "ont-only.ont"}
+
+
+def read_trace(path):
+    with path.open(newline="") as handle:
+        for row in csv.DictReader(handle, delimiter="\t"):
+            name, _, tag = row["name"].partition(" (")
+            yield name, tag.removesuffix(")"), row["status"], row["hash"]
+
+
+def stranded(run):
+    stages = {
+        "PREPARE_REFERENCE": REFERENCES, "DISPLAY_WINDOWS": REFERENCES, "SAMTOOLS_FAIDX": REFERENCES,
+        "CHECK_READS": GROUPS, "MINIMAP2_ALIGN": TRACKS, "SAMTOOLS_FLAGSTAT": TRACKS,
+        "WINDOW_COUNTS": TRACKS, "SAMTOOLS_DISPLAY": {track + ":1M" for track in TRACKS},
+        "DISPLAY_LEVEL": {track + ":1M" for track in TRACKS}, "MOSDEPTH": TRACKS,
+    }
+    for name in ("none-off", "forward-off", "forward-add", "reverse-add", "reverse-replace", "reverse-off"):
+        mode = name.split("-")[1]
+        expected = dict(stages, UCSC_BEDGRAPHTOBIGWIG=TRACKS - SIGNED if mode == "replace" else TRACKS)
+        science = "COMPLETED" if name == "none-off" else "CACHED"
+        expected_tasks = {(stage, tag): science for stage, tags in expected.items() for tag in tags}
+        if mode != "off":
+            for sign in ("PLUS", "MINUS"):
+                for tag in SIGNED:
+                    expected_tasks[f"UCSC_BEDGRAPHTOBIGWIG_{sign}", tag] = (
+                        "CACHED" if mode == "replace" else "COMPLETED")
+        for stage in ("JBROWSE_CONFIG", "JBROWSE_BUNDLE", "ZIP_BUNDLE"):
+            expected_tasks.update({(stage, ref): "COMPLETED" for ref in REFERENCES})
+        tasks = {}
+        path = run / name / "pipeline_info" / f"execution_trace_{name}.txt"
+        for qualified, tag, status, hash_ in read_trace(path):
+            if qualified.startswith(SEAM_PREFIX):
+                continue
+            stage = qualified.rsplit(":", 1)[-1]
+            if stage in ("MAPPING_SUMMARY", "DUMP_SOFTWARE_VERSIONS"):
+                continue
+            assert (stage, tag) not in tasks, (name, stage, tag)
+            tasks[stage, tag] = status
+            if stage == "JBROWSE_BUNDLE":
+                work, = (run / "work").glob(hash_ + "*")
+                versions = "".join(file.read_text() for file in (work / "inputs/versions").glob("*.yml"))
+                assert (SEAM_PREFIX in versions) == (mode != "off" and tag == "mixed"), (name, tag)
+        assert tasks == expected_tasks, (name, tasks.items() - expected_tasks.items(),
+                                          expected_tasks.items() - tasks.items())
+        print(f"ok {name}: task names, tags, cache statuses, and per-reference versions")
+
+
 if __name__ == "__main__":
-    main(sys.argv[1])
+    if sys.argv[1] == "--stranded":
+        stranded(Path(sys.argv[2]))
+    else:
+        main(sys.argv[1])

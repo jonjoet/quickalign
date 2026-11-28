@@ -18,6 +18,9 @@ def main() -> None:
     parser.add_argument("outdir", type=Path)
     parser.add_argument("--pairs", type=int, default=4_000_000)
     parser.add_argument("--seed", type=int, default=20260925)
+    parser.add_argument("--insert-mean", type=int, default=350)
+    parser.add_argument("--insert-sd", type=int, default=50)
+    parser.add_argument("--both-orientations", action="store_true")
     args = parser.parse_args()
     rng = random.Random(args.seed)
     ref = "".join(rng.choice("ACGT") for _ in range(LENGTH))
@@ -40,10 +43,12 @@ def main() -> None:
     with gzip.open(args.outdir / "reads_R1.fastq.gz", "wt", compresslevel=1) as r1, \
             gzip.open(args.outdir / "reads_R2.fastq.gz", "wt", compresslevel=1) as r2:
         for n in range(args.pairs):
-            fragment = max(READ + 20, min(600, int(rng.gauss(350, 50))))
+            fragment = max(READ + 20, min(600, int(rng.gauss(args.insert_mean, args.insert_sd))))
             start = rng.randrange(0, LENGTH - fragment + 1)
             forward = mutate(ref[start:start + READ])
             reverse = mutate(ref[start + fragment - READ:start + fragment].translate(COMPLEMENT)[::-1])
+            if args.both_orientations and n % 2:
+                forward, reverse = reverse, forward
             r1.write(f"@x{n}/1\n{forward}\n+\n{quality}\n")
             r2.write(f"@x{n}/2\n{reverse}\n+\n{quality}\n")
     (args.outdir / "reads.csv").write_text(

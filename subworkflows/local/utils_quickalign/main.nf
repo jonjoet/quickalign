@@ -52,6 +52,7 @@ def validateParams() {
     if (!(params.display_seed.toString() ==~ /^[0-9]{1,9}$/)) {
         error("ERROR: --display_seed must be a non-negative integer")
     }
+    strandedCoveragePolicy()
     def targets = displayTargets()
     if (!targets || targets.any { target -> !(target ==~ /^[1-9][0-9]{0,11}$/) }) {
         error("ERROR: --display_targets must be one or more positive integers, comma-separated (e.g. 1000000 or 500000,1000000)")
@@ -84,6 +85,27 @@ def displayPolicy() {
     ]
 }
 
+def coverageEnum(value, String name, List allowed) {
+    if (!(value instanceof CharSequence) || !(value.toString() in allowed)) {
+        def yamlHint = value instanceof Boolean ? " (quote YAML enum values, for example '${allowed[0]}')" : ''
+        error("ERROR: --${name} must be ${allowed.join(', ')}${yamlHint}")
+    }
+    return value.toString()
+}
+
+def strandedCoveragePolicy() {
+    def direction = coverageEnum(params.strandedness, 'strandedness', ['none', 'forward', 'reverse'])
+    def mode = coverageEnum(params.stranded_coverage, 'stranded_coverage', ['off', 'add', 'replace'])
+    if (direction == 'none' && mode != 'off') {
+        error("ERROR: --stranded_coverage add or replace requires --strandedness forward or reverse")
+    }
+    return [strandedness: direction, stranded_coverage: mode]
+}
+
+def strandEligible(meta, policy) {
+    return meta.technology == 'illumina' && policy.stranded_coverage != 'off'
+}
+
 // The validated --illumina_aligner: 'minimap2' or 'bwa-mem2'. Routing and bundle provenance only, never meta.
 def illuminaAligner() {
     return params.illumina_aligner.toString()
@@ -110,8 +132,8 @@ def safeId(String value, String fallback) {
 }
 
 def trackIds(List labels) {
-    // 'annotation' is the bundle's built-in annotation track (qa_common.RESERVED_TRACK_IDS).
-    def used = ['annotation'] as Set
+    // Keep in step with qa_common.RESERVED_TRACK_IDS.
+    def used = ['annotation', 'overlay'] as Set
     return labels.collect { label ->
         def base = safeId(label.toString(), 'track')
         // At most used.size() earlier IDs can collide, so a free suffix exists in this range.
@@ -326,7 +348,7 @@ def planRun() {
 def orderedTracks(List metas) {
     return metas.sort(false) { meta -> meta.order }.collect { meta ->
         [track_id: meta.track_id, label: meta.label, technology: meta.technology,
-         layout: meta.layout, read_names: meta.read_names, order: meta.order]
+         layout: meta.layout, read_names: meta.read_names, order: meta.order, strand_method: meta.strand_method]
     }
 }
 

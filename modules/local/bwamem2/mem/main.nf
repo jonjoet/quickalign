@@ -29,6 +29,11 @@ process BWAMEM2_MEM {
     def interleaved = meta.layout == 'interleaved' ? '-p' : ''
     def readArgs = (reads instanceof List ? reads : [reads]).collect { read -> shellQuote(read) }.join(' ')
     def bam = "${meta.track_id}.bam"
+    def pairCheck = meta.layout in ['paired', 'interleaved']
+        ? "unpaired=\$(samtools view -c -e '!flag.paired || (!flag.read1 == !flag.read2)' ${bam})\n" +
+          "    [ \"\$unpaired\" -eq 0 ] || { echo \"quickalign: BWA-MEM2 did not pair \$unpaired records of ${bam}: " +
+          "mate names must match and must not repeat on consecutive pairs\" >&2; exit 1; }"
+        : ''
     """
     set -euo pipefail
     bwa-mem2 mem -t ${alignThreads} -R ${shellQuote(rg)} ${interleaved} ${args} bwamem2/reference ${readArgs} \\
@@ -40,6 +45,8 @@ process BWAMEM2_MEM {
         || { echo "quickalign: ${bam} is not coordinate sorted" >&2; exit 1; }
     awk -F'\\t' '\$1 == "@RG" && \$2 == "ID:${meta.track_id}" { ok = 1 } END { exit !ok }' header.sam \\
         || { echo "quickalign: ${bam} lacks its @RG ID:${meta.track_id} header" >&2; exit 1; }
+
+    ${pairCheck}
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

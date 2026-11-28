@@ -31,7 +31,7 @@ def main(results: str, pairs: str, skip: str = "false") -> None:
     (level,) = group["display_levels"]
     assert level["tag"] == "1M", level
     assert (bundle / "alignments" / f"{track}.bam").stat().st_size > 0
-    assert (bundle / group["coverage"]["file"]).read_bytes()[:4] == BIGWIG_MAGIC
+    assert (bundle / group["coverage"]["unstranded"]["file"]).read_bytes()[:4] == BIGWIG_MAGIC
     visible = json.loads((bundle / "config.json").read_text())["defaultSession"]["views"][0]["init"]["tracks"]
 
     with next((Path(results) / "pipeline_info").glob("execution_trace_*.txt")).open(newline="") as handle:

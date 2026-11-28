@@ -15,15 +15,15 @@ assigned references and publishes **one portable JBrowse 2 Desktop bundle per re
   group is aligned only to the references it is assigned to.
 - Each reference gets a relocatable bundle, `<outdir>/jbrowse/<prefix>.jbrowse`. It holds:
   - the reference and its annotation (when a GFF was given);
-  - per assigned read group: the full BAM, a full-data coverage BigWig, and sampled **display** BAMs that
+  - per assigned read group: the full BAM, full-data coverage BigWigs, and sampled **display** BAMs that
     JBrowse can draw however deep the data is;
-  - a coverage overlay of all read groups;
+  - an all-read-groups overlay for each available coverage form;
   - resolver scripts for JBrowse Desktop.
 - Every FASTQ, FASTA and GFF is validated before it is aligned or bundled, and any invalid, truncated or corrupt
   input fails the run.
 
 It replaces the quickalign 0.1.0 CLI and Streamlit tool (`jt-dockerfiles/CLI_tools/quickalign` at `d9cea0f`).
-It has no UI. Since 0.3.0 the bundle contract (manifest schema 3) is this pipeline's own; see
+It has no UI. The current portable bundle contract is manifest schema 5; see
 [Differences from quickalign 0.1.0](#differences-from-quickalign-010). Version 0.4.0 changed the default Illumina
 aligner from BWA-MEM2 to minimap2 and added `--skip_display_tracks`.
 
@@ -52,8 +52,8 @@ the utility image, which is built locally and so has a tag but no digest:
 | `quay.io/biocontainers/mulled-v2-66534bcbb7031a148b13e2ad42583020b9cd25c4:b411340b52d82a9c276d87c7a3dcffc880be762f-0` | minimap2 2.31 + samtools 1.23.1 | `MINIMAP2_ALIGN` (minimap2 piped into `samtools sort`; Illumina and Nanopore) |
 | `quay.io/biocontainers/bwa-mem2:2.3--he70b90d_0` | bwa-mem2 2.3 | `BWAMEM2_INDEX` (only with `--illumina_aligner bwa-mem2`) |
 | `quay.io/biocontainers/mulled-v2-e5d375990341c5aef3c9aff74f96f66f65375ef6:8f3ad900103a4eb7fde71bb8b4841b1f18683f3f-0` | bwa-mem2 2.3 + samtools 1.22.1 | `BWAMEM2_MEM` (bwa-mem2 piped into `samtools sort`; only with `--illumina_aligner bwa-mem2`) |
-| `quay.io/biocontainers/mosdepth:0.3.14--h87be163_2` | mosdepth 0.3.14 | `MOSDEPTH` |
-| `quay.io/biocontainers/ucsc-bedgraphtobigwig:482--hdc0a859_0` | bedGraphToBigWig 482 | `UCSC_BEDGRAPHTOBIGWIG` |
+| `quay.io/biocontainers/mosdepth:0.3.14--h87be163_2` | mosdepth 0.3.14 | `MOSDEPTH`, `MOSDEPTH_STRAND_PASSES` |
+| `quay.io/biocontainers/ucsc-bedgraphtobigwig:482--hdc0a859_0` | bedGraphToBigWig 482 | `UCSC_BEDGRAPHTOBIGWIG` and its `_PLUS` and `_MINUS` aliases |
 | `quay.io/biocontainers/jbrowse2:4.3.0--hdfd78af_0` | JBrowse CLI 4.3.0 | `JBROWSE_TEXT_INDEX` |
 | `localhost/quickalign-utils:0.1.0` (local build) | Python 3.12.12 | `PREPARE_REFERENCE`, `DISPLAY_WINDOWS`, `WINDOW_COUNTS`, `DISPLAY_LEVEL`, `DISPLAY_SKIPPED`, `CHECK_READS`, `JBROWSE_CONFIG`, `JBROWSE_BUNDLE`, `ZIP_BUNDLE`, `MAPPING_SUMMARY`, `DUMP_SOFTWARE_VERSIONS` |
 
@@ -179,10 +179,9 @@ Long reads,nanopore,single,nanopore.fastq.gz,,refB
   - `-._` are stripped at the ends
   - an empty result becomes `track`
   - collisions get `-2`, `-3`, and so on
-  - `annotation` is **reserved** for the bundle's annotation track, so a label such as `Annotation` gets
-    `annotation-2`. This is the one deliberate change to the old rule. quickalign 0.1.0 allocated `annotation` and
-    wrote a config with two `annotation` tracks, which its own validator rejects. It applies to unannotated
-    bundles too, so that IDs do not depend on the reference.
+  - `annotation` and `overlay` are reserved for the built-in annotation track and all-samples coverage IDs.
+    For example, `Annotation` gets `annotation-2` and `Overlay!` gets `overlay-2`. The same IDs apply to
+    every assigned reference.
 
   A read group therefore has the same track ID and BAM name in every bundle.
 - Within a bundle, tracks follow the same first-appearance order, restricted to that reference's read groups.
@@ -280,8 +279,9 @@ manifest entry records what aligned it in `preset` (`minimap2 sr -B4`, `bwa-mem2
 - minimap2 groups a fragment by read name, for two files as well. Two consecutive pairs with the same name
   would become one four-read fragment with wrong mate flags, so `CHECK_READS` fails a `paired` or `interleaved`
   read group in which consecutive pairs share a read name (`Read pairs N and N+1 in <track> have the same read
-  name`), whichever aligner is selected. The alignment step also fails if any record of a paired group came out
-  unpaired.
+  name`), whichever aligner is selected. After sorting, both aligners scan each paired or interleaved BAM and
+  fail if any record lacks the paired flag or fails to carry exactly one mate flag. This BAM scan also runs
+  with stranded coverage off.
 
 **Why BWA-MEM2 is no longer the default.** The pinned BWA-MEM2 build places some reads at the wrong position. A
 read whose true start is within the first few bases of a contig, but not at base 1, can be reported at position 1
@@ -323,15 +323,18 @@ at about 3.2–4 million records in view, whatever the zoom. So each read group 
   - Levels are nested: every read in the 500k track is also in the 1M track.
   - A target the track is already below produces no display track. The run fails if a sampled track still
     exceeds `--display_ceiling` in any window.
-- **Coverage** (`<label> (<layout>) · coverage (all reads)`) is `coverage/<track>.bw` from mosdepth over the
-  full BAM. It is per-base depth excluding unmapped, secondary, QC-fail and duplicate records; it counts
-  overlapping mates once and does not count deletions (the same as `samtools depth -a -s`). A contig with no
-  records has depth 0 throughout. One probability applies to a whole track, so a display track keeps its
-  relative depths. To compare depth *between* read groups, use the coverage tracks.
+- **Unstranded coverage** (`<label> (<layout>) · coverage (all reads)`) is `coverage/<track>.bw`.
+  Pinned mosdepth counts CIGAR-aligned bases in the full BAM. Mask 1796 excludes unmapped, secondary,
+  QC-fail and duplicate records. Eligible supplementary alignments count individually. mosdepth
+  corrects overlaps between eligible primary proper mates on the same contig. Nonproper overlaps count
+  twice. With contained proper mates, this version can undercount bases beyond the shorter mate. A
+  deletion contributes zero aligned bases from its read, and the other mate can still cover those
+  bases. A contig with no records has depth zero. The pipeline fixture cross-checks its unstranded
+  BigWigs with `samtools depth -aa -s`.
 
-**Coverage (all read groups)** overlays every read group's coverage as one line each, on a linear scale that
-rescales to the view. When a very deep contig and ordinary contigs share the view, switch it to a log scale
-from the track menu: **Score → Scale type → Log scale**.
+**Coverage (all read groups)** overlays the unstranded BigWigs when all groups have them. It starts on a
+linear scale that rescales to the view. Use **Score → Scale type → Log scale** for unstranded depth when
+very deep and ordinary contigs share the view.
 
 **Default view:** the reference, the annotation, the coverage overlay, and the first read group's default
 alignment track, at the first contig (up to 100 kb). The default track is the first `--display_targets`
@@ -367,6 +370,47 @@ Use it when coverage is enough and the sampling time or the extra BAMs are not w
   must still be given and stay below the ceiling.
 - Turning it off again under `-resume` runs the sampling; alignments, window counts and coverage are reused.
 
+### Stranded Illumina coverage
+
+Set `--strandedness forward` or `--strandedness reverse` to match the library. Then choose
+`--stranded_coverage add` to keep the unstranded BigWig and add a mirrored track, or
+`--stranded_coverage replace` to publish the mirrored track for Illumina. The defaults are
+`--strandedness none --stranded_coverage off`. Use quoted strings in YAML, for example
+`stranded_coverage: 'off'`.
+
+| Layout | Forward library | Reverse library |
+|---|---|---|
+| Single-end | Forward alignments above zero and reverse alignments below zero | Reverse alignments above zero and forward alignments below zero |
+| Paired or interleaved | Read 1 forward places a proper pair above zero. Read 1 reverse places it below zero. | Read 1 reverse places a proper pair above zero. Read 1 forward places it below zero. |
+
+A proper read 2 follows the orientation recorded for its mate. For a nonproper read 2, including one
+with an unmapped mate, the method uses the opposite of read 2's own orientation. A nonproper read 1
+uses its own orientation. Proper-pair correlation assumes mapper-consistent mate flags and a unique
+QNAME for each template. Reused template names or contradictory mate flags can change the reported
+depths. The current genomic aligner presets are unspliced.
+
+The signed files are `coverage/plus/<track>.bw` and `coverage/minus/<track>.bw`. Both back one
+`<track>:coverage-stranded` track with positive plus and negative minus depth on a linear scale.
+Local autoscaling can put the largest plateaus on the top or bottom plot border.
+**Stranded coverage (all read groups)** overlays both signs of each Illumina group, plus one explicitly
+`unstranded` line for each Nanopore group. `add` opens the unstranded overlay and `replace` opens the
+stranded overlay when available. Nanopore-only bundles always keep and open the unstranded overlay.
+
+The paired method (`mosdepth-subtraction-v1`) makes four serial scans of the original BAM in addition
+to unstranded depth. The single-end method (`mosdepth-orientation-v1`) uses two additional scans.
+At the counting seam, `plus + |minus| = unstranded` always holds in integers. BigWig stores binary32
+scores. The equality holds exactly in published BigWigs at loci with unstranded depth at most
+2^24 (16,777,216). Scores above that threshold can round, including in raw-only tracks.
+The manifest records the method, masks,
+arithmetic and selected library. An overlapping read 2 that sorts first or ties its mate can remain
+in a component's mate table until the end of its contig.
+
+In the phase 1 baseline, the two four-million-pair fixtures took 4.464× and 3.078× the unstranded scan
+time. Peak scan RSS was 54,411,264 and 106,512,384 bytes. The 25-million-row merge pilot processed
+318,384 input rows per second with 19,861,504 bytes of peak RSS, projecting about 26 minutes for
+500 million input rows.
+The reproducible benchmark commands and retained metrics are described in [tests/README.md](tests/README.md).
+
 ## Outputs
 
 ```text
@@ -384,10 +428,11 @@ intermediates are published as `intermediates/references/<reference id>/` (prepa
 (`<track>.bam`, `.bam.bai` and `.flagstat.txt`) and `intermediates/read_checks/<track>.reads.json`.
 `intermediates/display/<reference id>/` holds `<track>.windows.tsv` (contig, start, end and record count per
 window), `<track>.<tag>.level.tsv`,
-`display/<track>.<tag>.bam(.bai)`, the mosdepth outputs and `<track>.bw`.
+`display/<track>.<tag>.bam(.bai)`, the unstranded mosdepth outputs and the BigWigs selected for publication.
+Signed BigWigs are in `plus/` and `minus/` under that display directory.
 `intermediates/references/<reference id>/<reference id>.windows.bed` holds the windows.
 
-Each bundle (manifest schema 3):
+Each bundle (manifest schema 5):
 
 ```text
 <prefix>.jbrowse/
@@ -398,10 +443,11 @@ Each bundle (manifest schema 3):
   trix/assembly.ix  trix/assembly.ixx  trix/assembly_meta.json        # only with a GFF
   alignments/<track>.bam  alignments/<track>.bam.bai  alignments/<track>.flagstat.txt
   alignments/display/<track>.<tag>.bam  alignments/display/<track>.<tag>.bam.bai   # built levels only; none with --skip_display_tracks
-  coverage/<track>.bw
+  coverage/<track>.bw                                           # when unstranded is selected
+  coverage/plus/<track>.bw  coverage/minus/<track>.bw            # when stranded is selected
 ```
 
-`manifest.json` (`schema_version: 3`) records:
+`manifest.json` (`schema_version: 5`) records:
 - the reference;
 - the annotation, or `null`;
 - the display policy: targets, ceiling, seed, `skip_display_tracks` and window rules;
@@ -409,15 +455,17 @@ Each bundle (manifest schema 3):
   ceiling, the coverage semantics, and each display level: `built` (with its probability, record count and
   densest window), `not_needed`, or `skipped` (every level, with `--skip_display_tracks`);
 - the default track (`null` when a skipped bundle's full BAM is too dense to open by default);
-- the run parameters, including `illumina_aligner` and `skip_display_tracks`;
+- the run parameters, including `illumina_aligner`, `skip_display_tracks`, `strandedness` and
+  `stranded_coverage`;
+- the available `coverage_overlay_track_ids`, along with each read group's selected
+  `coverage.unstranded` and/or `coverage.stranded` record;
 - the versions of the tools that touched this reference;
 - an inventory of every file with its size and SHA-256.
 
-Every bundle is validated before it is published: `config.json` must be exactly what the manifest implies,
-and `manifest.json` or `config.json` with a duplicated JSON field is rejected. The schema version stays 3, but
-0.4.0 manifests are not accepted by the 0.3.0 validator: the Illumina `preset` value is new, and so are
-`display_policy.skip_display_tracks`, `run.illumina_aligner`, `run.skip_display_tracks` and the `skipped` level
-status.
+Every bundle is validated before publication. The validator checks the selected coverage inventory,
+portable config, localized template and manifest together. It accepts schema 5 and rejects duplicate JSON fields
+or track IDs. Keep `coverage/` limited to the selected products. Extra files there, including hidden files,
+fail validation.
 A reference without a GFF has no `annotation/` or `trix/` files, no annotation track and no text search.
 
 **Existing output directories.** If `<outdir>/jbrowse` already holds any entry this run would not produce, the run
@@ -456,6 +504,8 @@ Every parameter defined in `nextflow.config`:
 | `display_ceiling` | `2500000` | No display track may exceed this in any window; every target must be below it. A positive integer. |
 | `display_seed` | `42` | Sampling seed (`samtools view --subsample-seed`). A non-negative integer. |
 | `skip_display_tracks` | `false` | Build no sampled display BAMs; full BAMs and coverage are still produced. Must be `true` or `false`. See [Skipping display tracks](#skipping-display-tracks). |
+| `strandedness` | `none` | Illumina library direction. Use `forward` or `reverse` with stranded coverage. |
+| `stranded_coverage` | `off` | Use `add` for raw and mirrored Illumina coverage or `replace` for mirrored Illumina coverage. Nanopore remains unstranded. |
 | `max_cpus` | `8` | Ceiling on any task's CPUs (`process.resourceLimits`). An integer `>= 2`. |
 | `max_memory` | `32.GB` | Ceiling on any task's memory (`process.resourceLimits`). |
 | `max_time` | `72.h` | Ceiling on any task's time (`process.resourceLimits`). |
@@ -481,8 +531,8 @@ memory and time, and CPUs except for `process_single`, are multiplied by the att
 
 | Label | CPUs | Memory | Time | Processes |
 |---|---|---|---|---|
-| `process_single` | 1 | 6 GB | 4 h | `PREPARE_REFERENCE`, `SAMTOOLS_FAIDX`, `TABIX_BGZIPTABIX`, `CHECK_READS`, `DISPLAY_WINDOWS`, `WINDOW_COUNTS`, `DISPLAY_LEVEL`, `DISPLAY_SKIPPED`, `UCSC_BEDGRAPHTOBIGWIG`, `JBROWSE_CONFIG`, `JBROWSE_TEXT_INDEX`, `ZIP_BUNDLE`, `MAPPING_SUMMARY`, `DUMP_SOFTWARE_VERSIONS` |
-| `process_low` | 2 | 12 GB | 4 h | `SAMTOOLS_FLAGSTAT`, `SAMTOOLS_DISPLAY`, `MOSDEPTH`, `JBROWSE_BUNDLE` |
+| `process_single` | 1 | 6 GB | 4 h | `PREPARE_REFERENCE`, `SAMTOOLS_FAIDX`, `TABIX_BGZIPTABIX`, `CHECK_READS`, `DISPLAY_WINDOWS`, `WINDOW_COUNTS`, `DISPLAY_LEVEL`, `DISPLAY_SKIPPED`, `MERGE_STRAND_DEPTH`, the `UCSC_BEDGRAPHTOBIGWIG` converters, `JBROWSE_CONFIG`, `JBROWSE_TEXT_INDEX`, `ZIP_BUNDLE`, `MAPPING_SUMMARY`, `DUMP_SOFTWARE_VERSIONS` |
+| `process_low` | 2 | 12 GB | 4 h | `SAMTOOLS_FLAGSTAT`, `SAMTOOLS_DISPLAY`, `MOSDEPTH`, `MOSDEPTH_STRAND_PASSES`, `JBROWSE_BUNDLE` |
 | `process_high` | 12 | 72 GB | 16 h | `MINIMAP2_ALIGN`, and with `--illumina_aligner bwa-mem2` also `BWAMEM2_INDEX` and `BWAMEM2_MEM` |
 
 - **`resourceLimits`.** Every request is clamped to `--max_cpus`, `--max_memory` and `--max_time`. With the defaults
@@ -552,7 +602,7 @@ disk operation, including ZIP CRC verification.
 | Direct CLI read flags (`--illumina-single` …) | Samplesheet only (`.csv`/`.tsv`; the old 5-column `.tsv` still works with one reference) |
 | A label slugging to `annotation` got track ID `annotation`, duplicating the annotation track (invalid bundle) | `annotation` is reserved; such a label gets `annotation-2` (label unchanged) |
 | One BAM track per read group, the full data | Full BAM, display BAMs sampled below `--display_ceiling`, a coverage BigWig, and an all-read-group overlay (issue #2) |
-| Bundle contract fixed (manifest schema 1) | Manifest schema 3; schemas 1 and 2 are no longer written or validated |
+| Bundle contract fixed (manifest schema 1) | Manifest schema 5 with raw and signed coverage products |
 | Illumina reads aligned with BWA-MEM2 | minimap2 `-x sr -B4` by default (0.4.0); BWA-MEM2 with `--illumina_aligner bwa-mem2` |
 
 ## Testing

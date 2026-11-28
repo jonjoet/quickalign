@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""quickalign bundle contract, manifest schema 3 (standard library only).
+"""quickalign bundle contract, manifest schema 5 (standard library only).
 
-A bundle holds one reference and, per read group, the full BAM, a full-data coverage BigWig and zero or more
+A bundle holds one reference and, per read group, the full BAM, one or more full-data coverage BigWigs and zero or more
 sampled display BAMs (README.md, "Outputs" and "Display tracks and coverage"); none with --skip_display_tracks,
 whose levels are recorded as "skipped". This module writes config.json, manifest.json and the READMEs, and
 validates a finished bundle. Schemas 1 and 2 (quickalign 0.1.0 parity) were retired in issue #2.
@@ -18,15 +18,16 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
 
-from qa_common import SAFE_TOKEN, WINDOW_BP, WINDOW_STEP_BP, ValidationError, level_tag
+from qa_common import RESERVED_TRACK_IDS, SAFE_TOKEN, WINDOW_BP, WINDOW_STEP_BP, ValidationError, level_tag
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 5
 MAX_MANIFEST_BYTES = 2 * 1024 * 1024
 MAX_CONFIG_BYTES = 16 * 1024 * 1024
 ASSEMBLY = "assembly"
 REFERENCE_TRACK_ID = "assembly-ReferenceSequenceTrack"
 ANNOTATION_TRACK_ID = "annotation"
-OVERLAY_TRACK_ID = "overlay:coverage"   # ':' never occurs in a generated track ID, so no label can collide
+OVERLAY_TRACK_ID = "overlay:coverage"   # The read-group ID allocator reserves the overlay prefix.
+STRANDED_OVERLAY_TRACK_ID = "overlay:coverage-stranded"
 LOCAL_ROOT_TOKEN = "__QUICKALIGN_BUNDLE_ROOT__"
 TEXT_ATTRIBUTES = "Name,ID,gene,gene_name,locus_tag,Alias"
 REFERENCE_FILES = ("reference/assembly.fasta", "reference/assembly.fasta.fai")
@@ -35,11 +36,19 @@ TRIX_FILES = ("trix/assembly.ix", "trix/assembly.ixx", "trix/assembly_meta.json"
 RESOLVERS = ("resolve-local.sh", "resolve-local.ps1", "resolve-local.cmd")
 BASE_FILES = ("config.json", "README.html", "README.txt", "local.template.jbrowse", *RESOLVERS, *REFERENCE_FILES)
 COVERAGE_FLAG_FILTER = 1796   # mosdepth --flag in modules/local/mosdepth/main.nf
-COVERAGE_SEMANTICS = (
-    "per-base depth from mosdepth over the full BAM: excludes unmapped, secondary, QC-fail and duplicate records "
-    "(flag 1796); counts supplementary records; counts overlapping mates of a pair once; does not count deletions "
-    "(equals samtools depth -a -s)"
+BIGWIG_PRECISION = "BigWig stores binary32 scores. Integer depths above 2^24 (16,777,216) can round."
+STRANDED_DEPTH_EQUALITY = (
+    "The counting seam always preserves plus + |minus| = unstranded exactly in integers. "
+    "In published BigWigs the equality is exact at loci with unstranded depth at most 2^24."
 )
+COVERAGE_SEMANTICS = (
+    "mosdepth CIGAR-aligned bases from the full BAM, excluding unmapped, secondary, QC-fail and duplicate "
+    "records (flag 1796). Eligible supplementary records count individually. The pinned version corrects "
+    "overlaps between eligible primary proper mates on the same contig, with a known undercount beyond the "
+    "shorter mate in contained pairs. Nonproper mate overlaps count twice. A deletion contributes zero bases "
+    "from that read, and the other mate can still cover it. " + BIGWIG_PRECISION
+)
+STRAND_METHODS = json.loads(Path(__file__).with_name("qa_strand_methods.json").read_text(encoding="utf-8"))
 DENSITY_COUNT = ("records overlapping the window, every flag, including placed unmapped records "
                  "(one-pass BAM scan; equals samtools view -c over the window)")
 SAMPLING_METHOD = (
@@ -246,6 +255,74 @@ class DisplayLevel:
 
 
 @dataclass(frozen=True)
+class CoverageProducts:
+    track_id: str
+    unstranded: bool
+    strand_method: str
+    strandedness: str
+
+    @property
+    def raw_id(self) -> str:
+        return f"{self.track_id}:coverage"
+
+    @property
+    def raw_file(self) -> str:
+        return f"coverage/{self.track_id}.bw"
+
+    @property
+    def signed_id(self) -> str:
+        return f"{self.track_id}:coverage-stranded"
+
+    @property
+    def signed_files(self) -> tuple[str, str]:
+        return f"coverage/plus/{self.track_id}.bw", f"coverage/minus/{self.track_id}.bw"
+
+    @property
+    def files(self) -> tuple[str, ...]:
+        return (*((self.raw_file,) if self.unstranded else ()), *(self.signed_files if self.strand_method else ()))
+
+    def record(self) -> dict[str, Any]:
+        result = {}
+        if self.unstranded:
+            result["unstranded"] = {"track_id": self.raw_id, "file": self.raw_file, "tool": "mosdepth",
+                                    "flag_filter": COVERAGE_FLAG_FILTER, "semantics": COVERAGE_SEMANTICS}
+        if self.strand_method:
+            plus, minus = self.signed_files
+            result["stranded"] = {"track_id": self.signed_id, "plus_file": plus, "minus_file": minus,
+                                   "strand_method": self.strand_method,
+                                   "semantics": f"{BIGWIG_PRECISION} {STRANDED_DEPTH_EQUALITY}",
+                                   "strand_recipe": {**STRAND_METHODS[self.strand_method],
+                                                     "selected_library": self.strandedness}}
+        return result
+
+
+def _coverage_policy(run: Any) -> tuple[str, str]:
+    if not isinstance(run, dict):
+        raise ValidationError("Bundle run needs illumina_aligner and coverage options")
+    direction, mode = run.get("strandedness"), run.get("stranded_coverage")
+    if direction not in ("none", "forward", "reverse"):
+        raise ValidationError("Bundle run.strandedness must be none, forward or reverse")
+    if mode not in ("off", "add", "replace"):
+        raise ValidationError("Bundle run.stranded_coverage must be off, add or replace")
+    if direction == "none" and mode != "off":
+        raise ValidationError("Bundle run.stranded_coverage add or replace needs run.strandedness forward or reverse")
+    return direction, mode
+
+
+def _coverage_products(track_id: str, technology: str, layout: str, method: Any,
+                       policy: tuple[str, str]) -> CoverageProducts:
+    direction, mode = policy
+    signed = technology == "illumina" and mode != "off"
+    if signed:
+        if not isinstance(method, str) or method not in STRAND_METHODS or layout not in STRAND_METHODS[method]["layouts"]:
+            raise ValidationError(f"Read group {track_id} needs a valid strand_method for layout {layout}")
+    elif method != "":
+        raise ValidationError(f"Read group {track_id} requires an empty strand_method for unstranded coverage")
+    return CoverageProducts(track_id, unstranded=not signed or mode == "add", strand_method=method,
+                            strandedness=direction)
+
+
+@dataclass(frozen=True)
 class BundleTrack:
     track_id: str
     label: str
@@ -255,6 +332,7 @@ class BundleTrack:
     read2: str | None
     levels: tuple[DisplayLevel, ...]
     preset: str                      # aligner and preset that made the full BAM (ILLUMINA_PRESETS, NANOPORE_PRESET)
+    coverage: CoverageProducts
     mapped: int = 0
     total: int = 0
 
@@ -291,21 +369,13 @@ class BundleTrack:
         return self.track_id
 
     @property
-    def coverage_track_id(self) -> str:
-        return f"{self.track_id}:coverage"
-
-    @property
-    def coverage_file(self) -> str:
-        return f"coverage/{self.track_id}.bw"
-
-    @property
     def full_files(self) -> tuple[str, str, str]:
         return (f"alignments/{self.track_id}.bam", f"alignments/{self.track_id}.bam.bai",
                 f"alignments/{self.track_id}.flagstat.txt")
 
     @property
     def files(self) -> tuple[str, ...]:
-        return (*self.full_files, self.coverage_file, *(name for level in self.built for name in level.files))
+        return (*self.full_files, *self.coverage.files, *(name for level in self.built for name in level.files))
 
 
 def _check_window(window: Window, where: str) -> None:
@@ -416,6 +486,49 @@ def _alignments_track(track_id: str, name: str, category: list[str], metadata: d
     }
 
 
+def _overlay_ids(tracks: tuple[BundleTrack, ...]) -> dict[str, str]:
+    result = {}
+    if all(track.coverage.unstranded for track in tracks):
+        result["unstranded"] = OVERLAY_TRACK_ID
+    if any(track.coverage.strand_method for track in tracks):
+        result["stranded"] = STRANDED_OVERLAY_TRACK_ID
+    return result
+
+
+def _bigwig(name: str, path: str) -> dict[str, Any]:
+    return {"type": "BigWigAdapter", "name": name, "bigWigLocation": _location(path)}
+
+
+def _signed_series(track: BundleTrack) -> list[dict[str, Any]]:
+    if track.coverage.strand_method:
+        return [_bigwig(f"{track.name} {sign}", path)
+                for sign, path in zip(("+", "−"), track.coverage.signed_files, strict=True)]
+    return [_bigwig(f"{track.name} (unstranded)", track.coverage.raw_file)]
+
+
+def _coverage_overlay(track_id: str, name: str, category: list[str], series: list[dict[str, Any]],
+                      *, signed: bool = False) -> dict[str, Any]:
+    display = {"type": "MultiLinearWiggleDisplay", "displayId": f"{track_id}-MultiLinearWiggleDisplay",
+               "defaultRendering": "multiline"}
+    if signed:
+        display["scaleType"] = "linear"
+    return {"type": "MultiQuantitativeTrack", "trackId": track_id, "name": name, "assemblyNames": [ASSEMBLY],
+            "category": category, "adapter": {"type": "MultiWiggleAdapter", "subadapters": series},
+            "displays": [display]}
+
+
+def _check_config_track_ids(config: dict[str, Any]) -> None:
+    try:
+        ids = [assembly["sequence"]["trackId"] for assembly in config["assemblies"]]
+        ids.extend(track["trackId"] for track in config["tracks"])
+    except (KeyError, TypeError) as exc:
+        raise ValidationError("config.json must define assembly and track IDs") from exc
+    if any(not isinstance(track_id, str) for track_id in ids):
+        raise ValidationError("config.json track IDs must be strings")
+    if len(set(ids)) != len(ids):
+        raise ValidationError("config.json has duplicate track IDs")
+
+
 def make_config(contigs: dict[str, int], annotation_display: str | None,
                 tracks: tuple[BundleTrack, ...]) -> dict[str, Any]:
     """Portable config.json (before JBROWSE_TEXT_INDEX adds text search for annotated bundles)."""
@@ -435,16 +548,15 @@ def make_config(contigs: dict[str, int], annotation_display: str | None,
                 "index": {"indexType": "TBI", "location": _location(ANNOTATION_FILES[1])},
             },
         })
-    jbrowse_tracks.append({
-        "type": "MultiQuantitativeTrack", "trackId": OVERLAY_TRACK_ID, "name": "Coverage (all read groups)",
-        "assemblyNames": [ASSEMBLY], "category": ["Coverage"],
-        "adapter": {"type": "MultiWiggleAdapter", "subadapters": [
-            {"type": "BigWigAdapter", "name": track.name, "bigWigLocation": _location(track.coverage_file)}
-            for track in tracks
-        ]},
-        "displays": [{"type": "MultiLinearWiggleDisplay", "displayId": f"{OVERLAY_TRACK_ID}-MultiLinearWiggleDisplay",
-                      "defaultRendering": "multiline"}],
-    })
+    overlays = _overlay_ids(tracks)
+    if "unstranded" in overlays:
+        jbrowse_tracks.append(_coverage_overlay(
+            OVERLAY_TRACK_ID, "Coverage (all read groups)", ["Coverage"],
+            [_bigwig(track.name, track.coverage.raw_file) for track in tracks]))
+    if "stranded" in overlays:
+        jbrowse_tracks.append(_coverage_overlay(
+            STRANDED_OVERLAY_TRACK_ID, "Stranded coverage (all read groups)", ["Coverage"],
+            [series for track in tracks for series in _signed_series(track)], signed=True))
     for track in tracks:
         category = ["Alignments", track.technology.title(), track.label]
         metadata = {"technology": track.technology, "layout": track.layout, "read1": track.read1,
@@ -459,16 +571,21 @@ def make_config(contigs: dict[str, int], annotation_display: str | None,
                 {**metadata, "displayTarget": level.target, "samplingProbability": level.probability,
                  "samplingSeed": level.seed},
                 level.files[0]))
-        jbrowse_tracks.append({
-            "type": "QuantitativeTrack", "trackId": track.coverage_track_id,
-            "name": f"{track.name} · coverage (all reads)", "assemblyNames": [ASSEMBLY], "category": category,
-            "adapter": {"type": "BigWigAdapter", "bigWigLocation": _location(track.coverage_file)},
-        })
+        if track.coverage.unstranded:
+            jbrowse_tracks.append({
+                "type": "QuantitativeTrack", "trackId": track.coverage.raw_id,
+                "name": f"{track.name} · coverage (all reads)", "assemblyNames": [ASSEMBLY], "category": category,
+                "adapter": {"type": "BigWigAdapter", "bigWigLocation": _location(track.coverage.raw_file)},
+            })
+        if track.coverage.strand_method:
+            jbrowse_tracks.append(_coverage_overlay(track.coverage.signed_id, f"{track.name} · stranded coverage",
+                                                  category, _signed_series(track), signed=True))
     first_contig, first_length = next(iter(contigs.items()))
     default = tracks[0].default_track_id
-    visible = [REFERENCE_TRACK_ID, *([ANNOTATION_TRACK_ID] if annotated else []), OVERLAY_TRACK_ID,
+    overlay = overlays["unstranded"] if "unstranded" in overlays else overlays["stranded"]
+    visible = [REFERENCE_TRACK_ID, *([ANNOTATION_TRACK_ID] if annotated else []), overlay,
                *([default] if default else [])]
-    return {
+    config = {
         "assemblies": [{
             "name": ASSEMBLY,
             "sequence": {
@@ -488,6 +605,8 @@ def make_config(contigs: dict[str, int], annotation_display: str | None,
             }],
         },
     }
+    _check_config_track_ids(config)
+    return config
 
 
 def _policy_record(targets: list[int], ceiling: int, seed: int, skip: bool) -> dict[str, Any]:
@@ -513,8 +632,7 @@ def _read_group_record(track: BundleTrack) -> dict[str, Any]:
         "files": list(track.files),
         "full": {"track_id": track.track_id, "densest_window": track.densest.as_dict(),
                  "over_ceiling": track.over_ceiling},
-        "coverage": {"track_id": track.coverage_track_id, "file": track.coverage_file, "tool": "mosdepth",
-                     "flag_filter": COVERAGE_FLAG_FILTER, "semantics": COVERAGE_SEMANTICS},
+        "coverage": track.coverage.record(),
         "display_levels": [_level_record(level) for level in track.levels],
         "default_track_id": track.default_track_id,
     }
@@ -555,6 +673,11 @@ def _check_run(run: Any, tracks: tuple[BundleTrack, ...], policy: tuple[list[int
         if track.preset != _preset(track.technology, run["illumina_aligner"]):
             raise ValidationError(f"Read group {track.track_id} has preset {track.preset!r}, which does not follow "
                                   f"from its technology and run.illumina_aligner {run['illumina_aligner']!r}")
+    coverage_policy = _coverage_policy(run)
+    for track in tracks:
+        if track.coverage != _coverage_products(track.track_id, track.technology, track.layout,
+                                                track.coverage.strand_method, coverage_policy):
+            raise ValidationError(f"Read group {track.track_id} disagrees with the run coverage options")
     targets, ceiling, seed, skip = policy
     recorded = (run.get("display_targets"), run.get("display_ceiling"), run.get("display_seed"), run["skip_display_tracks"])
     if recorded != (targets, ceiling, seed, skip):
@@ -576,7 +699,7 @@ def make_manifest(
         "annotation": {"display_name": annotation_display, "track_id": ANNOTATION_TRACK_ID,
                        "files": list(ANNOTATION_FILES)} if annotated else None,
         "display_policy": _policy_record(*_shared_policy(tracks)),
-        "coverage_overlay_track_id": OVERLAY_TRACK_ID,
+        "coverage_overlay_track_ids": _overlay_ids(tracks),
         "read_groups": [_read_group_record(track) for track in tracks],
         "warnings": [],
         "tool_versions": dict(sorted(tool_versions.items())),
@@ -607,15 +730,13 @@ README_SAMPLED = """The initial view shows the reference{annotation}, the covera
 alignment track at the first contig (up to 100,000 bases). Every other track is in the track selector.
 
 The tracks
-- "Coverage (all read groups)": every read group's full-data coverage, one line each (coverage/<track>.bw).
-  Switch it to a log scale with the track menu: Score > Scale type > Log scale.
+{coverage}
 - "<label> (<layout>) · display ~N/100 kb": a sampled copy of the alignments with about N records in the densest
   100 kb window, never more than --display_ceiling, so JBrowse can draw it. A sampled read's mate and other
   alignments are always kept. manifest.json records the sampling probability and seed.
 - "<label> (<layout>) · full": every alignment (alignments/<track>.bam). When its name says dense regions will
   not render, JBrowse cannot draw it in those regions at any zoom; use the display and coverage tracks there.
   The full BAM stays complete for downloads and command-line tools.
-- "<label> (<layout>) · coverage (all reads)": one read group's coverage on its own.
 - "Max layout height reached" on a deep alignment track is normal: JBrowse draws the rows that fit.
 """
 
@@ -624,13 +745,11 @@ reference{annotation} and the coverage overlay at the first contig (up to 100,00
 Every other track is in the track selector.
 
 The tracks
-- "Coverage (all read groups)": every read group's full-data coverage, one line each (coverage/<track>.bw).
-  Switch it to a log scale with the track menu: Score > Scale type > Log scale.
+{coverage}
 - "<label> (<layout>) · full": every alignment (alignments/<track>.bam). When its name says dense regions will
   not render, JBrowse cannot draw it in those regions at any zoom; use the coverage tracks there, or run again
   without --skip_display_tracks to get sampled display tracks. The full BAM stays complete for downloads and
   command-line tools.
-- "<label> (<layout>) · coverage (all reads)": one read group's coverage on its own.
 - "Max layout height reached" on a deep alignment track is normal: JBrowse draws the rows that fit.
 """
 
@@ -642,14 +761,36 @@ Mark-of-the-Web; unblock the archive or scripts in Windows Properties if necessa
 """
 
 
+def _coverage_readme(tracks: tuple[BundleTrack, ...]) -> str:
+    overlays = _overlay_ids(tracks)
+    lines = [f"- {BIGWIG_PRECISION}"]
+    if "unstranded" in overlays:
+        lines.append('- "Coverage (all read groups)" opens with a line for each read group.')
+    if any(track.coverage.unstranded for track in tracks):
+        lines.append('- Unstranded coverage for one group is in coverage/<track>.bw. For raw depth, the track menu\n'
+                     '  offers Score > Scale type > Log scale.')
+    if "stranded" in overlays:
+        lines.extend([
+            '- "Stranded coverage (all read groups)" shows both signs for each Illumina group. Each Nanopore\n'
+            '  group has one line labeled unstranded.',
+            '- Select "<label> (<layout>) · stranded coverage" for one group. The plus and minus BigWigs are in\n'
+            '  coverage/plus/ and coverage/minus/. Keep the scale linear to see both signs.',
+            f'- This bundle uses a {tracks[0].coverage.strandedness} library direction. The method and flag masks\n'
+            '  are in each stranded coverage record in manifest.json.',
+            f'- {STRANDED_DEPTH_EQUALITY}',
+        ])
+    return "\n".join(lines)
+
+
 def write_readmes(root: Path, sample: str, *, annotated: bool, tracks: tuple[BundleTrack, ...]) -> None:
     annotation = ", the annotation" if annotated else ""
+    coverage = _coverage_readme(tracks)
     if tracks[0].skipped:
         first = ("with the first read group's full alignments" if tracks[0].default_track_id
                  else "without an alignment track: the first read group's full alignments are too dense to open by default")
-        body = README_SKIPPED.format(annotation=annotation, first=first)
+        body = README_SKIPPED.format(annotation=annotation, first=first, coverage=coverage)
     else:
-        body = README_SAMPLED.format(annotation=annotation)
+        body = README_SAMPLED.format(annotation=annotation, coverage=coverage)
     text = README_OPENING.format(sample=sample) + body + README_CLOSING
     (root / "README.txt").write_text(text, encoding="utf-8", newline="\n")
     escaped = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -688,6 +829,7 @@ def _window(value: Any) -> Window:
 
 def tracks_from_manifest(manifest: dict[str, Any]) -> tuple[BundleTrack, ...]:
     """Rebuild the tracks from a manifest; validate_bundle then requires the manifest to equal their records."""
+    coverage_policy = _coverage_policy(manifest.get("run"))
     try:
         policy = manifest["display_policy"]
         tracks = []
@@ -703,9 +845,13 @@ def tracks_from_manifest(manifest: dict[str, Any]) -> tuple[BundleTrack, ...]:
                 _check_level(level)
                 levels.append(level)
             names = group["input_display_names"]
+            coverage_record = group["coverage"]
+            method = coverage_record["stranded"]["strand_method"] if "stranded" in coverage_record else ""
+            coverage = _coverage_products(group["track_id"], group["technology"], group["layout"], method,
+                                          coverage_policy)
             tracks.append(BundleTrack(group["track_id"], group["label"], group["technology"], group["layout"],
                                       names[0], names[1] if len(names) > 1 else None, tuple(levels),
-                                      group["preset"], group["counts"]["mapped"], group["counts"]["total"]))
+                                      group["preset"], coverage, group["counts"]["mapped"], group["counts"]["total"]))
     except (KeyError, TypeError, IndexError, AttributeError) as exc:
         raise ValidationError(f"Manifest read groups are malformed: {exc!r}") from exc
     if not tracks or len({track.track_id for track in tracks}) != len(tracks) or any(not track.levels for track in tracks):
@@ -725,10 +871,16 @@ def _check_trix(search: Any) -> None:
         raise ValidationError("config.json Trix paths do not match the bundle contract")
 
 
+def coverage_paths(root: Path) -> set[str]:
+    return {path.relative_to(root).as_posix() for path in (root / "coverage").rglob("*")
+            if path.is_symlink() or not path.is_dir()}
+
+
 def validate_bundle(path: Path) -> dict[str, Any]:
-    """Check a finished bundle: inventory safety and sizes, the schema-3 manifest, and that config.json and
-    local.template.jbrowse are exactly what the manifest implies. Hashes are creation provenance; payloads are
-    not re-read, and untracked additions are tolerated, except display files in a bundle whose levels are skipped."""
+    """Check a finished bundle: inventory safety and sizes, the schema-5 manifest, and that config.json and
+    local.template.jbrowse are exactly what the manifest implies. Hashes record creation provenance.
+    The coverage directory must contain exactly the selected files. Display files are forbidden when levels
+    were skipped. Untracked additions elsewhere are tolerated."""
     root = Path(path)
     if not root.is_dir() or root.is_symlink():
         raise ValidationError("Bundle path must be a non-symlink directory")
@@ -740,7 +892,7 @@ def validate_bundle(path: Path) -> dict[str, Any]:
                           label="manifest.json", maximum=MAX_MANIFEST_BYTES)
     if not isinstance(manifest, dict) or manifest.get("schema") != "quickalign-bundle" \
             or manifest.get("schema_version") != SCHEMA_VERSION:
-        raise ValidationError("Unsupported quickalign bundle manifest (expected schema_version 3)")
+        raise ValidationError("Unsupported quickalign bundle manifest (expected schema_version 5)")
     seen = _inventory(root, manifest.get("files"))
     annotation = manifest.get("annotation")
     annotated = annotation is not None
@@ -777,12 +929,16 @@ def validate_bundle(path: Path) -> dict[str, Any]:
     if policy[3] and (any(name.startswith("alignments/display/") for name in seen)
                       or (display_dir.is_dir() and any(display_dir.iterdir()))):
         raise ValidationError("A bundle with skipped display levels must not contain display files")
-    if manifest.get("coverage_overlay_track_id") != OVERLAY_TRACK_ID:
-        raise ValidationError("Manifest coverage_overlay_track_id is wrong")
+    coverage = {name for track in tracks for name in track.coverage.files}
+    if coverage != coverage_paths(root) or coverage != {name for name in seen if name.startswith("coverage/")}:
+        raise ValidationError("Coverage product files and inventory do not match the selected coverage")
+    if manifest.get("coverage_overlay_track_ids") != _overlay_ids(tracks):
+        raise ValidationError("Manifest coverage_overlay_track_ids are wrong")
 
     config = _read_json(root / "config.json", label="config.json", maximum=MAX_CONFIG_BYTES)
     if not isinstance(config, dict):
         raise ValidationError("config.json must contain an object")
+    _check_config_track_ids(config)
     portable = dict(config)
     search = portable.pop("aggregateTextSearchAdapters", None)
     if portable != make_config(contigs, annotation_display, tracks):
@@ -815,13 +971,18 @@ def check_inputs(inputs: dict) -> None:
         raise ValidationError("A bundle needs at least one track and unique track IDs")
     if any(not isinstance(track_id, str) or not SAFE_TOKEN.fullmatch(track_id) for track_id in ids):
         raise ValidationError(f"Unsafe track ID in bundle inputs: {ids!r}")
-    if ANNOTATION_TRACK_ID in ids:
-        raise ValidationError(f"Track ID {ANNOTATION_TRACK_ID!r} is reserved for the annotation track")
+    reserved = RESERVED_TRACK_IDS.intersection(ids)
+    if reserved:
+        raise ValidationError(f"Bundle inputs contain reserved track IDs in bundle inputs: {sorted(reserved)}")
     if orders != sorted(set(orders)):
         raise ValidationError("Tracks must arrive sorted by samplesheet order")
     run = inputs["run"]
     if run.get("illumina_aligner") not in ILLUMINA_PRESETS:
         raise ValidationError(f"Bundle inputs need run.illumina_aligner, one of {sorted(ILLUMINA_PRESETS)}")
+    coverage_policy = _coverage_policy(run)
+    for item in inputs["tracks"]:
+        _coverage_products(item["track_id"], item["technology"], item["layout"], item.get("strand_method"),
+                           coverage_policy)
     targets = run.get("display_targets")
     if not isinstance(targets, list) or not targets or len(set(targets)) != len(targets) or any(
             type(target) is not int or target < 1 for target in targets):
@@ -836,10 +997,13 @@ def check_inputs(inputs: dict) -> None:
 
 def tracks_from_inputs(inputs: dict, levels: dict[str, tuple[DisplayLevel, ...]]) -> tuple[BundleTrack, ...]:
     aligner = inputs["run"]["illumina_aligner"]
+    coverage_policy = _coverage_policy(inputs["run"])
     return tuple(
         BundleTrack(item["track_id"], item["label"], item["technology"], item["layout"], item["read_names"][0],
                     item["read_names"][1] if len(item["read_names"]) > 1 else None, levels[item["track_id"]],
-                    _preset(item["technology"], aligner))
+                    _preset(item["technology"], aligner),
+                    _coverage_products(item["track_id"], item["technology"], item["layout"], item.get("strand_method"),
+                                       coverage_policy))
         for item in inputs["tracks"]
     )
 
