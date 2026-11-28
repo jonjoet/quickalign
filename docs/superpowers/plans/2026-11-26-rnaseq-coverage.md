@@ -8,6 +8,21 @@ as 0.5.0. Phase plans are separate files next to this one.
 This file is the spec that every phase plans against. Phase planners and implementers do not change its decisions.
 Anything it leaves open is listed under "Open for the phase planner", or must be brought back to the user.
 
+## Amendments
+
+**2026-11-28, user decision (supersedes the flag table in Feature 1).** The four-pass mosdepth flag table below
+double-counts overlapping mates, because it puts the two mates of a pair in different passes. A probe showed depth 2
+where the existing coverage is 1. Fragment-filtered `samtools depth -s` fixed that but differs from mosdepth on
+non-proper overlaps and on a deletion inside an overlap. The user chose the **mosdepth subtraction** method from field
+research: the existing total `U` plus four passes on the original BAM, `X2 = -i 144 -F 1796`, `Y2 = -i 128 -F 1828`,
+`A = -i 128 -F 1814`, `B = -i 32 -F 1862`, with `R = X2 - Y2 + A - B` (nonproper R2s assigned by their own
+orientation). Forward library: plus = `U - R`, minus = `-R`; reverse: plus = `R`, minus = `-(U - R)`. This
+reproduces the pinned mosdepth total exactly, with no temporary BAMs. X2/Y2 replace the first-proposed
+`X = -i 96`, `Y = -i 64 -F 1812`, which select the same reads but hold overlapping mates in memory (plan review r1, M1).
+The user requires the method to be **revertible**: one seam (`STRAND_DEPTH`), the method named in the manifest, method
+tests separate from contract tests, and the method in its own commits. Details, evidence and fallbacks are in
+`2026-11-28-rnaseq-phase1-stranded-coverage.md`.
+
 ## Shape
 
 - Each feature is a separate option that can be turned on by itself.
