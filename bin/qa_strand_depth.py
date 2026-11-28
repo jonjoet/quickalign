@@ -8,7 +8,7 @@ import json
 import zlib
 from pathlib import Path
 
-from qa_common import ValidationError, run_cli
+from qa_common import ValidationError, gzip_writer, run_cli
 
 BGZF_EOF = bytes.fromhex("1f8b08040000000000ff0600424302001b0003000000000000000000")
 METHODS_PATH = Path(__file__).with_name("qa_strand_methods.json")
@@ -109,7 +109,7 @@ def merge(track: str, method: str, library: str, fai: Path, paths: dict[str, Pat
     reverse = library == "reverse"
 
     try:
-        with gzip.open(plus, "wb", compresslevel=6) as positive, gzip.open(minus, "wb", compresslevel=6) as negative:
+        with gzip_writer(plus, compresslevel=6) as positive, gzip_writer(minus, compresslevel=6) as negative:
             for name, length in contigs.items():
                 prefix = name + b"\t"
                 runs = [next(stream) for stream in streams]

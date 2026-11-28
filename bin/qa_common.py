@@ -65,6 +65,10 @@ def open_text(path: Path):
     return path.open("rt", encoding="utf-8", newline="")
 
 
+def gzip_writer(path: Path, *, compresslevel: int) -> gzip.GzipFile:
+    return gzip.GzipFile(path, "wb", compresslevel=compresslevel, mtime=0)
+
+
 def validate_gff_fields(fields: list[str], line_number: int) -> None:
     """Validate GFF score, strand, and phase without changing attributes."""
     score = fields[5]
