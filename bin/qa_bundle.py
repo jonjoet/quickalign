@@ -18,7 +18,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
 
-from qa_common import SAFE_TOKEN, WINDOW_BP, WINDOW_STEP_BP, ValidationError, level_tag
+from qa_common import RESERVED_TRACK_IDS, SAFE_TOKEN, WINDOW_BP, WINDOW_STEP_BP, ValidationError, level_tag
 
 SCHEMA_VERSION = 5
 MAX_MANIFEST_BYTES = 2 * 1024 * 1024
@@ -26,7 +26,7 @@ MAX_CONFIG_BYTES = 16 * 1024 * 1024
 ASSEMBLY = "assembly"
 REFERENCE_TRACK_ID = "assembly-ReferenceSequenceTrack"
 ANNOTATION_TRACK_ID = "annotation"
-OVERLAY_TRACK_ID = "overlay:coverage"   # ':' never occurs in a generated track ID, so no label can collide
+OVERLAY_TRACK_ID = "overlay:coverage"   # The read-group ID allocator reserves the overlay prefix.
 STRANDED_OVERLAY_TRACK_ID = "overlay:coverage-stranded"
 LOCAL_ROOT_TOKEN = "__QUICKALIGN_BUNDLE_ROOT__"
 TEXT_ATTRIBUTES = "Name,ID,gene,gene_name,locus_tag,Alias"
@@ -511,6 +511,18 @@ def _coverage_overlay(track_id: str, name: str, category: list[str], series: lis
             "displays": [display]}
 
 
+def _check_config_track_ids(config: dict[str, Any]) -> None:
+    try:
+        ids = [assembly["sequence"]["trackId"] for assembly in config["assemblies"]]
+        ids.extend(track["trackId"] for track in config["tracks"])
+    except (KeyError, TypeError) as exc:
+        raise ValidationError("config.json must define assembly and track IDs") from exc
+    if any(not isinstance(track_id, str) for track_id in ids):
+        raise ValidationError("config.json track IDs must be strings")
+    if len(set(ids)) != len(ids):
+        raise ValidationError("config.json has duplicate track IDs")
+
+
 def make_config(contigs: dict[str, int], annotation_display: str | None,
                 tracks: tuple[BundleTrack, ...]) -> dict[str, Any]:
     """Portable config.json (before JBROWSE_TEXT_INDEX adds text search for annotated bundles)."""
@@ -567,7 +579,7 @@ def make_config(contigs: dict[str, int], annotation_display: str | None,
     overlay = overlays["unstranded"] if "unstranded" in overlays else overlays["stranded"]
     visible = [REFERENCE_TRACK_ID, *([ANNOTATION_TRACK_ID] if annotated else []), overlay,
                *([default] if default else [])]
-    return {
+    config = {
         "assemblies": [{
             "name": ASSEMBLY,
             "sequence": {
@@ -587,6 +599,8 @@ def make_config(contigs: dict[str, int], annotation_display: str | None,
             }],
         },
     }
+    _check_config_track_ids(config)
+    return config
 
 
 def _policy_record(targets: list[int], ceiling: int, seed: int, skip: bool) -> dict[str, Any]:
@@ -851,13 +865,15 @@ def _check_trix(search: Any) -> None:
 
 
 def coverage_paths(root: Path) -> set[str]:
-    return {path.relative_to(root).as_posix() for path in (root / "coverage").rglob("*") if not path.is_dir()}
+    return {path.relative_to(root).as_posix() for path in (root / "coverage").rglob("*")
+            if path.is_symlink() or not path.is_dir()}
 
 
 def validate_bundle(path: Path) -> dict[str, Any]:
     """Check a finished bundle: inventory safety and sizes, the schema-5 manifest, and that config.json and
-    local.template.jbrowse are exactly what the manifest implies. Hashes are creation provenance; payloads are
-    not re-read, and untracked additions are tolerated, except display files in a bundle whose levels are skipped."""
+    local.template.jbrowse are exactly what the manifest implies. Hashes record creation provenance.
+    The coverage directory must contain exactly the selected files. Display files are forbidden when levels
+    were skipped. Untracked additions elsewhere are tolerated."""
     root = Path(path)
     if not root.is_dir() or root.is_symlink():
         raise ValidationError("Bundle path must be a non-symlink directory")
@@ -915,6 +931,7 @@ def validate_bundle(path: Path) -> dict[str, Any]:
     config = _read_json(root / "config.json", label="config.json", maximum=MAX_CONFIG_BYTES)
     if not isinstance(config, dict):
         raise ValidationError("config.json must contain an object")
+    _check_config_track_ids(config)
     portable = dict(config)
     search = portable.pop("aggregateTextSearchAdapters", None)
     if portable != make_config(contigs, annotation_display, tracks):
@@ -947,8 +964,9 @@ def check_inputs(inputs: dict) -> None:
         raise ValidationError("A bundle needs at least one track and unique track IDs")
     if any(not isinstance(track_id, str) or not SAFE_TOKEN.fullmatch(track_id) for track_id in ids):
         raise ValidationError(f"Unsafe track ID in bundle inputs: {ids!r}")
-    if ANNOTATION_TRACK_ID in ids:
-        raise ValidationError(f"Track ID {ANNOTATION_TRACK_ID!r} is reserved for the annotation track")
+    reserved = RESERVED_TRACK_IDS.intersection(ids)
+    if reserved:
+        raise ValidationError(f"Bundle inputs contain reserved track IDs in bundle inputs: {sorted(reserved)}")
     if orders != sorted(set(orders)):
         raise ValidationError("Tracks must arrive sorted by samplesheet order")
     run = inputs["run"]

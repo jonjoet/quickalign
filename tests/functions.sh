@@ -11,7 +11,7 @@ fn() { "$NF" run "$REPO/tests/nf/functions.nf" "$@"; }
 SINGLE=(--fasta "$FIX/refA.fasta")
 
 printf '%s\n' "Short reads" "Paired 'lane' \$1 (O'Brien)" "A b" "a-b" "A_b" "  ..--  " "Ünïcode" "x/y\\z" \
-    "Annotation" "Annotation-2" "annotation" > labels.txt
+    "Annotation" "Annotation-2" "annotation" "Overlay!" "Overlay-2" > labels.txt
 fn --labels_file labels.txt --out parity.json > parity.log 2>&1
 fn --input "$FIX/reads.csv" --references "$FIX/references.csv" --sample_name fixture --shuffle true \
    --outdir "$RUN/fresh" --out multi.json > multi.log 2>&1

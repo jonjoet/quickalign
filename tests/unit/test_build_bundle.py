@@ -3,6 +3,7 @@ import json
 import shutil
 import stat
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -10,7 +11,7 @@ import pytest
 import qa_build_bundle
 import qa_bundle_config
 from qa_bundle import (ANNOTATION_TRACK_ID, OVERLAY_TRACK_ID, STRANDED_OVERLAY_TRACK_ID, STRAND_METHODS, config_from_inputs, levels_from_dir, load_levels,
-                       parse_level, validate_bundle)
+                       make_config, parse_level, tracks_from_manifest, validate_bundle)
 from qa_common import RESERVED_TRACK_IDS, ValidationError, level_tag
 
 BIN = Path(__file__).resolve().parents[2] / "bin"
@@ -432,13 +433,14 @@ def test_rejects_unsorted_tracks(tmp_path):
 
 
 def test_reserved_ids_match_the_bundle_contract():
-    assert ANNOTATION_TRACK_ID in RESERVED_TRACK_IDS
+    assert {ANNOTATION_TRACK_ID, STRANDED_OVERLAY_TRACK_ID.split(":")[0]} == RESERVED_TRACK_IDS
 
 
-def test_rejects_reserved_annotation_track_id(tmp_path):
-    tracks = [{**TRACKS[0], "track_id": "annotation"}, TRACKS[1]]
+@pytest.mark.parametrize("track_id", ["annotation", "overlay"])
+def test_rejects_reserved_track_id(track_id):
+    tracks = [{**TRACKS[0], "track_id": track_id}, TRACKS[1]]
     with pytest.raises(ValidationError, match="reserved"):
-        build(tmp_path, {**INPUTS, "tracks": tracks}, densest={"annotation": 3000, "long-reads-ont": 500})
+        qa_build_bundle.check_inputs({**INPUTS, "tracks": tracks})
 
 
 @pytest.mark.parametrize("change, message", [
@@ -571,8 +573,7 @@ def test_validator_rejects_duplicate_json_fields(tmp_path, name):
         validate_bundle(out)
 
 
-def coverage_inputs(mode, tech="mixed"):
-    method, = [id_ for id_, recipe in STRAND_METHODS.items() if "paired" in recipe["layouts"]]
+def coverage_inputs(mode, tech="mixed", *, method="mosdepth-subtraction-v1"):
     illumina = {**TRACKS[0], "strand_method": method if mode != "off" else ""}
     tracks = {"illumina": [illumina], "nanopore": [TRACKS[1]], "mixed": [illumina, TRACKS[1]]}[tech]
     return {**INPUTS, "annotation": None, "tracks": tracks,
@@ -647,7 +648,7 @@ def test_stranded_config_tampering(tmp_path, change):
 
 def test_stale_signed_bigwig_and_nested_template_rejected(tmp_path):
     out, _ = build(tmp_path, coverage_inputs("replace"))
-    stale = out / "coverage/reads-one.bw"
+    stale = out / "coverage/.DS_Store"
     stale.write_text("stale")
     with pytest.raises(ValidationError, match="Coverage product files"):
         validate_bundle(out)
@@ -664,3 +665,24 @@ def test_check_inputs_requires_method_or_exact_sentinel(mode, method):
     inputs["tracks"][0] = {**inputs["tracks"][0], "strand_method": method}
     with pytest.raises(ValidationError, match="strand_method"):
         qa_build_bundle.check_inputs(inputs)
+
+
+def test_config_rejects_overlay_id_collision(tmp_path):
+    out, _ = build(tmp_path, coverage_inputs("add"))
+    signed, ont = tracks_from_manifest(validate_bundle(out))
+    collision = replace(signed, track_id="overlay", coverage=replace(signed.coverage, track_id="overlay"))
+    with pytest.raises(ValidationError, match="duplicate track IDs"):
+        make_config(CONTIGS, None, (collision, ont))
+
+    edit_tracked(out, "config.json", lambda config: config["tracks"].append(config["tracks"][0]))
+    with pytest.raises(ValidationError, match="duplicate track IDs"):
+        validate_bundle(out)
+
+
+def test_bundle_reads_two_methods_for_the_same_layout(tmp_path, monkeypatch):
+    active = coverage_inputs("add")["tracks"][0]["strand_method"]
+    legacy = "legacy-paired"
+    monkeypatch.setitem(STRAND_METHODS, legacy, STRAND_METHODS[active])
+    for method in (legacy, active):
+        out, _ = build(tmp_path / method, coverage_inputs("add", method=method))
+        assert validate_bundle(out)["read_groups"][0]["coverage"]["stranded"]["strand_method"] == method

@@ -20,6 +20,7 @@ def test_track_ids_suffix_collisions_in_input_order():
 
 def test_track_ids_never_allocate_the_annotation_track_id():
     # quickalign 0.1.0 gave "Annotation" the ID "annotation", duplicating the annotation track.
+    assert track_ids(["Overlay!", "Overlay-2", "overlay"]) == ["overlay-2", "overlay-2-2", "overlay-3"]
     assert track_ids(["Annotation", "Annotation-2", "annotation"]) == ["annotation-2", "annotation-2-2", "annotation-3"]
 
 

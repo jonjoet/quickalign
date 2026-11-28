@@ -132,8 +132,8 @@ def safeId(String value, String fallback) {
 }
 
 def trackIds(List labels) {
-    // 'annotation' is the bundle's built-in annotation track (qa_common.RESERVED_TRACK_IDS).
-    def used = ['annotation'] as Set
+    // Keep in step with qa_common.RESERVED_TRACK_IDS.
+    def used = ['annotation', 'overlay'] as Set
     return labels.collect { label ->
         def base = safeId(label.toString(), 'track')
         // At most used.size() earlier IDs can collide, so a free suffix exists in this range.

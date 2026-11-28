@@ -146,14 +146,18 @@ run_nf cli_flags --input "$RUN/in/ontonly/reads.csv" "${REF[@]}" --zip --save_in
     || { echo "FAIL cli_flags: --zip must zip and --save_intermediates false must not publish" >&2; exit 1; }
 echo "ok   cli_flags"
 
-# ---- edge positive: labels that slug to the reserved annotation track ID ----
-sheet reserved "Annotation,nanopore,single,$FIX/nanopore.fastq,\nAnnotation-2,nanopore,single,$FIX/nanopore.fastq,\n"
-run_nf reserved --input "$RUN/in/reserved/reads.csv" "${REF[@]}" || { echo "FAIL reserved (see $RUN/reserved.log)" >&2; exit 1; }
+# ---- edge positive: labels that normalize to the reserved annotation and overlay IDs ----
+sheet reserved "Annotation,nanopore,single,$FIX/nanopore.fastq,\nAnnotation-2,nanopore,single,$FIX/nanopore.fastq,\nOverlay!,illumina,single,$FIX/nanopore.fastq,\nOverlay-2,illumina,single,$FIX/nanopore.fastq,\n"
+run_nf reserved --input "$RUN/in/reserved/reads.csv" "${REF[@]}" --strandedness forward --stranded_coverage add || { echo "FAIL reserved (see $RUN/reserved.log)" >&2; exit 1; }
 qa_in_utils "$REPO" "$RUN" python3 -c '
 import json, sys
 tracks = json.load(open(sys.argv[1]))["tracks"]
 ids = [t["trackId"] for t in tracks if t["type"] == "FeatureTrack" or (t["type"] == "AlignmentsTrack" and ":" not in t["trackId"])]
-assert ids == ["annotation", "annotation-2", "annotation-2-2"], ids
+assert ids == ["annotation", "annotation-2", "annotation-2-2", "overlay-2", "overlay-2-2"], ids
+all_ids = [t["trackId"] for t in tracks]
+assert len(all_ids) == len(set(all_ids)), all_ids
+assert {"overlay:coverage", "overlay:coverage-stranded", "overlay-2:coverage-stranded",
+        "overlay-2-2:coverage-stranded"} <= set(all_ids), all_ids
 ' "$RUN/reserved-out/jbrowse/refa.jbrowse/config.json" || { echo "FAIL reserved: track IDs" >&2; exit 1; }
 echo "ok   reserved"
 
