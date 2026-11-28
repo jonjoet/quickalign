@@ -797,9 +797,10 @@ Mark-of-the-Web; unblock the archive or scripts in Windows Properties if necessa
 
 def _coverage_readme(tracks: tuple[BundleTrack, ...]) -> str:
     overlays = _overlay_ids(tracks)
-    lines = [f"- {COVERAGE_SEMANTICS}"]
-    if "unstranded" in overlays:
-        lines.append('- "Coverage (all read groups)" opens with a line for each read group.')
+    default = next(iter(overlays))
+    unit = "scaled" if default.endswith("_scaled") else "raw"
+    layout = "stranded" if default.startswith("stranded") else "unstranded"
+    lines = [f"- The initial view opens the {unit} {layout} overlay for all read groups.", f"- {COVERAGE_SEMANTICS}"]
     if any("unstranded" in track.coverage.forms for track in tracks):
         lines.append('- Unstranded coverage for one group is in coverage/<track>.bw. For raw depth, the track menu\n'
                      '  offers Score > Scale type > Log scale.')
@@ -821,6 +822,7 @@ def _coverage_readme(tracks: tuple[BundleTrack, ...]) -> str:
             f'- Scaled titles include "{SCALING_UNIT}". The BigWigs use coverage/scaled/<track>.bw\n'
             '  for unstranded depth and coverage/scaled/{plus,minus}/<track>.bw for signed depth.',
             f"- {SCALING_METHOD}",
+            '- The coverage_scaling record in manifest.json gives N and factor 1000000 / N, with a null factor at zero.',
             f"- Scaled precision. {SCALED_PRECISION}",
         ])
     return "\n".join(lines)

@@ -53,9 +53,9 @@ the utility image, which is built locally and so has a tag but no digest:
 | `quay.io/biocontainers/bwa-mem2:2.3--he70b90d_0` | bwa-mem2 2.3 | `BWAMEM2_INDEX` (only with `--illumina_aligner bwa-mem2`) |
 | `quay.io/biocontainers/mulled-v2-e5d375990341c5aef3c9aff74f96f66f65375ef6:8f3ad900103a4eb7fde71bb8b4841b1f18683f3f-0` | bwa-mem2 2.3 + samtools 1.22.1 | `BWAMEM2_MEM` (bwa-mem2 piped into `samtools sort`; only with `--illumina_aligner bwa-mem2`) |
 | `quay.io/biocontainers/mosdepth:0.3.14--h87be163_2` | mosdepth 0.3.14 | `MOSDEPTH`, `MOSDEPTH_STRAND_PASSES` |
-| `quay.io/biocontainers/ucsc-bedgraphtobigwig:482--hdc0a859_0` | bedGraphToBigWig 482 | `UCSC_BEDGRAPHTOBIGWIG` and its `_PLUS` and `_MINUS` aliases |
+| `quay.io/biocontainers/ucsc-bedgraphtobigwig:482--hdc0a859_0` | bedGraphToBigWig 482 | `UCSC_BEDGRAPHTOBIGWIG` for all coverage products |
 | `quay.io/biocontainers/jbrowse2:4.3.0--hdfd78af_0` | JBrowse CLI 4.3.0 | `JBROWSE_TEXT_INDEX` |
-| `localhost/quickalign-utils:0.1.0` (local build) | Python 3.12.12 | `PREPARE_REFERENCE`, `DISPLAY_WINDOWS`, `WINDOW_COUNTS`, `DISPLAY_LEVEL`, `DISPLAY_SKIPPED`, `CHECK_READS`, `JBROWSE_CONFIG`, `JBROWSE_BUNDLE`, `ZIP_BUNDLE`, `MAPPING_SUMMARY`, `DUMP_SOFTWARE_VERSIONS` |
+| `localhost/quickalign-utils:0.1.0` (local build) | Python 3.12.12 | `PREPARE_REFERENCE`, `DISPLAY_WINDOWS`, `WINDOW_COUNTS`, `DISPLAY_LEVEL`, `DISPLAY_SKIPPED`, `CHECK_READS`, `MERGE_STRAND_DEPTH`, `SCALE_COVERAGE`, `JBROWSE_CONFIG`, `JBROWSE_BUNDLE`, `ZIP_BUNDLE`, `MAPPING_SUMMARY`, `DUMP_SOFTWARE_VERSIONS` |
 
 The digests of the BioContainers are in each module's `container` line under `modules/local/`. Each module runs one
 tool from one image. Mulled images are used only where an aligner's SAM stream is piped straight into
@@ -333,7 +333,7 @@ at about 3.2–4 million records in view, whatever the zoom. So each read group 
   BigWigs with `samtools depth -aa -s`.
 
 **Coverage (all read groups)** overlays the unstranded BigWigs when all groups have them. It starts on a
-linear scale that rescales to the view. Use **Score → Scale type → Log scale** for unstranded depth when
+linear scale that rescales to the view. Use **Score → Scale type → Log scale** for raw unstranded depth when
 very deep and ordinary contigs share the view.
 
 **Default view:** the reference, the annotation, the coverage overlay, and the first read group's default
@@ -393,8 +393,8 @@ The signed files are `coverage/plus/<track>.bw` and `coverage/minus/<track>.bw`.
 `<track>:coverage-stranded` track with positive plus and negative minus depth on a linear scale.
 Local autoscaling can put the largest plateaus on the top or bottom plot border.
 **Stranded coverage (all read groups)** overlays both signs of each Illumina group, plus one explicitly
-`unstranded` line for each Nanopore group. `add` opens the unstranded overlay and `replace` opens the
-stranded overlay when available. Nanopore-only bundles always keep and open the unstranded overlay.
+`unstranded` line for each Nanopore group in the overlay's units. `add` opens the unstranded overlay
+and `replace` opens the stranded overlay when available. Nanopore-only bundles open an unstranded overlay.
 
 The paired method (`mosdepth-subtraction-v1`) makes four serial scans of the original BAM in addition
 to unstranded depth. The single-end method (`mosdepth-orientation-v1`) uses two additional scans.
@@ -410,6 +410,35 @@ time. Peak scan RSS was 54,411,264 and 106,512,384 bytes. The 25-million-row mer
 318,384 input rows per second with 19,861,504 bytes of peak RSS, projecting about 26 minutes for
 500 million input rows.
 The reproducible benchmark commands and retained metrics are described in [tests/README.md](tests/README.md).
+
+### Scaled coverage
+
+Set `--scaled_coverage add` to publish scaled copies alongside the selected raw coverage forms, or
+`--scaled_coverage replace` to publish only the corresponding scaled forms. The default is
+`--scaled_coverage off`. The option applies to both technologies and works with every stranded mode.
+In YAML, quote values such as `scaled_coverage: 'off'`.
+
+Each reference and read-group pair has its own denominator `N`. The pipeline reads the QC-passed
+**primary mapped** count from samtools flagstat and requires zero QC-passed primary duplicates.
+`N` counts primary mapped QC-passing nonduplicate **read records** in that BAM (exclude flags 3844).
+A pair with both ends qualifying contributes two. Depth excludes flags 1796 and can include
+supplementary alignments. The same `N` serves the total and both signs. At `N=0` every selected scaled
+score is zero, including depth from supplementary alignments. The manifest records `n` and an
+informational `factor` of `1000000 / n`, or `null` at zero. This scaling does not correct for rRNA or
+other composition effects.
+
+Each stored score is depth x 10^6 / N, rounded to binary64 and then to the binary32 BigWig stores. For N < 2^29 reads this is the binary32 nearest the exact quotient. Scaled plus, minus and unstranded scores are rounded independently, so plus + |minus| matches unstranded only to binary32 precision.
+
+| Form | BigWigs | Individual track ID | Overlay ID |
+|---|---|---|---|
+| Scaled unstranded | `coverage/scaled/<track>.bw` | `<track>:coverage-scaled` | `overlay:coverage-scaled` |
+| Scaled stranded | `coverage/scaled/plus/<track>.bw`, `coverage/scaled/minus/<track>.bw` | `<track>:coverage-stranded-scaled` | `overlay:coverage-stranded-scaled` |
+
+Scaled titles include **depth per million mapped reads**. Keep the signed displays linear to show both
+signs. An unstranded overlay exists when every group has an unstranded product in that unit. A signed
+overlay includes the Illumina signs and one same-unit unstranded line per Nanopore group. The initial
+view opens the first available overlay in this order, raw unstranded, raw stranded, scaled unstranded,
+scaled stranded.
 
 ## Outputs
 
@@ -429,7 +458,8 @@ intermediates are published as `intermediates/references/<reference id>/` (prepa
 `intermediates/display/<reference id>/` holds `<track>.windows.tsv` (contig, start, end and record count per
 window), `<track>.<tag>.level.tsv`,
 `display/<track>.<tag>.bam(.bai)`, the unstranded mosdepth outputs and the BigWigs selected for publication.
-Signed BigWigs are in `plus/` and `minus/` under that display directory.
+Raw signed BigWigs are in `plus/` and `minus/` under that display directory. Scaled BigWigs and their
+`<track>.bedgraph.gz` inputs are in `scaled/`, `scaled/plus/` or `scaled/minus/`.
 `intermediates/references/<reference id>/<reference id>.windows.bed` holds the windows.
 
 Each bundle (manifest schema 5):
@@ -443,8 +473,10 @@ Each bundle (manifest schema 5):
   trix/assembly.ix  trix/assembly.ixx  trix/assembly_meta.json        # only with a GFF
   alignments/<track>.bam  alignments/<track>.bam.bai  alignments/<track>.flagstat.txt
   alignments/display/<track>.<tag>.bam  alignments/display/<track>.<tag>.bam.bai   # built levels only; none with --skip_display_tracks
-  coverage/<track>.bw                                           # when unstranded is selected
-  coverage/plus/<track>.bw  coverage/minus/<track>.bw            # when stranded is selected
+  coverage/<track>.bw                                           # raw unstranded
+  coverage/plus/<track>.bw  coverage/minus/<track>.bw            # raw stranded
+  coverage/scaled/<track>.bw                                    # scaled unstranded
+  coverage/scaled/plus/<track>.bw  coverage/scaled/minus/<track>.bw  # scaled stranded
 ```
 
 `manifest.json` (`schema_version: 5`) records:
@@ -455,10 +487,11 @@ Each bundle (manifest schema 5):
   ceiling, the coverage semantics, and each display level: `built` (with its probability, record count and
   densest window), `not_needed`, or `skipped` (every level, with `--skip_display_tracks`);
 - the default track (`null` when a skipped bundle's full BAM is too dense to open by default);
-- the run parameters, including `illumina_aligner`, `skip_display_tracks`, `strandedness` and
-  `stranded_coverage`;
+- the run parameters, including `illumina_aligner`, `skip_display_tracks`, `strandedness`,
+  `stranded_coverage` and `scaled_coverage`;
 - the available `coverage_overlay_track_ids`, along with each read group's selected
-  `coverage.unstranded` and/or `coverage.stranded` record;
+  `coverage.unstranded`, `coverage.stranded`, `coverage.unstranded_scaled` and `coverage.stranded_scaled`
+  records, and a `coverage_scaling` record with `n`, `factor`, `unit` and `method` when scaling is on;
 - the versions of the tools that touched this reference;
 - an inventory of every file with its size and SHA-256.
 
@@ -506,6 +539,7 @@ Every parameter defined in `nextflow.config`:
 | `skip_display_tracks` | `false` | Build no sampled display BAMs; full BAMs and coverage are still produced. Must be `true` or `false`. See [Skipping display tracks](#skipping-display-tracks). |
 | `strandedness` | `none` | Illumina library direction. Use `forward` or `reverse` with stranded coverage. |
 | `stranded_coverage` | `off` | Use `add` for raw and mirrored Illumina coverage or `replace` for mirrored Illumina coverage. Nanopore remains unstranded. |
+| `scaled_coverage` | `off` | Use `add` for raw and scaled copies of the selected coverage forms or `replace` for scaled copies only. |
 | `max_cpus` | `8` | Ceiling on any task's CPUs (`process.resourceLimits`). An integer `>= 2`. |
 | `max_memory` | `32.GB` | Ceiling on any task's memory (`process.resourceLimits`). |
 | `max_time` | `72.h` | Ceiling on any task's time (`process.resourceLimits`). |
@@ -531,7 +565,7 @@ memory and time, and CPUs except for `process_single`, are multiplied by the att
 
 | Label | CPUs | Memory | Time | Processes |
 |---|---|---|---|---|
-| `process_single` | 1 | 6 GB | 4 h | `PREPARE_REFERENCE`, `SAMTOOLS_FAIDX`, `TABIX_BGZIPTABIX`, `CHECK_READS`, `DISPLAY_WINDOWS`, `WINDOW_COUNTS`, `DISPLAY_LEVEL`, `DISPLAY_SKIPPED`, `MERGE_STRAND_DEPTH`, the `UCSC_BEDGRAPHTOBIGWIG` converters, `JBROWSE_CONFIG`, `JBROWSE_TEXT_INDEX`, `ZIP_BUNDLE`, `MAPPING_SUMMARY`, `DUMP_SOFTWARE_VERSIONS` |
+| `process_single` | 1 | 6 GB | 4 h | `PREPARE_REFERENCE`, `SAMTOOLS_FAIDX`, `TABIX_BGZIPTABIX`, `CHECK_READS`, `DISPLAY_WINDOWS`, `WINDOW_COUNTS`, `DISPLAY_LEVEL`, `DISPLAY_SKIPPED`, `MERGE_STRAND_DEPTH`, `SCALE_COVERAGE`, `UCSC_BEDGRAPHTOBIGWIG`, `JBROWSE_CONFIG`, `JBROWSE_TEXT_INDEX`, `ZIP_BUNDLE`, `MAPPING_SUMMARY`, `DUMP_SOFTWARE_VERSIONS` |
 | `process_low` | 2 | 12 GB | 4 h | `SAMTOOLS_FLAGSTAT`, `SAMTOOLS_DISPLAY`, `MOSDEPTH`, `MOSDEPTH_STRAND_PASSES`, `JBROWSE_BUNDLE` |
 | `process_high` | 12 | 72 GB | 16 h | `MINIMAP2_ALIGN`, and with `--illumina_aligner bwa-mem2` also `BWAMEM2_INDEX` and `BWAMEM2_MEM` |
 

@@ -324,9 +324,25 @@ exercise both default overlays. The independent oracle compares the published si
 from the published full BAMs, in both library directions and on a BWA-MEM2 run. It checks the stored
 binary32 scores directly and pins rounding around 2^24 with the production converter image.
 
+The scaling chain starts cold in `scaled-cache/`. With `forward` library direction, the strand/scale
+pairs are `off/off → off/add → off/replace → add/off → add/add → replace/replace → replace/add →
+replace/off → add/replace`. The last run flips `add/replace` to `reverse`. The checker pins the
+exact product tasks, tags, cache statuses and per-reference version fragments. It also compares reused
+scaled BigWigs byte for byte, confirms the two published signs swap on reversal, and checks legacy
+mapping summaries.
+
+The add/add checks use the pinned samtools BAM count to verify every denominator for both Illumina
+aligners and Nanopore. The ONT reads include a chimera with a supplementary alignment and one unmapped
+read. The scaler oracle compares every stored interval to the binary32 result from the corresponding
+raw score. A separate `plus` and `minus` run checks for truncated staged inputs. The `reads.csv` run
+checks the different denominators on refA and refC for `interleaved-reads`, including zero scores and
+a null factor on refC.
+
 **Artifacts.** The `stranded-coverage` run contains `RUN.txt`, published directories and ZIPs, their traces,
-`readback/`, `coverage-precision/`, `precision.log`, `bundle.log`, `rerun.log` and `oracle.log`. `browser/stranded.json` records both displays'
-domains, source names and loaded signed values. `browser/stranded.png` shows the same locus.
+`readback/`, `coverage-precision/`, `precision.log`, `bundle.log`, `rerun.log` and `oracle.log`.
+`browser/stranded.json` records both raw signed displays' domains, source names and loaded values.
+`browser-scaled/scaled.json` records the scaled titles and plateau scores for the signed track, mixed
+overlay and individual quantitative track. The corresponding PNGs show the same locus.
 
 ## Fixtures
 

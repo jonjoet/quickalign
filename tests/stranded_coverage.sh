@@ -120,6 +120,7 @@ qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_stranded_cover
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_rerun.py" --stranded "$RUN" | tee rerun.log
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_strand_depth.py" --published "$RUN" | tee oracle.log
 qa_in_browser "$RUN/forward-add/jbrowse/mixed.jbrowse" "$RUN/browser" --stranded | tee browser.log
+qa_in_browser "$RUN/scaled-forward-add-add/jbrowse/mixed.jbrowse" "$RUN/browser-scaled" --scaled | tee browser-scaled.log
 qa_check_source "$RUN"
 printf 'PASS %s\n' "$(date -Iseconds)" > RESULTS.txt
 echo "Artifacts: $RUN"
