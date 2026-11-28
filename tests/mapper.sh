@@ -38,6 +38,35 @@ for route in minimap2/align bwamem2/mem; do
     echo "ok   guard $route: $GUARD"
 done
 
+# Run the rendered post-sort guard itself on the exact flag-16 record for both paired layouts.
+check_mixed_layout() {
+    local aligner=$1 trace=$2 route stage image hash layout dest
+    if [[ "$aligner" == minimap2 ]]; then
+        route=minimap2/align; stage=MINIMAP2_ALIGN
+    else
+        route=bwamem2/mem; stage=BWAMEM2_MEM
+    fi
+    image=$(sed -n "s/^ *container '\([^']*\)'.*/\1/p" "$REPO/modules/local/$route/main.nf")
+    for layout in paired interleaved; do
+        dest="$RUN/guard/$aligner-$layout"
+        mkdir "$dest"
+        hash=$(awk -F'\t' -v suffix=":$stage (plasmid.$layout)" 'index($4, suffix) {print $2}' "$trace")
+        [[ -n "$hash" ]]
+        sed -n '/^unpaired=/,+1p' "$RUN"/work/"$hash"*/.command.sh > "$dest/check.sh"
+        [[ $(wc -l < "$dest/check.sh") == 2 ]]
+        if qa_in_image "$image" "$REPO" "$RUN" bash -euc '
+            cd "$1"
+            awk "/^@/ || \$1 == \"singleR\"" "$2" > invalid.sam
+            samtools view -b -o "$3.bam" invalid.sam
+            bash -e check.sh
+        ' _ "$dest" "$REPO/tests/lib/strand-fixtures/single.sam" "$layout" > "$dest/check.log" 2>&1; then
+            echo "FAIL $aligner $layout: guard accepted flag 16" >&2
+            return 1
+        fi
+        grep -qF "did not pair 1 records of $layout.bam" "$dest/check.log"
+    done
+}
+
 run_case() {  # run_case NAME [nextflow args] -> pipeline run, SAM text of every full BAM, then the checks
     local name=$1 bam track
     shift
@@ -54,6 +83,7 @@ run_case() {  # run_case NAME [nextflow args] -> pipeline run, SAM text of every
             samtools view -c '$bam' plasmid:1-200 > '$RUN/sam/$name/$track.region_count'"
     done
     qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_mapper.py" "$RUN" "$name" | tee "$RUN/check_$name.log"
+    check_mixed_layout "$name" "$RUN/$name/pipeline_info/execution_trace_$name.txt"
     qa_in_browser "$RUN/$name/jbrowse/plasmid.jbrowse" "$RUN/browser/$name" | tee -a "$RUN/browser.log"
 }
 
