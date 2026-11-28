@@ -17,7 +17,9 @@ process JBROWSE_BUNDLE {
           path(flagstats, stageAs: 'inputs/alignments/*'),
           path(levels,    stageAs: 'inputs/levels/*'),
           path(displays,  stageAs: 'inputs/display/*'),        // [] when no level was built
-          path(bigwigs,   stageAs: 'inputs/coverage/*'),
+          path(raw,       stageAs: 'inputs/coverage/*'),
+          path(plus,      stageAs: 'inputs/coverage/plus/*'),
+          path(minus,     stageAs: 'inputs/coverage/minus/*'),
           path(versions,  stageAs: 'inputs/versions/v*.yml')
     path(assets, stageAs: 'inputs/jbrowse_assets')
 

@@ -126,5 +126,58 @@ def main(repo, run):
             print(f"ok {library} {track}: {method}, signed depths and total")
 
 
+def published(run):
+    from check_rerun import SEAM_PREFIX, SIGNED, read_trace
+
+    names = ("none-off", "forward-off", "forward-add", "reverse-add", "reverse-replace", "reverse-off",
+             "bwa-forward-add")
+    for name in names:
+        path = run / name / "pipeline_info" / f"execution_trace_{name}.txt"
+        tasks = {}
+        for qualified, tag, status, _ in read_trace(path):
+            if qualified.startswith(SEAM_PREFIX):
+                key = qualified.removeprefix(SEAM_PREFIX), tag
+                assert key not in tasks, (name, key)
+                tasks[key] = status
+        expected = {}
+        if not name.endswith("-off"):
+            for tag in SIGNED:
+                expected["MOSDEPTH_STRAND_PASSES", tag] = "CACHED" if name.startswith("reverse-") else "COMPLETED"
+                expected["MERGE_STRAND_DEPTH", tag] = "CACHED" if name == "reverse-replace" else "COMPLETED"
+        assert tasks == expected, (name, tasks, expected)
+        if not expected:
+            continue
+        out = run / name
+        bundle = out / "jbrowse/mixed.jbrowse"
+        fai = bundle / "reference/assembly.fasta.fai"
+        depth = run / "readback" / name
+        library = "reverse" if name.startswith("reverse-") else "forward"
+        for tag in sorted(SIGNED):
+            track = tag.removeprefix("mixed.")
+            total = out / "intermediates/display/mixed" / f"{track}.per-base.bed.gz"
+            p, n = compare(fai, total, depth / f"{track}.plus.bg", depth / f"{track}.minus.bg",
+                           depth / "oracle" / track, library)
+            assert p["plasmid"][429] > 0 and n["plasmid"][429] < 0, (name, track, "plasmid:430")
+            for sign in ("plus", "minus"):
+                actual = (depth / f"{track}.{sign}.intermediate.bg").read_text()
+                assert actual == (depth / f"{track}.{sign}.bg").read_text(), (name, track, sign)
+            print(f"ok {name}/{track}: published signs, split-BAM oracle and original mosdepth total")
+
+    lengths = {fields[0]: int(fields[1]) for fields in map(str.split, fai.read_text().splitlines())}
+    for tag in sorted(SIGNED):
+        track = tag.removeprefix("mixed.")
+        for first, second in (("plus", "minus"), ("minus", "plus")):
+            before = values(run / f"readback/forward-add/{track}.{first}.intermediate.bg", lengths)
+            after = values(run / f"readback/reverse-add/{track}.{second}.intermediate.bg", lengths)
+            assert after == {contig: [-value for value in row] for contig, row in before.items()}, (track, first)
+        plus = values(run / f"readback/forward-add/{track}.plus.intermediate.bg", lengths)
+        minus = values(run / f"readback/forward-add/{track}.minus.intermediate.bg", lengths)
+        assert plus["plasmid"][429] != -minus["plasmid"][429], (track, "plasmid:430 must be asymmetric")
+    print("ok sense flip: published signed intermediates were overwritten with exchanged magnitudes")
+
+
 if __name__ == "__main__":
-    main(*map(Path, sys.argv[1:]))
+    if sys.argv[1] == "--published":
+        published(Path(sys.argv[2]))
+    else:
+        main(*map(Path, sys.argv[1:]))

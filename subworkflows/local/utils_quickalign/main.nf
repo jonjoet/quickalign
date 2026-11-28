@@ -102,6 +102,10 @@ def strandedCoveragePolicy() {
     return [strandedness: direction, stranded_coverage: mode]
 }
 
+def strandEligible(meta, policy) {
+    return meta.technology == 'illumina' && policy.stranded_coverage != 'off'
+}
+
 // The validated --illumina_aligner: 'minimap2' or 'bwa-mem2'. Routing and bundle provenance only, never meta.
 def illuminaAligner() {
     return params.illumina_aligner.toString()
@@ -344,7 +348,7 @@ def planRun() {
 def orderedTracks(List metas) {
     return metas.sort(false) { meta -> meta.order }.collect { meta ->
         [track_id: meta.track_id, label: meta.label, technology: meta.technology,
-         layout: meta.layout, read_names: meta.read_names, order: meta.order]
+         layout: meta.layout, read_names: meta.read_names, order: meta.order, strand_method: meta.strand_method]
     }
 }
 
