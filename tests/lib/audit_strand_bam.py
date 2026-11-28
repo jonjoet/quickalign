@@ -13,6 +13,7 @@ with gzip.open(sys.argv[1], "rb") as stream:
         flag = int(flag)
         if mate_contig not in (b"=", contig):
             continue
+        candidates.setdefault(contig, 0)
         start, mate = int(pos), int(mate_pos)
         if start > mate:
             continue
@@ -27,8 +28,11 @@ with gzip.open(sys.argv[1], "rb") as stream:
             overlaps += 1
         # In X2 and Y2, the R2 of a forward R1 passes alone. A and B reject proper pairs.
         if flag & 2 and flag & 128 and not flag & 32:
-            candidates[contig.decode()] += 1
+            candidates[contig] += 1
 print(f"co-mapped same-reference primary pairs: {pairs}; overlaps: {overlaps}; fraction: {overlaps / pairs:.6f}")
 for contig, count in sorted(candidates.items()):
-    print(f"retained candidates {contig}: U=0 X2={count} Y2={count} A=0 B=0")
+    print(f"retained candidates {contig.decode()}: U=0 X2={count} Y2={count} A=0 B=0")
+if candidates:
+    largest = max(candidates, key=candidates.get)
+    print(f"contig with maximum retention: {largest.decode()}")
 print(f"maximum retained candidates: {max(candidates.values(), default=0)}")
