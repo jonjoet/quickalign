@@ -50,9 +50,17 @@ qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/lib/make_strand_singletons.py" p
 printf 'mapped\nsingletons\n' > panel/align.tsv
 qa_strand_align "$RUN/panel"
 qa_in_image "$QA_SAMTOOLS_IMAGE" "$REPO" "$RUN" samtools view -F 4 panel/singletons.bam > panel/singletons.sam
-for library in forward reverse; do
-    qa_strand_depth_run "$RUN/panel" "$library"
-done
+qa_strand_depth_run "$RUN/panel" forward
+# The writer must still choose the active ID when an earlier readable recipe comes first.
+mkdir readable-recipes
+cp "$REPO"/bin/{qa_strand_depth,qa_common}.py readable-recipes/
+qa_in_utils "$REPO" "$RUN" python3 -c '
+import json, sys
+from pathlib import Path
+methods = json.loads(Path(sys.argv[1]).read_text())
+print(json.dumps({"legacy-paired": methods["mosdepth-subtraction-v1"], **methods}))
+' "$REPO/bin/qa_strand_methods.json" > readable-recipes/qa_strand_methods.json
+qa_strand_depth_run "$RUN/panel" reverse "$RUN/readable-recipes/qa_strand_methods.json"
 while IFS=$'\t' read -r id layout; do
     qa_strand_oracle "$RUN/panel/$id.bam" "$layout" "$RUN/oracle/$id"
 done < panel/layouts.tsv

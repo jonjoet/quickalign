@@ -10,5 +10,7 @@ workflow {
             [meta, [root.resolve('reads_R1.fastq.gz'), root.resolve('reads_R2.fastq.gz')], root.resolve('plasmid.fasta')]
         }
     )
-    MINIMAP2_ALIGN.out.bam.view { meta, bam, bai -> "BAM\t${meta.id}\t${bam}\t${bai}" }
+    MINIMAP2_ALIGN.out.bam
+        .map { meta, bam, bai -> "${meta.id}\t${bam}\t${bai}" }
+        .collectFile(name: 'bams.tsv', storeDir: params.outdir, newLine: true)
 }

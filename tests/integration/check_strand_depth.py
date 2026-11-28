@@ -66,7 +66,8 @@ def commands(path):
 
 
 def main(repo, run):
-    methods = json.loads((repo / "bin/qa_strand_methods.json").read_text())
+    method_ids = {"single": "mosdepth-orientation-v1", "paired": "mosdepth-subtraction-v1",
+                  "interleaved": "mosdepth-subtraction-v1"}
     layouts = dict(row.split() for row in (run / "panel/layouts.tsv").read_text().splitlines())
     mapped = {fields[0]: (int(fields[1]), int(fields[3]), fields[5])
               for fields in map(str.split, (run / "panel/singletons.sam").read_text().splitlines())}
@@ -75,8 +76,12 @@ def main(repo, run):
         assert mapped[name] == (flag, start, "100M"), mapped[name]
     for library in ("forward", "reverse"):
         tasks = workdirs(run, library)
+        methods_path = (repo / "bin" if library == "forward" else run / "readable-recipes") / "qa_strand_methods.json"
+        methods = json.loads(methods_path.read_text())
+        if library == "reverse":
+            assert next(iter(methods)) == "legacy-paired" and "paired" in methods["legacy-paired"]["layouts"]
         for track, layout in layouts.items():
-            method, = [key for key, recipe in methods.items() if layout in recipe["layouts"]]
+            method = method_ids[layout]
             recipe = methods[method]
             total = tasks["MOSDEPTH", track]
             scan = tasks["MOSDEPTH_STRAND_PASSES", track]
