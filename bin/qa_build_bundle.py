@@ -18,6 +18,7 @@ from qa_bundle import (
     validate_bundle, write_readmes,
 )
 from qa_common import ValidationError, run_cli
+from qa_scale_coverage import qualifying_reads
 from qa_versions import merge_versions, tool_versions
 
 REFERENCE_COPIES = ("reference/assembly.fasta", "reference/assembly.fasta.fai")
@@ -91,8 +92,10 @@ def build(inputs: dict, staged: Path, outdir: Path) -> dict:
         for level in track.built:
             for name in level.files:
                 _copy(staged / "display" / PurePosixPath(name).name, outdir / name)
-        mapped, total = parse_flagstat((outdir / track.full_files[2]).read_text(encoding="utf-8"))
-        final.append(replace(track, mapped=mapped, total=total))
+        report = (outdir / track.full_files[2]).read_text(encoding="utf-8")
+        mapped, total = parse_flagstat(report)
+        n = qualifying_reads(report, track.track_id) if inputs["run"]["scaled_coverage"] != "off" else None
+        final.append(replace(track, mapped=mapped, total=total, n=n))
     final_tracks = tuple(final)
 
     _write_json(outdir / "config.json", config)

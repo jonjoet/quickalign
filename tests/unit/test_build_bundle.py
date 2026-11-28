@@ -24,12 +24,12 @@ TRACKS = [
     {"track_id": "long-reads-ont", "label": "Long reads, ONT", "technology": "nanopore", "layout": "single",
      "read_names": ["ont.fq"], "order": 1, "strand_method": ""},
 ]
-FLAGSTAT = ("4 + 0 in total (QC-passed reads + QC-failed reads)\n"
-            "3 + 0 primary mapped (75.00% : N/A)\n3 + 0 mapped (75.00% : N/A)\n")
+FLAGSTAT = ("4 + 0 in total (QC-passed reads + QC-failed reads)\n0 + 0 primary duplicates\n"
+            "2 + 0 primary mapped (66.67% : N/A)\n3 + 0 mapped (75.00% : N/A)\n")
 RUN = {"engine": "nextflow", "pipeline_version": "0.4.0", "nextflow_version": "26.04.6",
        "sort_memory_per_worker": "256M", "illumina_aligner": "minimap2", "display_targets": [1000, 5000],
        "display_ceiling": 2_500_000, "display_seed": 42, "skip_display_tracks": False,
-       "strandedness": "none", "stranded_coverage": "off"}
+       "strandedness": "none", "stranded_coverage": "off", "scaled_coverage": "off"}
 INPUTS = {
     "prefix": "sample_refA",
     "reference": {"id": "refA", "display_name": "ref original.fa", "order": 0},
@@ -102,11 +102,13 @@ def stage(tmp_path: Path, inputs=INPUTS, densest=DENSEST, symlinks=False) -> Pat
         for suffix, text in ((".bam", "bam"), (".bam.bai", "bai"), (".flagstat.txt", FLAGSTAT)):
             files[f"alignments/{track_id}{suffix}"] = text
         mode = run["stranded_coverage"]
-        if mode != "replace" or item["technology"] == "nanopore":
-            files[f"coverage/{track_id}.bw"] = "raw bigwig"
-        if mode != "off" and item["technology"] == "illumina":
-            for sign in ("plus", "minus"):
-                files[f"coverage/{sign}/{track_id}.bw"] = f"{sign} bigwig"
+        scale = run["scaled_coverage"]
+        for directory in ([""] if scale == "off" else ["scaled/"] if scale == "replace" else ["", "scaled/"]):
+            if mode != "replace" or item["technology"] == "nanopore":
+                files[f"coverage/{directory}{track_id}.bw"] = "raw bigwig"
+            if mode != "off" and item["technology"] == "illumina":
+                for sign in ("plus", "minus"):
+                    files[f"coverage/{directory}{sign}/{track_id}.bw"] = f"{sign} bigwig"
         for level in parsed[track_id]:
             if level.status == "built":
                 files[f"display/{track_id}.{level.tag}.bam"] = "display bam"
@@ -573,11 +575,11 @@ def test_validator_rejects_duplicate_json_fields(tmp_path, name):
         validate_bundle(out)
 
 
-def coverage_inputs(mode, tech="mixed", *, method="mosdepth-subtraction-v1"):
+def coverage_inputs(mode, tech="mixed", *, method="mosdepth-subtraction-v1", scale="off"):
     illumina = {**TRACKS[0], "strand_method": method if mode != "off" else ""}
     tracks = {"illumina": [illumina], "nanopore": [TRACKS[1]], "mixed": [illumina, TRACKS[1]]}[tech]
     return {**INPUTS, "annotation": None, "tracks": tracks,
-            "run": {**RUN, "stranded_coverage": mode, "strandedness": "reverse"}}
+            "run": {**RUN, "stranded_coverage": mode, "strandedness": "reverse", "scaled_coverage": scale}}
 
 
 @pytest.mark.parametrize("mode", ["off", "add", "replace"])
@@ -686,3 +688,126 @@ def test_bundle_reads_two_methods_for_the_same_layout(tmp_path, monkeypatch):
     for method in (legacy, active):
         out, _ = build(tmp_path / method, coverage_inputs("add", method=method))
         assert validate_bundle(out)["read_groups"][0]["coverage"]["stranded"]["strand_method"] == method
+
+
+FORM_KEYS = {
+    "U": ("unstranded", "coverage", ("",)),
+    "S": ("stranded", "coverage-stranded", ("plus/", "minus/")),
+    "u": ("unstranded_scaled", "coverage-scaled", ("scaled/",)),
+    "s": ("stranded_scaled", "coverage-stranded-scaled", ("scaled/plus/", "scaled/minus/")),
+}
+SCALED_PRECISION = (
+    "Each stored score is depth x 10^6 / N, rounded to binary64 and then to the binary32 BigWig stores. "
+    "For N < 2^29 reads this is the binary32 nearest the exact quotient. Scaled plus, minus and unstranded "
+    "scores are rounded independently, so plus + |minus| matches unstranded only to binary32 precision."
+)
+
+
+@pytest.mark.parametrize("mode,scale,illumina,ont", [
+    ("off", "off", "U", "U"),
+    ("off", "add", "Uu", "Uu"),
+    ("off", "replace", "u", "u"),
+    ("add", "off", "US", "U"),
+    ("add", "add", "USus", "Uu"),
+    ("add", "replace", "us", "u"),
+    ("replace", "off", "S", "U"),
+    ("replace", "add", "Ss", "Uu"),
+    ("replace", "replace", "s", "u"),
+])
+@pytest.mark.parametrize("tech", ["illumina", "mixed", "nanopore"])
+def test_scaled_coverage_matrix(tmp_path, mode, scale, illumina, ont, tech):
+    out, _ = build(tmp_path / "matrix", coverage_inputs(mode, tech, scale=scale))
+    baseline, _ = build(tmp_path / "raw", coverage_inputs(mode, tech))
+    raw_config = {t["trackId"]: t for t in config_of(baseline)["tracks"]}
+    manifest = validate_bundle(out)
+    config = config_of(out)
+    tracks = {t["trackId"]: t for t in config["tracks"]}
+    expected = {FORM_KEYS[f][0]: "overlay:" + FORM_KEYS[f][1] for f in (ont if tech == "nanopore" else illumina)}
+    assert manifest["coverage_overlay_track_ids"] == expected
+    assert config["defaultSession"]["views"][0]["init"]["tracks"][1] == next(iter(expected.values()))
+    files = set()
+    for group in manifest["read_groups"]:
+        track_id = group["track_id"]
+        forms = ont if group["technology"] == "nanopore" else illumina
+        assert set(group["coverage"]) == {FORM_KEYS[f][0] for f in forms}
+        assert group["counts"] == {"mapped": 3, "total": 4}
+        if scale == "off":
+            assert "coverage_scaling" not in group
+        else:
+            info = group["coverage_scaling"]
+            assert info["n"] == 2 and info["factor"] == 500_000
+            assert info["unit"] == "depth per million mapped reads"
+            assert "3844" in info["method"] and "1796" in info["method"]
+            assert "This scaling does not correct for rRNA or other composition effects." in info["method"]
+        for form in forms:
+            key, suffix, dirs = FORM_KEYS[form]
+            record = group["coverage"][key]
+            paths = [f"coverage/{directory}{track_id}.bw" for directory in dirs]
+            files.update(paths)
+            assert record["track_id"] == f"{track_id}:{suffix}"
+            assert record["tool"] == "mosdepth" and record["flag_filter"] == 1796
+            assert "Eligible supplementary records count individually" in record["semantics"]
+            assert ([record["plus_file"], record["minus_file"]] if len(dirs) == 2 else [record["file"]]) == paths
+            track = tracks[record["track_id"]]
+            if form.islower():
+                assert "depth per million mapped reads" in track["name"]
+                assert SCALED_PRECISION in record["semantics"]
+                if form == "u":
+                    assert track["type"] == "QuantitativeTrack"
+            else:
+                assert track == raw_config[track["trackId"]]
+    assert files == {p.relative_to(out).as_posix() for p in (out / "coverage").rglob("*.bw")}
+    for form, track_id in expected.items():
+        if form.endswith("_scaled"):
+            assert "depth per million mapped reads" in tracks[track_id]["name"]
+        else:
+            assert tracks[track_id] == raw_config[track_id]
+    if "stranded_scaled" in expected and tech == "mixed":
+        sources = tracks[expected["stranded_scaled"]]["adapter"]["subadapters"]
+        assert [source["bigWigLocation"]["uri"] for source in sources] == [
+            "coverage/scaled/plus/reads-one.bw", "coverage/scaled/minus/reads-one.bw",
+            "coverage/scaled/long-reads-ont.bw",
+        ]
+        assert sources[-1]["name"] == "Long reads, ONT (single) (unstranded)"
+    readme = (out / "README.txt").read_text()
+    assert readme.count(SCALED_PRECISION) == int(scale != "off")
+    assert readme.count("Integer depths above 2^24") == int(scale != "replace")
+    if scale == "off":
+        assert config == config_of(baseline)
+
+
+@pytest.mark.parametrize("scale,change,match", [
+    ("off", lambda m, g: m["run"].pop("scaled_coverage"), "run.scaled_coverage"),
+    ("off", lambda m, g: m["run"].update(scaled_coverage=True), "run.scaled_coverage"),
+    ("off", lambda m, g: g.update(coverage_scaling={"n": 2}), "inconsistent"),
+    ("replace", lambda m, g: g.pop("coverage_scaling"), "coverage_scaling"),
+    ("replace", lambda m, g: g["coverage_scaling"].update(n=2.0), "coverage_scaling"),
+    ("replace", lambda m, g: g["coverage_scaling"].update(factor=500_001), "coverage_scaling"),
+    ("replace", lambda m, g: g["coverage_scaling"].update(n=4, factor=250_000), "coverage_scaling"),
+    ("replace", lambda m, g: g["coverage"]["stranded_scaled"].update(strand_recipe={}), "inconsistent"),
+    ("replace", lambda m, g: g["coverage"]["stranded_scaled"].update(plus_file="coverage/plus/reads-one.bw"),
+     "inconsistent"),
+])
+def test_scaled_manifest_tampering(tmp_path, scale, change, match):
+    out, _ = build(tmp_path, coverage_inputs("add", scale=scale))
+    edit_json(out / "manifest.json", lambda m: change(m, m["read_groups"][0]))
+    with pytest.raises(ValidationError, match=match):
+        validate_bundle(out)
+
+
+@pytest.mark.parametrize("scale", ["off", "replace"])
+def test_bundle_denominator_zero_or_unused(tmp_path, scale):
+    inputs = coverage_inputs("off", scale=scale)
+    staged = stage(tmp_path, inputs)
+    report = staged / "alignments/reads-one.flagstat.txt"
+    report.write_text(FLAGSTAT.replace("2 + 0 primary mapped", "0 + 0 primary mapped")
+                      if scale == "replace" else FLAGSTAT.replace("0 + 0 primary duplicates\n", ""))
+    out = tmp_path / "out.jbrowse"
+    qa_build_bundle.build(inputs, staged, out)
+    group = validate_bundle(out)["read_groups"][0]
+    assert group["counts"] == {"mapped": 3, "total": 4}
+    if scale == "replace":
+        assert group["coverage_scaling"]["n"] == 0
+        assert group["coverage_scaling"]["factor"] is None
+    else:
+        assert "coverage_scaling" not in group
