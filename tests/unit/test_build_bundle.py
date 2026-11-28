@@ -715,11 +715,34 @@ FORM_KEYS = {
     "u": ("unstranded_scaled", "coverage-scaled", ("scaled/",)),
     "s": ("stranded_scaled", "coverage-stranded-scaled", ("scaled/plus/", "scaled/minus/")),
 }
+COUNTING_SEMANTICS = (
+    "mosdepth CIGAR-aligned bases from the full BAM, excluding unmapped, secondary, QC-fail and duplicate "
+    "records (flag 1796). Eligible supplementary records count individually. The pinned version corrects "
+    "overlaps between eligible primary proper mates on the same contig, with a known undercount beyond the "
+    "shorter mate in contained pairs. Nonproper mate overlaps count twice. A deletion contributes zero bases "
+    "from that read, and the other mate can still cover it."
+)
+RAW_PRECISION = "BigWig stores binary32 scores. Integer depths above 2^24 (16,777,216) can round."
+STRAND_INTEGER_SUM = "The counting seam always preserves plus + |minus| = unstranded exactly in integers."
+RAW_STRAND_SUM = "In published raw BigWigs the equality is exact at loci with unstranded depth at most 2^24."
 SCALED_PRECISION = (
     "Each stored score is depth x 10^6 / N, rounded to binary64 and then to the binary32 BigWig stores. "
     "For N < 2^29 reads this is the binary32 nearest the exact quotient. Scaled plus, minus and unstranded "
     "scores are rounded independently, so plus + |minus| matches unstranded only to binary32 precision."
 )
+SCALING_METHOD = (
+    "N counts primary mapped QC-passing nonduplicate read records in this reference's BAM for this read group "
+    "(exclude flags 3844). A pair with both ends qualifying contributes two. Depth excludes flags 1796 and can "
+    "include supplementary alignments. One denominator serves the total and both signs. The factor is informational. "
+    "Zero qualifying records produce zero scaled depth. "
+    "This scaling does not correct for rRNA or other composition effects."
+)
+FORM_SEMANTICS = {
+    "U": (COUNTING_SEMANTICS, RAW_PRECISION),
+    "S": (COUNTING_SEMANTICS, RAW_PRECISION, STRAND_INTEGER_SUM, RAW_STRAND_SUM),
+    "u": (COUNTING_SEMANTICS, SCALED_PRECISION),
+    "s": (COUNTING_SEMANTICS, STRAND_INTEGER_SUM, SCALED_PRECISION),
+}
 
 
 @pytest.mark.parametrize("mode,scale,illumina,ont", [
@@ -765,12 +788,11 @@ def test_scaled_coverage_matrix(tmp_path, mode, scale, illumina, ont, tech):
             files.update(paths)
             assert record["track_id"] == f"{track_id}:{suffix}"
             assert record["tool"] == "mosdepth" and record["flag_filter"] == 1796
-            assert "Eligible supplementary records count individually" in record["semantics"]
+            assert record["semantics"] == " ".join(FORM_SEMANTICS[form])
             assert ([record["plus_file"], record["minus_file"]] if len(dirs) == 2 else [record["file"]]) == paths
             track = tracks[record["track_id"]]
             if form.islower():
                 assert "depth per million mapped reads" in track["name"]
-                assert SCALED_PRECISION in record["semantics"]
                 if form == "u":
                     assert track["type"] == "QuantitativeTrack"
             else:
@@ -788,11 +810,27 @@ def test_scaled_coverage_matrix(tmp_path, mode, scale, illumina, ont, tech):
             "coverage/scaled/long-reads-ont.bw",
         ]
         assert sources[-1]["name"] == "Long reads, ONT (single) (unstranded)"
-    readme = (out / "README.txt").read_text()
-    assert readme.count(SCALED_PRECISION) == int(scale != "off")
-    assert readme.count("Integer depths above 2^24") == int(scale != "replace")
     if scale == "off":
         assert config == config_of(baseline)
+
+
+@pytest.mark.parametrize("mode,scale,raw,stranded", [
+    ("off", "off", True, False),
+    ("add", "off", True, True),
+    ("off", "add", True, False),
+    ("add", "add", True, True),
+    ("add", "replace", False, True),
+])
+def test_coverage_readme_statements(tmp_path, mode, scale, raw, stranded):
+    out, _ = build(tmp_path, coverage_inputs(mode, scale=scale))
+    readme = (out / "README.txt").read_text()
+    assert readme.count(COUNTING_SEMANTICS) == 1
+    assert readme.count(STRAND_INTEGER_SUM) == int(stranded)
+    assert readme.count(RAW_STRAND_SUM) == int(raw and stranded)
+    assert "In published BigWigs the equality is exact" not in readme
+    assert readme.count(f"Raw precision. {RAW_PRECISION}") == int(raw)
+    assert readme.count(f"Scaled precision. {SCALED_PRECISION}") == int(scale != "off")
+    assert readme.count(SCALING_METHOD) == int(scale != "off")
 
 
 @pytest.mark.parametrize("scale,change,match", [

@@ -81,8 +81,11 @@ fail-closed FASTQ and mate-pairing check, including consecutive pairs that share
 records, config and manifest shape, the aligner presets, the default-track and too-dense naming rules, bundles
 built with `--skip_display_tracks` (no display files, the default-view rule, the README), unsafe or incomplete
 bundle inputs, and validator tamper detection, including a `run` record that contradicts the presets or the
-display policy and duplicate JSON fields (`test_build_bundle.py`), ZIP and
-mapping summary
+display policy and duplicate JSON fields (`test_build_bundle.py`). Bundle tests also cover 256- and
+416-group cohorts, the 16 MiB manifest bound, numeric factor spellings, flagstat rederivation,
+and the raw and scaled precision statements in the manifest and generated README. Scaler tests
+cover the terminal BGZF marker, newline-terminated depth rows and plain gzip signed inputs
+(`test_scale_coverage.py`). Other checks cover ZIP and mapping summary
 (`test_zip_and_summary.py`), versions merging (`test_versions.py`), the committed fixture (`test_fixtures.py`), and
 that the utility image is Python 3.12.12 with no bioinformatics tools (`test_image.py`).
 **Artifacts:** `<stamp>-unit-<pid>/` with `RUN.txt`, `pytest.log` and `pytest/` (pytest's `--basetemp` trees).

@@ -399,8 +399,8 @@ and `replace` opens the stranded overlay when available. Nanopore-only bundles o
 The paired method (`mosdepth-subtraction-v1`) makes four serial scans of the original BAM in addition
 to unstranded depth. The single-end method (`mosdepth-orientation-v1`) uses two additional scans.
 At the counting seam, `plus + |minus| = unstranded` always holds in integers. BigWig stores binary32
-scores. The equality holds exactly in published BigWigs at loci with unstranded depth at most
-2^24 (16,777,216). Scores above that threshold can round, including in raw-only tracks.
+scores. The equality holds exactly in published raw BigWigs at loci with unstranded depth at most
+2^24 (16,777,216). Raw depths above that threshold can round.
 The manifest records the method, masks,
 arithmetic and selected library. An overlapping read 2 that sorts first or ties its mate can remain
 in a component's mate table until the end of its contig.

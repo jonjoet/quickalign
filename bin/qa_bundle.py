@@ -47,7 +47,7 @@ BIGWIG_PRECISION = "BigWig stores binary32 scores. Integer depths above 2^24 (16
 STRAND_INTEGER_EQUALITY = "The counting seam always preserves plus + |minus| = unstranded exactly in integers."
 STRANDED_DEPTH_EQUALITY = (
     f"{STRAND_INTEGER_EQUALITY} "
-    "In published BigWigs the equality is exact at loci with unstranded depth at most 2^24."
+    "In published raw BigWigs the equality is exact at loci with unstranded depth at most 2^24."
 )
 SCALED_PRECISION = (
     "Each stored score is depth x 10^6 / N, rounded to binary64 and then to the binary32 BigWig stores. "
