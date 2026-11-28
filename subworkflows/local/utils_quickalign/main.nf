@@ -52,6 +52,7 @@ def validateParams() {
     if (!(params.display_seed.toString() ==~ /^[0-9]{1,9}$/)) {
         error("ERROR: --display_seed must be a non-negative integer")
     }
+    strandedCoveragePolicy()
     def targets = displayTargets()
     if (!targets || targets.any { target -> !(target ==~ /^[1-9][0-9]{0,11}$/) }) {
         error("ERROR: --display_targets must be one or more positive integers, comma-separated (e.g. 1000000 or 500000,1000000)")
@@ -82,6 +83,23 @@ def displayPolicy() {
         seed   : params.display_seed.toString() as Long,
         skip_display_tracks: params.skip_display_tracks.toString() == 'true',
     ]
+}
+
+def coverageEnum(value, String name, List allowed) {
+    if (!(value instanceof CharSequence) || !(value.toString() in allowed)) {
+        def yamlHint = value instanceof Boolean ? " (quote YAML enum values, for example '${allowed[0]}')" : ''
+        error("ERROR: --${name} must be ${allowed.join(', ')}${yamlHint}")
+    }
+    return value.toString()
+}
+
+def strandedCoveragePolicy() {
+    def direction = coverageEnum(params.strandedness, 'strandedness', ['none', 'forward', 'reverse'])
+    def mode = coverageEnum(params.stranded_coverage, 'stranded_coverage', ['off', 'add', 'replace'])
+    if (direction == 'none' && mode != 'off') {
+        error("ERROR: --stranded_coverage add or replace requires --strandedness forward or reverse")
+    }
+    return [strandedness: direction, stranded_coverage: mode]
 }
 
 // The validated --illumina_aligner: 'minimap2' or 'bwa-mem2'. Routing and bundle provenance only, never meta.

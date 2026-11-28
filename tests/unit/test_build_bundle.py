@@ -9,7 +9,7 @@ import pytest
 
 import qa_build_bundle
 import qa_bundle_config
-from qa_bundle import (ANNOTATION_TRACK_ID, OVERLAY_TRACK_ID, config_from_inputs, levels_from_dir, load_levels,
+from qa_bundle import (ANNOTATION_TRACK_ID, OVERLAY_TRACK_ID, STRANDED_OVERLAY_TRACK_ID, STRAND_METHODS, config_from_inputs, levels_from_dir, load_levels,
                        parse_level, validate_bundle)
 from qa_common import RESERVED_TRACK_IDS, ValidationError, level_tag
 
@@ -19,15 +19,16 @@ RESOLVERS = ("resolve-local.sh", "resolve-local.ps1", "resolve-local.cmd")
 CONTIGS = {"ctg": 4}
 TRACKS = [
     {"track_id": "reads-one", "label": "reads one", "technology": "illumina", "layout": "paired",
-     "read_names": ["R 1.fastq.gz", "R 2.fastq.gz"], "order": 0},
+     "read_names": ["R 1.fastq.gz", "R 2.fastq.gz"], "order": 0, "strand_method": ""},
     {"track_id": "long-reads-ont", "label": "Long reads, ONT", "technology": "nanopore", "layout": "single",
-     "read_names": ["ont.fq"], "order": 1},
+     "read_names": ["ont.fq"], "order": 1, "strand_method": ""},
 ]
 FLAGSTAT = ("4 + 0 in total (QC-passed reads + QC-failed reads)\n"
             "3 + 0 primary mapped (75.00% : N/A)\n3 + 0 mapped (75.00% : N/A)\n")
 RUN = {"engine": "nextflow", "pipeline_version": "0.4.0", "nextflow_version": "26.04.6",
        "sort_memory_per_worker": "256M", "illumina_aligner": "minimap2", "display_targets": [1000, 5000],
-       "display_ceiling": 2_500_000, "display_seed": 42, "skip_display_tracks": False}
+       "display_ceiling": 2_500_000, "display_seed": 42, "skip_display_tracks": False,
+       "strandedness": "none", "stranded_coverage": "off"}
 INPUTS = {
     "prefix": "sample_refA",
     "reference": {"id": "refA", "display_name": "ref original.fa", "order": 0},
@@ -95,10 +96,16 @@ def stage(tmp_path: Path, inputs=INPUTS, densest=DENSEST, symlinks=False) -> Pat
         files["versions/v3.yml"] = '"Q:JBROWSE_TEXT_INDEX":\n    jbrowse: 4.3.0\n'
         config = {**config, "aggregateTextSearchAdapters": [TRIX_ADAPTER]}
     files["config.json"] = json.dumps(config)
-    for track_id in ids:
+    for item in inputs["tracks"]:
+        track_id = item["track_id"]
         for suffix, text in ((".bam", "bam"), (".bam.bai", "bai"), (".flagstat.txt", FLAGSTAT)):
             files[f"alignments/{track_id}{suffix}"] = text
-        files[f"coverage/{track_id}.bw"] = "bigwig"
+        mode = run["stranded_coverage"]
+        if mode != "replace" or item["technology"] == "nanopore":
+            files[f"coverage/{track_id}.bw"] = "raw bigwig"
+        if mode != "off" and item["technology"] == "illumina":
+            for sign in ("plus", "minus"):
+                files[f"coverage/{sign}/{track_id}.bw"] = f"{sign} bigwig"
         for level in parsed[track_id]:
             if level.status == "built":
                 files[f"display/{track_id}.{level.tag}.bam"] = "display bam"
@@ -193,10 +200,10 @@ def test_config_cli_writes_the_expected_portable_config(tmp_path):
     assert json.loads((tmp_path / "config.json").read_text()) == expected
 
 
-def test_builds_a_valid_schema_3_bundle(tmp_path):
+def test_builds_a_valid_schema_5_bundle(tmp_path):
     out, counts = build(tmp_path)
     manifest = validate_bundle(out)
-    assert manifest["schema_version"] == 3
+    assert manifest["schema_version"] == 5
     config = config_of(out)
     assert [track["trackId"] for track in config["tracks"]] == [
         ANNOTATION_TRACK_ID, OVERLAY_TRACK_ID,
@@ -270,7 +277,7 @@ def test_bwa_mem2_is_recorded_as_the_illumina_preset(tmp_path):
 def test_skipped_bundle_has_full_bams_and_coverage_but_no_display_files(tmp_path):
     out, counts = build(tmp_path, SKIPPED)
     manifest = validate_bundle(out)
-    assert manifest["schema_version"] == 3
+    assert manifest["schema_version"] == 5
     assert manifest["display_policy"]["skip_display_tracks"] is True and manifest["run"]["skip_display_tracks"] is True
     assert manifest["display_policy"]["targets"] == [1000, 5000]
     for group in manifest["read_groups"]:
@@ -495,7 +502,8 @@ def test_annotation_and_trix_must_agree_with_inputs(tmp_path):
      "expected target / densest"),
     (lambda out: edit_json(out / "manifest.json", lambda m: m["read_groups"][0].update(default_track_id="reads-one")),
      "inconsistent"),
-    (lambda out: edit_json(out / "manifest.json", lambda m: m.update(schema_version=1)), "schema_version 3"),
+    (lambda out: edit_json(out / "manifest.json", lambda m: m.update(schema_version=3)), "schema_version 5"),
+    (lambda out: edit_json(out / "manifest.json", lambda m: m.update(schema_version=4)), "schema_version 5"),
     (lambda out: (out / "alignments" / "display" / "reads-one.1k.bam").unlink(), "Missing file"),
     (lambda out: (out / "coverage" / "reads-one.bw").write_text("longer bigwig"), "Size mismatch"),
     (lambda out: edit_tracked(out, "local.template.jbrowse", lambda c: c["tracks"].pop()), "Local template"),
@@ -561,3 +569,98 @@ def test_validator_rejects_duplicate_json_fields(tmp_path, name):
             size=len(data), sha256=hashlib.sha256(data).hexdigest()))
     with pytest.raises(ValidationError, match=f"{name} is not valid bounded UTF-8 JSON without duplicate fields"):
         validate_bundle(out)
+
+
+def coverage_inputs(mode, tech="mixed"):
+    method, = [id_ for id_, recipe in STRAND_METHODS.items() if "paired" in recipe["layouts"]]
+    illumina = {**TRACKS[0], "strand_method": method if mode != "off" else ""}
+    tracks = {"illumina": [illumina], "nanopore": [TRACKS[1]], "mixed": [illumina, TRACKS[1]]}[tech]
+    return {**INPUTS, "annotation": None, "tracks": tracks,
+            "run": {**RUN, "stranded_coverage": mode, "strandedness": "reverse"}}
+
+
+@pytest.mark.parametrize("mode", ["off", "add", "replace"])
+@pytest.mark.parametrize("tech", ["illumina", "nanopore", "mixed"])
+def test_selected_coverage_products(tmp_path, mode, tech):
+    inputs = coverage_inputs(mode, tech)
+    out, _ = build(tmp_path, inputs, symlinks=True)
+    manifest = validate_bundle(out)
+    signed = mode != "off" and tech != "nanopore"
+    raw_overlay = not signed or mode == "add"
+    expected = {}
+    if raw_overlay:
+        expected["unstranded"] = OVERLAY_TRACK_ID
+    if signed:
+        expected["stranded"] = STRANDED_OVERLAY_TRACK_ID
+    assert manifest["coverage_overlay_track_ids"] == expected
+    config = config_of(out)
+    visible = config["defaultSession"]["views"][0]["init"]["tracks"]
+    assert visible[1] == (OVERLAY_TRACK_ID if raw_overlay else STRANDED_OVERLAY_TRACK_ID)
+    tracks = {t["trackId"]: t for t in config["tracks"]}
+    assert [g["track_id"] for g in manifest["read_groups"]] == [i["track_id"] for i in inputs["tracks"]]
+    if signed:
+        strip = manifest["read_groups"][0]["coverage"]["stranded"]
+        method = inputs["tracks"][0]["strand_method"]
+        assert strip["strand_method"] == method
+        assert strip["strand_recipe"] == {**STRAND_METHODS[method], "selected_library": "reverse"}
+        assert out.joinpath(strip["plus_file"]).read_text() == "plus bigwig"
+        assert out.joinpath(strip["minus_file"]).read_text() == "minus bigwig"
+        overlay = tracks[STRANDED_OVERLAY_TRACK_ID]
+        sources = overlay["adapter"]["subadapters"]
+        assert [source["bigWigLocation"]["uri"] for source in sources] == (
+            ["coverage/plus/reads-one.bw", "coverage/minus/reads-one.bw"]
+            + (["coverage/long-reads-ont.bw"] if tech == "mixed" else []))
+        assert overlay["displays"][0]["scaleType"] == "linear"
+    if mode == "replace" and tech != "nanopore":
+        assert "unstranded" not in manifest["read_groups"][0]["coverage"]
+        assert not (out / "coverage/reads-one.bw").exists()
+
+
+@pytest.mark.parametrize("change,match", [
+    (lambda m: m["run"].update(strandedness="forward"), "inconsistent"),
+    (lambda m: m["run"].update(stranded_coverage="off"), "empty strand_method"),
+    (lambda m: m["read_groups"][0]["coverage"]["stranded"].update(strand_method=None), "valid strand_method"),
+    (lambda m: m["read_groups"][0]["coverage"]["stranded"].update(strand_method="unknown"), "valid strand_method"),
+    (lambda m: m["read_groups"][0]["coverage"]["stranded"].update(plus_file="coverage/reads-one.bw"), "inconsistent"),
+    (lambda m: m["read_groups"][0]["coverage"]["stranded"].pop("minus_file"), "inconsistent"),
+    (lambda m: m["read_groups"][0]["coverage"]["stranded"].update(strand_recipe={}), "inconsistent"),
+    (lambda m: m["coverage_overlay_track_ids"].pop("stranded"), "coverage_overlay_track_ids"),
+    (lambda m: m.update(files=[r for r in m["files"] if r["path"] != "coverage/minus/reads-one.bw"]), "missing"),
+])
+def test_stranded_manifest_tampering(tmp_path, change, match):
+    out, _ = build(tmp_path, coverage_inputs("add"))
+    edit_json(out / "manifest.json", change)
+    with pytest.raises(ValidationError, match=match):
+        validate_bundle(out)
+
+
+@pytest.mark.parametrize("change", [
+    lambda c: c["defaultSession"]["views"][0]["init"]["tracks"].__setitem__(1, STRANDED_OVERLAY_TRACK_ID),
+    lambda c: next(t for t in c["tracks"] if t["trackId"] == STRANDED_OVERLAY_TRACK_ID)["adapter"]["subadapters"].pop(),
+])
+def test_stranded_config_tampering(tmp_path, change):
+    out, _ = build(tmp_path, coverage_inputs("add"))
+    edit_tracked(out, "config.json", change)
+    with pytest.raises(ValidationError, match="config.json does not match"):
+        validate_bundle(out)
+
+
+def test_stale_signed_bigwig_and_nested_template_rejected(tmp_path):
+    out, _ = build(tmp_path, coverage_inputs("replace"))
+    stale = out / "coverage/reads-one.bw"
+    stale.write_text("stale")
+    with pytest.raises(ValidationError, match="Coverage product files"):
+        validate_bundle(out)
+    stale.unlink()
+    edit_tracked(out, "local.template.jbrowse", lambda c: c["tracks"][0]["adapter"]["subadapters"][0]
+                 ["bigWigLocation"].update(localPath="/outside/reads-one.bw"))
+    with pytest.raises(ValidationError, match="Local template"):
+        validate_bundle(out)
+
+
+@pytest.mark.parametrize("mode,method", [("off", None), ("off", "other"), ("add", ""), ("add", None)])
+def test_check_inputs_requires_method_or_exact_sentinel(mode, method):
+    inputs = coverage_inputs(mode)
+    inputs["tracks"][0] = {**inputs["tracks"][0], "strand_method": method}
+    with pytest.raises(ValidationError, match="strand_method"):
+        qa_build_bundle.check_inputs(inputs)

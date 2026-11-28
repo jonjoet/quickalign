@@ -19,6 +19,14 @@ fn --input "$FIX/reads-reduced.csv" --references "$FIX/references.csv" --sample_
    --outdir "$RUN/fresh" --out reduced.json > reduced.log 2>&1
 fn --input "$FIX/reads.csv" --references "$FIX/references.csv" --sample_name fixture --illumina_aligner bwa-mem2 \
    --outdir "$RUN/fresh" --out bwa.json > bwa.log 2>&1
+for mode in off add replace; do
+    for direction in forward reverse; do
+        printf "strandedness: '%s'\nstranded_coverage: '%s'\n" "$direction" "$mode" > coverage.yaml
+        fn --input "$FIX/reads.csv" --references "$FIX/references.csv" --sample_name fixture --shuffle true \
+           --outdir "$RUN/fresh" -params-file coverage.yaml --out "$direction-$mode.json" \
+           > "$direction-$mode.log" 2>&1
+    done
+done
 fn --input "$FIX/read-groups.tsv" --fasta "$FIX/refA.fasta" --gff "$FIX/refA.gff3" --out single.json > single.log 2>&1
 fn --input "$FIX/read-groups.tsv" --fasta "$FIX/refC.fasta" --out nogff.json > nogff.log 2>&1
 TAGS=1,40,999,1000,1500,500000,1000000,1100000,2500000,12300000,1250000,999999999999

@@ -42,6 +42,19 @@ expect_fail aligner_value   "ERROR: --illumina_aligner must be minimap2 or bwa-m
 expect_fail skip_value      "ERROR: --skip_display_tracks must be true or false" --input "$FIX/read-groups.tsv" "${REF[@]}" --skip_display_tracks yes
 printf 'skip_display_tracks: maybe\n' > "$RUN/bad-skip.yaml"
 expect_fail skip_yaml       "ERROR: --skip_display_tracks must be true or false" --input "$FIX/read-groups.tsv" "${REF[@]}" -params-file "$RUN/bad-skip.yaml"
+COVERAGE_INPUT=(--input "$FIX/read-groups.tsv" "${REF[@]}")
+expect_fail coverage_direction "requires --strandedness forward or reverse" "${COVERAGE_INPUT[@]}" --stranded_coverage add
+expect_fail coverage_bare "--stranded_coverage must be off, add, replace" "${COVERAGE_INPUT[@]}" --stranded_coverage
+expect_fail direction_bare "--strandedness must be none, forward, reverse" "${COVERAGE_INPUT[@]}" --strandedness
+expect_fail direction_invalid "--strandedness must be none, forward, reverse" "${COVERAGE_INPUT[@]}" --strandedness sense
+printf 'stranded_coverage: off\n' > "$RUN/bad-coverage.yaml"
+expect_fail coverage_yaml_boolean "quote YAML enum values, for example 'off'" "${COVERAGE_INPUT[@]}" -params-file "$RUN/bad-coverage.yaml"
+for item in 'numeric:1' 'list:["add"]' "empty:''"; do
+    kind=${item%%:*}
+    value=${item#*:}
+    printf 'stranded_coverage: %s\n' "$value" > "$RUN/bad-coverage.yaml"
+    expect_fail "coverage_yaml_$kind" "--stranded_coverage must be off, add, replace" "${COVERAGE_INPUT[@]}" -params-file "$RUN/bad-coverage.yaml"
+done
 # Skipping does not relax the display policy: the targets are still recorded, so they are still required.
 for skip in false true; do
     printf 'display_targets: []\nskip_display_tracks: %s\n' "$skip" > "$RUN/empty-targets-$skip.yaml"

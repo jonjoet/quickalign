@@ -8,7 +8,7 @@
  * stages the versions of the tasks that produced its own reference and tracks (#1 M1) and waits only
  * for them (#1 M2).
  */
-include { orderedTracks      } from './utils_quickalign'
+include { orderedTracks; strandedCoveragePolicy } from './utils_quickalign'
 include { JBROWSE_CONFIG     } from '../../modules/local/jbrowse_config/main'
 include { JBROWSE_TEXT_INDEX } from '../../modules/local/jbrowse/text_index/main'
 include { JBROWSE_BUNDLE     } from '../../modules/local/jbrowse_bundle/main'
@@ -30,12 +30,12 @@ workflow BUILD_BUNDLES {
                nextflow_version: workflow.nextflow.version.toString(),
                sort_memory_per_worker: params.sort_memory.toString(), illumina_aligner: illumina_aligner,
                display_targets: display.targets, display_ceiling: display.ceiling, display_seed: display.seed,
-               skip_display_tracks: display.skip_display_tracks]
+               skip_display_tracks: display.skip_display_tracks] + strandedCoveragePolicy()
 
     ch_grouped = ch_tracks
         .map { tmeta, bam, bai, flagstat, levels, displays, bigwig, versions ->
             [groupKey(tmeta.reference, bundleMeta[tmeta.reference].n_tracks),
-             tmeta + [order: track_order[tmeta.track_id]], bam, bai, flagstat, levels, displays, bigwig, versions]
+             tmeta + [order: track_order[tmeta.track_id], strand_method: ''], bam, bai, flagstat, levels, displays, bigwig, versions]
         }
         .groupTuple()
         .map { key, tmetas, bams, bais, flagstats, levels, displays, bigwigs, versions ->
