@@ -13,6 +13,7 @@ include { SAMTOOLS_DISPLAY      } from '../../modules/local/samtools/display/mai
 include { DISPLAY_SKIPPED       } from '../../modules/local/display_skipped/main'
 include { DISPLAY_LEVEL         } from '../../modules/local/display_level/main'
 include { MOSDEPTH              } from '../../modules/local/mosdepth/main'
+include { SCALE_COVERAGE        } from '../../modules/local/scale_coverage/main'
 include { UCSC_BEDGRAPHTOBIGWIG } from '../../modules/local/ucsc/bedgraphtobigwig/main'
 
 include { STRAND_DEPTH } from './strand_depth'
@@ -24,7 +25,7 @@ workflow DISPLAY_TRACKS {
     ch_fai      // [rmeta, assembly.fasta.fai]
     policy      // Map: displayPolicy(). targets keep the user's order; skip_display_tracks only routes here
 
-    coverage
+    coverage    // Validated coverage policy, used only to route products and select the library
     strandDescriptor
 
     main:
@@ -60,10 +61,32 @@ workflow DISPLAY_TRACKS {
         }
         [meta, fai, flagstat, streams]
     }
-    ch_expected = ch_selected.map { meta, _fai, _flagstat, streams -> [meta, streams.keySet().toList()] }
-    UCSC_BEDGRAPHTOBIGWIG(ch_selected.flatMap { meta, fai, _flagstat, streams ->
-        streams.collect { product, bedgraph -> [meta, product, bedgraph, fai] }
-    })
+    def scaling = coverage.scaled_coverage != 'off'
+    ch_expected = ch_selected.map { meta, _fai, _flagstat, streams ->
+        def raw = streams.keySet().toList()
+        def scaled = raw.collect { product -> product == '' ? 'scaled' : 'scaled/' + product }
+        [meta, (coverage.scaled_coverage == 'replace' ? [] : raw) + (scaling ? scaled : [])]
+    }
+    ch_convert = coverage.scaled_coverage == 'replace' ? channel.empty()
+        : ch_selected.flatMap { meta, fai, _flagstat, streams ->
+            streams.collect { product, bedgraph -> [meta, product, bedgraph, fai] }
+        }
+    ch_scale_versions = channel.empty()
+    if (scaling) {
+        def binDir = file(strandDescriptor).parent
+        ch_scale = ch_selected.flatMap { meta, fai, flagstat, streams ->
+            streams.collect { product, bedgraph ->
+                [meta, product == '' ? 'scaled' : 'scaled/' + product, bedgraph, flagstat, fai]
+            }
+        }
+        SCALE_COVERAGE(ch_scale.map { meta, product, bedgraph, flagstat, _fai -> [meta, product, bedgraph, flagstat] },
+                       [binDir.resolve('qa_scale_coverage.py'), binDir.resolve('qa_common.py')])
+        ch_convert = ch_convert.mix(SCALE_COVERAGE.out.bedgraph
+            .join(ch_scale.map { meta, product, _bedgraph, _flagstat, fai -> [meta, product, fai] },
+                  by: [0,1], failOnMismatch: true, failOnDuplicate: true))
+        ch_scale_versions = SCALE_COVERAGE.out.versions
+    }
+    UCSC_BEDGRAPHTOBIGWIG(ch_convert)
     ch_bigwigs = UCSC_BEDGRAPHTOBIGWIG.out.bigwig
         .join(UCSC_BEDGRAPHTOBIGWIG.out.versions, by: [0,1], failOnMismatch: true, failOnDuplicate: true)
         .combine(ch_expected, by: 0)
@@ -81,10 +104,27 @@ workflow DISPLAY_TRACKS {
     ch_strand_info = STRAND_DEPTH.out.method
         .join(STRAND_DEPTH.out.versions, failOnMismatch: true, failOnDuplicate: true)
         .mix(ch_by_strand.unsigned.map { meta, _bam, _bai, _fai, _total, _flagstat -> [meta, '', []] })
-    ch_coverage_products = ch_bigwigs
+    ch_bigwigs_with_scale_versions = ch_bigwigs.map { meta, bigwigs, versions -> [meta, bigwigs, versions, []] }
+    if (scaling) {
+        ch_scaled_expected = ch_expected.map { meta, products -> [meta, products.findAll { product -> product.startsWith('scaled') }] }
+        ch_scale_grouped = ch_scale_versions
+            .combine(ch_scaled_expected, by: 0)
+            .map { meta, product, version, expected -> [groupKey(meta, expected.size()), product, version] }
+            .groupTuple(remainder: true)
+            .map { key, products, versions -> [key.getGroupTarget(), products, versions] }
+            .join(ch_scaled_expected, failOnMismatch: true, failOnDuplicate: true)
+            .map { meta, products, versions, expected ->
+                if (products.size() != expected.size() || products.toSet() != expected.toSet()) {
+                    throw new IllegalStateException("Scaler versions for ${meta.id}: expected ${expected}, found ${products}")
+                }
+                [meta, expected.collect { product -> versions[products.indexOf(product)] }]
+            }
+        ch_bigwigs_with_scale_versions = ch_bigwigs.join(ch_scale_grouped, failOnMismatch: true, failOnDuplicate: true)
+    }
+    ch_coverage_products = ch_bigwigs_with_scale_versions
         .join(ch_strand_info, failOnMismatch: true, failOnDuplicate: true)
-        .map { meta, bigwigs, versions, method, strandVersions ->
-            [meta.id, bigwigs[''] ?: [], bigwigs['plus'] ?: [], bigwigs['minus'] ?: [], method, strandVersions + versions]
+        .map { meta, bigwigs, versions, scaleVersions, method, strandVersions ->
+            [meta.id, bigwigs, method, strandVersions + versions + scaleVersions]
         }
 
     def targets = policy.targets
@@ -138,18 +178,19 @@ workflow DISPLAY_TRACKS {
         .join(ch_coverage_products, failOnMismatch: true, failOnDuplicate: true)
         .join(MOSDEPTH.out.versions.map { tmeta, versions -> [tmeta.id, versions] }, failOnMismatch: true, failOnDuplicate: true)
         .map { _id, tmeta, bam, bai, flagstat, versions, densityVersions, levels, displays, levelVersions,
-               raw, plus, minus, method, coverageVersions, mosdepthVersion ->
-            [tmeta, bam, bai, flagstat, levels, displays, raw, plus, minus, method,
+               bigwigs, method, coverageVersions, mosdepthVersion ->
+            [tmeta, bam, bai, flagstat, levels, displays, bigwigs, method,
              versions + [densityVersions] + levelVersions + [mosdepthVersion] + coverageVersions]
         }
 
     ch_versions = WINDOW_COUNTS.out.versions
         .mix(ch_executed_versions, MOSDEPTH.out.versions)
         .map { _meta, versions -> versions }
-        .mix(UCSC_BEDGRAPHTOBIGWIG.out.versions.map { _meta, _product, version -> version })
+        .mix(UCSC_BEDGRAPHTOBIGWIG.out.versions.map { _meta, _product, version -> version },
+             ch_scale_versions.map { _meta, _product, version -> version })
         .mix(STRAND_DEPTH.out.versions.flatMap { _meta, versions -> versions })
 
     emit:
-    tracks   = ch_out        // [tmeta, bam, bai, flagstat, [level.tsv], [display bam/bai], raw, plus, minus, method, [versions.yml]]
+    tracks   = ch_out        // [tmeta, bam, bai, flagstat, [level.tsv], [display bam/bai], bigwigs by product, method, [versions.yml]]
     versions = ch_versions   // versions.yml files (run-wide collation only)
 }

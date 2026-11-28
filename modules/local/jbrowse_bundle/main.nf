@@ -20,6 +20,9 @@ process JBROWSE_BUNDLE {
           path(raw,       stageAs: 'inputs/coverage/*'),
           path(plus,      stageAs: 'inputs/coverage/plus/*'),
           path(minus,     stageAs: 'inputs/coverage/minus/*'),
+          path(scaled,   stageAs: 'inputs/coverage/scaled/*'),
+          path(scaledPlus, stageAs: 'inputs/coverage/scaled/plus/*'),
+          path(scaledMinus, stageAs: 'inputs/coverage/scaled/minus/*'),
           path(versions,  stageAs: 'inputs/versions/v*.yml')
     path(assets, stageAs: 'inputs/jbrowse_assets')
 

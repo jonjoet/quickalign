@@ -99,7 +99,8 @@ def strandedCoveragePolicy() {
     if (direction == 'none' && mode != 'off') {
         error("ERROR: --stranded_coverage add or replace requires --strandedness forward or reverse")
     }
-    return [strandedness: direction, stranded_coverage: mode]
+    def scale = coverageEnum(params.scaled_coverage, 'scaled_coverage', ['off', 'add', 'replace'])
+    return [strandedness: direction, stranded_coverage: mode, scaled_coverage: scale]
 }
 
 def strandEligible(meta, policy) {
