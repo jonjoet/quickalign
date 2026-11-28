@@ -14,21 +14,29 @@ qa_snapshot_source "$RUN"
 cd "$RUN"
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/lib/make_mapper_panel.py" "$RUN/input" | tee make_panel.log
 
-# MINIMAP2_ALIGN's paired-BAM guard, with the filter and image read from the module: of records flagged 0, 1
-# (paired, neither mate), 65, 129, 193 (both mates), 99, 147, 77 and 141, it must select exactly 0, 1 and 193.
-MODULE="$REPO/modules/local/minimap2/align/main.nf"
-GUARD=$(sed -n "s/.*samtools view -c -e '\([^']*\)'.*/\1/p" "$MODULE")
-IMAGE=$(sed -n "s/^ *container '\([^']*\)'.*/\1/p" "$MODULE")
-[[ -n "$GUARD" && -n "$IMAGE" ]] || { echo "FAIL guard: no filter or image found in $MODULE" >&2; exit 1; }
+# Exercise the filters and samtools versions the two alignment modules actually use.
 mkdir -p "$RUN/guard"
-{ printf '@HD\tVN:1.6\tSO:unsorted\n@SQ\tSN:c\tLN:100\n'
-  for flag in 0 1 65 129 193 99 147 77 141; do printf 'f%s\t%s\tc\t1\t60\t4M\t*\t0\t0\tACGT\tFFFF\n' "$flag" "$flag"; done
+{
+    printf '@HD\tVN:1.6\tSO:unsorted\n@SQ\tSN:c\tLN:100\n@SQ\tSN:single\tLN:80\n'
+    for flag in 0 1 65 129 193 99 147 77 141; do
+        printf 'f%s\t%s\tc\t1\t60\t4M\t*\t0\t0\tACGT\tFFFF\n' "$flag" "$flag"
+    done
+    awk '$1 == "singleR"' "$REPO/tests/fixtures/strand-depth/single.sam"
 } > "$RUN/guard/flags.sam"
-printf '%s\n' "$GUARD" > "$RUN/guard/filter.txt"
-qa_in_image "$IMAGE" "$REPO" "$RUN" sh -c "samtools view -e '$GUARD' '$RUN/guard/flags.sam' | cut -f1 | tr '\n' ' '" > "$RUN/guard/selected.txt"
-[[ "$(cat "$RUN/guard/selected.txt")" == "f0 f1 f193 " ]] \
-    || { echo "FAIL guard: '$GUARD' selected '$(cat "$RUN/guard/selected.txt")'" >&2; exit 1; }
-echo "ok   guard: $GUARD"
+for route in minimap2/align bwamem2/mem; do
+    MODULE="$REPO/modules/local/$route/main.nf"
+    GUARD=$(sed -n "s/.*samtools view -c -e '\([^']*\)'.*/\1/p" "$MODULE")
+    IMAGE=$(sed -n "s/^ *container '\([^']*\)'.*/\1/p" "$MODULE")
+    [[ -n "$GUARD" && -n "$IMAGE" ]] || { echo "FAIL guard: no filter or image found in $MODULE" >&2; exit 1; }
+    printf '%s\n' "$GUARD" > "$RUN/guard/${route%%/*}.filter.txt"
+    qa_in_image "$IMAGE" "$REPO" "$RUN" bash -euc '
+        set -o pipefail
+        samtools view -e "$1" guard/flags.sam | cut -f1 | tr "\n" " "
+    ' _ "$GUARD" > "$RUN/guard/${route%%/*}.selected.txt"
+    [[ "$(cat "$RUN/guard/${route%%/*}.selected.txt")" == "f0 f1 f193 singleR " ]] \
+        || { echo "FAIL guard $route: see $RUN/guard/${route%%/*}.selected.txt" >&2; exit 1; }
+    echo "ok   guard $route: $GUARD"
+done
 
 run_case() {  # run_case NAME [nextflow args] -> pipeline run, SAM text of every full BAM, then the checks
     local name=$1 bam track

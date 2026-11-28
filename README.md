@@ -280,8 +280,9 @@ manifest entry records what aligned it in `preset` (`minimap2 sr -B4`, `bwa-mem2
 - minimap2 groups a fragment by read name, for two files as well. Two consecutive pairs with the same name
   would become one four-read fragment with wrong mate flags, so `CHECK_READS` fails a `paired` or `interleaved`
   read group in which consecutive pairs share a read name (`Read pairs N and N+1 in <track> have the same read
-  name`), whichever aligner is selected. The alignment step also fails if any record of a paired group came out
-  unpaired.
+  name`), whichever aligner is selected. After sorting, both aligners scan each paired or interleaved BAM and
+  fail if any record lacks the paired flag or fails to carry exactly one mate flag. This BAM scan also runs
+  with stranded coverage off.
 
 **Why BWA-MEM2 is no longer the default.** The pinned BWA-MEM2 build places some reads at the wrong position. A
 read whose true start is within the first few bases of a contig, but not at base 1, can be reported at position 1

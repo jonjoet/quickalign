@@ -134,7 +134,16 @@ def main(run_dir: str, aligner: str) -> None:
     assert (out / "intermediates" / "references" / "plasmid" / "bwamem2").is_dir() == (aligner == "bwa-mem2")
 
     with (out / "pipeline_info" / f"execution_trace_{aligner}.txt").open(newline="") as handle:
-        rows = [(row["name"].split(" (")[0].rsplit(":", 1)[-1], row["status"]) for row in csv.DictReader(handle, delimiter="\t")]
+        trace = list(csv.DictReader(handle, delimiter="\t"))
+    rows = []
+    for row in trace:
+        name, _, tag = row["name"].partition(" (")
+        process = name.rsplit(":", 1)[-1]
+        rows.append((process, row["status"]))
+        if process in ("BWAMEM2_MEM", "MINIMAP2_ALIGN"):
+            task, = (run / "work").glob(row["hash"] + "*")
+            command = (task / ".command.sh").read_text()
+            assert ("samtools view -c -e '" in command) == (tag in ("plasmid.paired)", "plasmid.interleaved)")), row
     assert all(status in ("COMPLETED", "CACHED") for _, status in rows), rows
     counts = Counter(rows)
     seen = {process: (counts[(process, "COMPLETED")], counts[(process, "CACHED")])
