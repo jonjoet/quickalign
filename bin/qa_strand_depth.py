@@ -8,9 +8,8 @@ import json
 import zlib
 from pathlib import Path
 
-from qa_common import ValidationError, gzip_writer, run_cli
+from qa_common import ValidationError, check_bgzf_eof, gzip_writer, run_cli
 
-BGZF_EOF = bytes.fromhex("1f8b08040000000000ff0600424302001b0003000000000000000000")
 METHODS_PATH = Path(__file__).with_name("qa_strand_methods.json")
 
 
@@ -38,12 +37,7 @@ def tiles(path: Path, label: str, contigs: dict[bytes, int], order: dict[bytes, 
     context = str(path)
     try:
         with path.open("rb") as raw:
-            if raw.seek(0, 2) < len(BGZF_EOF):
-                raise ValidationError(f"{label} {context}: missing BGZF EOF marker")
-            raw.seek(-len(BGZF_EOF), 2)
-            if raw.read() != BGZF_EOF:
-                raise ValidationError(f"{label} {context}: missing BGZF EOF marker")
-            raw.seek(0)
+            check_bgzf_eof(raw, f"{label} {context}")
             with gzip.GzipFile(fileobj=raw) as stream:
                 for row in stream:
                     fields = row.split(b"\t")

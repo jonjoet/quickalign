@@ -9,7 +9,7 @@ from qa_common import ValidationError
 from qa_scale_coverage import qualifying_reads, scale
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-from strand_bgzf import write_bgzf
+from strand_bgzf import block, write_bgzf
 
 
 def flagstat(n=3, duplicates=0):
@@ -68,10 +68,16 @@ def test_empty_stream(tmp_path):
 @pytest.mark.parametrize("bad", [
     b"chr1\t1\t0\t0\n", b"chr1\t-1\t2\t1\n", b"chr1\t0\t2\t1.2\n",
     b"chr1\t0\t2\t1_0\n", b"chr1\t0\t2\n", b"\t0\t2\t0\n", b"truncated", b"", b"not gzip",
+    pytest.param(b"bgzf-block-boundary", id="bgzf-block-boundary"),
+    pytest.param(b"chr1\t1\t2\t96", id="unterminated-row"),
 ])
 def test_invalid_input(tmp_path, bad):
     source, output = tmp_path / "input.gz", tmp_path / "ref.group.bedgraph.gz"
-    if bad == b"truncated":
+    if bad == b"bgzf-block-boundary":
+        first = block(b"chr1\t0\t1\t1\n")
+        write_bgzf(source, [b"chr1\t0\t1\t1\n", b"chr1\t1\t2\t96962\n"])
+        source.write_bytes(source.read_bytes()[:len(first)])
+    elif bad == b"truncated":
         source.write_bytes(gzip.compress(b"chr1\t0\t2\t1\n")[:-1])
     elif b"\t" in bad:
         source.write_bytes(gzip.compress(b"chr1\t0\t1\t1\n" + bad))
@@ -87,4 +93,6 @@ def test_invalid_input(tmp_path, bad):
     assert result.returncode == 1
     assert result.stderr.startswith("quickalign: ref.group:")
     assert result.stderr.count("\n") == 1
+    if bad == b"bgzf-block-boundary":
+        assert "missing BGZF EOF marker" in result.stderr
     assert not output.exists()

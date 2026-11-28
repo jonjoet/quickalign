@@ -9,8 +9,10 @@ import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from typing import BinaryIO
 
 MAX_CONTIG_LENGTH = 1 << 29
+BGZF_EOF = bytes.fromhex("1f8b08040000000000ff0600424302001b0003000000000000000000")
 SAFE_TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 # The built-in annotation ID and the prefix of the all-samples coverage IDs.
 RESERVED_TRACK_IDS = frozenset({"annotation", "overlay"})
@@ -67,6 +69,16 @@ def open_text(path: Path):
 
 def gzip_writer(path: Path, *, compresslevel: int) -> gzip.GzipFile:
     return gzip.GzipFile(path, "wb", compresslevel=compresslevel, mtime=0)
+
+
+def check_bgzf_eof(raw: BinaryIO, label: str) -> None:
+    """Require the terminal BGZF block and rewind for decompression."""
+    if raw.seek(0, 2) < len(BGZF_EOF):
+        raise ValidationError(f"{label}: missing BGZF EOF marker")
+    raw.seek(-len(BGZF_EOF), 2)
+    if raw.read() != BGZF_EOF:
+        raise ValidationError(f"{label}: missing BGZF EOF marker")
+    raw.seek(0)
 
 
 def validate_gff_fields(fields: list[str], line_number: int) -> None:

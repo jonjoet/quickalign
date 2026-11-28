@@ -8,7 +8,7 @@ import re
 import zlib
 from pathlib import Path
 
-from qa_common import ValidationError, gzip_writer, run_cli
+from qa_common import ValidationError, check_bgzf_eof, gzip_writer, run_cli
 
 _COUNTS = r"([0-9]+) \+ [0-9]+"
 _PERCENT = r"(?:[0-9]+\.[0-9]+%|N/A)"
@@ -16,7 +16,7 @@ _PRIMARY_LINES = {
     "primary mapped": re.compile(rf"{_COUNTS} primary mapped \({_PERCENT} : {_PERCENT}\)"),
     "primary duplicates": re.compile(rf"{_COUNTS} primary duplicates"),
 }
-_DEPTH_ROW = re.compile(rb"([^\s]+\t([0-9]+)\t([0-9]+))\t(-?[0-9]+)\n?")
+_DEPTH_ROW = re.compile(rb"([^\s]+\t([0-9]+)\t([0-9]+))\t(-?[0-9]+)\n")
 
 
 def qualifying_reads(text: str, track: str) -> int:
@@ -37,19 +37,24 @@ def qualifying_reads(text: str, track: str) -> int:
 
 def scale(bedgraph: Path, output: Path, n: int, track: str) -> None:
     try:
-        if bedgraph.stat().st_size == 0:
-            raise ValidationError(f"{track}: empty gzip file {bedgraph}")
-        with gzip.open(bedgraph, "rb") as source, gzip_writer(output, compresslevel=1) as dest:
-            for number, row in enumerate(source, 1):
-                match = _DEPTH_ROW.fullmatch(row)
-                try:
-                    if match is None or int(match[2]) >= int(match[3]):
-                        raise ValueError
-                    depth = int(match[4])
-                    score = repr(depth * 1_000_000 / n).encode() if n and depth else b"0"
-                except (ValueError, OverflowError) as exc:
-                    raise ValidationError(f"{track}: invalid integer depth row {number} in {bedgraph}") from exc
-                dest.write(match[1] + b"\t" + score + b"\n")
+        with bedgraph.open("rb") as raw:
+            header = raw.peek(16)
+            if not header:
+                raise ValidationError(f"{track}: empty gzip file {bedgraph}")
+            # Pinned mosdepth puts the BC subfield first in the gzip extra fields.
+            if header[12:16] == b"BC\x02\x00" and header[:3] == b"\x1f\x8b\x08" and header[3] & 4:
+                check_bgzf_eof(raw, f"{track}: {bedgraph}")
+            with gzip.GzipFile(fileobj=raw) as source, gzip_writer(output, compresslevel=1) as dest:
+                for number, row in enumerate(source, 1):
+                    match = _DEPTH_ROW.fullmatch(row)
+                    try:
+                        if match is None or int(match[2]) >= int(match[3]):
+                            raise ValueError
+                        depth = int(match[4])
+                        score = repr(depth * 1_000_000 / n).encode() if n and depth else b"0"
+                    except (ValueError, OverflowError) as exc:
+                        raise ValidationError(f"{track}: invalid integer depth row {number} in {bedgraph}") from exc
+                    dest.write(match[1] + b"\t" + score + b"\n")
     except ValidationError:
         output.unlink(missing_ok=True)
         raise
