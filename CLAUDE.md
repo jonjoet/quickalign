@@ -23,6 +23,8 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
 
 - `docs/superpowers/plans/2026-11-28-rnaseq-phase1-stranded-coverage.md` and the amendment in
   `2026-11-26-rnaseq-coverage.md` define stranded coverage, schema 5 and its verification gates. Preserve both plans.
+  `docs/research/2026-11-28-stranded-coverage-method.md` explains why the subtraction method is correct, with a
+  measured worked example and the decision history.
 
 ## Conventions (nf-core shape, as in cc_gcev)
 - One process per `modules/local/<tool>/main.nf` (UPPER_SNAKE_CASE). `subworkflows/local/{prepare_references,
