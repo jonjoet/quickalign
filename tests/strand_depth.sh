@@ -6,6 +6,29 @@ source "$REPO/tests/lib/common.sh"
 source "$REPO/tests/lib/strand_oracle.sh"
 source "$REPO/tests/lib/strand_fixtures.sh"
 NF="${NEXTFLOW_BIN:-nextflow}"
+case "${1:-}" in
+    --benchmark|--benchmark-full)
+        [[ $# == 1 ]]
+        source "$REPO/tests/lib/benchmark_strand.sh"
+        RUN="$(qa_start_run "benchmark: strand depth $1" strand-benchmark)"
+        echo "Artifacts: $RUN"
+        qa_snapshot_source "$RUN"
+        cd "$RUN"
+        if [[ "$1" == --benchmark ]]; then
+            benchmark_scans 2>&1 | tee scan.log
+            benchmark_merge pilot 2>&1 | tee merge.log
+            cat scan.log merge.log > RESULTS.txt
+        else
+            benchmark_merge full 2>&1 | tee merge.log
+            cp merge.log RESULTS.txt
+        fi
+        qa_check_source "$RUN"
+        echo "Artifacts: $RUN"
+        exit 0
+        ;;
+    '') ;;
+    *) echo "Usage: tests/strand_depth.sh [--benchmark|--benchmark-full]" >&2; exit 2 ;;
+esac
 RUN="$(qa_start_run 'unit: stranded mosdepth and independent split-BAM oracle' strand-depth)"
 echo "Artifacts: $RUN"
 qa_snapshot_source "$RUN"
