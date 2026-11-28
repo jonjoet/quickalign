@@ -52,6 +52,11 @@ REFERENCES = {"mixed", "ont-only"}
 GROUPS = {"rep", "rep.plus", "interleaved", "ont"}
 SIGNED = {"mixed." + track for track in GROUPS - {"ont"}}
 TRACKS = SIGNED | {"mixed.ont", "ont-only.ont"}
+SCALED_STATES = (
+    "forward-off-off", "forward-off-add", "forward-off-replace", "forward-add-off", "forward-add-add",
+    "forward-replace-replace", "forward-replace-add", "forward-replace-off", "forward-add-replace",
+    "reverse-add-replace",
+)
 
 
 def read_trace(path):
@@ -74,9 +79,9 @@ def stranded(run):
         science = "COMPLETED" if name == "none-off" else "CACHED"
         expected_tasks = {(stage, tag): science for stage, tags in expected.items() for tag in tags}
         if mode != "off":
-            for sign in ("PLUS", "MINUS"):
+            for sign in ("plus", "minus"):
                 for tag in SIGNED:
-                    expected_tasks[f"UCSC_BEDGRAPHTOBIGWIG_{sign}", tag] = (
+                    expected_tasks["UCSC_BEDGRAPHTOBIGWIG", f"{tag}:{sign}"] = (
                         "CACHED" if mode == "replace" else "COMPLETED")
         for stage in ("JBROWSE_CONFIG", "JBROWSE_BUNDLE", "ZIP_BUNDLE"):
             expected_tasks.update({(stage, ref): "COMPLETED" for ref in REFERENCES})
@@ -99,8 +104,71 @@ def stranded(run):
         print(f"ok {name}: task names, tags, cache statuses, and per-reference versions")
 
 
+def product_dirs(track, strand, scale):
+    signed = track in SIGNED and strand != "off"
+    raw = (() if signed and strand == "replace" else ("",)) + (("plus", "minus") if signed else ())
+    scaled = tuple(f"scaled/{product}" if product else "scaled" for product in raw)
+    return (() if scale == "replace" else raw) + (() if scale == "off" else scaled)
+
+
+def scaled(run):
+    upstream = {
+        "PREPARE_REFERENCE": REFERENCES, "DISPLAY_WINDOWS": REFERENCES, "SAMTOOLS_FAIDX": REFERENCES,
+        "CHECK_READS": GROUPS, "MINIMAP2_ALIGN": TRACKS, "SAMTOOLS_FLAGSTAT": TRACKS,
+        "WINDOW_COUNTS": TRACKS, "SAMTOOLS_DISPLAY": {track + ":1M" for track in TRACKS},
+        "DISPLAY_LEVEL": {track + ":1M" for track in TRACKS}, "MOSDEPTH": TRACKS,
+    }
+    converted = set()
+    for index, state in enumerate(SCALED_STATES):
+        direction, strand, scale = state.split("-")
+        name = f"scaled-{state}"
+        science = "CACHED" if index else "COMPLETED"
+        expected = {(stage, tag): science for stage, tags in upstream.items() for tag in tags}
+        versions = {ref: Counter() for ref in REFERENCES}
+        for track in TRACKS:
+            ref = track.split(".")[0]
+            for product in product_dirs(track, strand, scale):
+                tag = f"{track}:{product}" if product else track
+                # Only the signed streams depend on library direction.
+                cache_key = tag, direction if product.endswith(("plus", "minus")) else None
+                status = "CACHED" if cache_key in converted else "COMPLETED"
+                converted.add(cache_key)
+                expected["UCSC_BEDGRAPHTOBIGWIG", tag] = status
+                versions[ref]["UCSC_BEDGRAPHTOBIGWIG"] += 1
+                if product.startswith("scaled"):
+                    expected["SCALE_COVERAGE", tag] = status
+                    versions[ref]["SCALE_COVERAGE"] += 1
+        for stage in ("JBROWSE_CONFIG", "JBROWSE_BUNDLE", "ZIP_BUNDLE"):
+            expected.update({(stage, ref): "COMPLETED" for ref in REFERENCES})
+        tasks = {}
+        path = run / name / "pipeline_info" / f"execution_trace_{name}.txt"
+        for qualified, tag, status, hash_ in read_trace(path):
+            if qualified.startswith(SEAM_PREFIX):
+                continue
+            stage = qualified.rsplit(":", 1)[-1]
+            if stage in ("MAPPING_SUMMARY", "DUMP_SOFTWARE_VERSIONS"):
+                continue
+            assert (stage, tag) not in tasks, (name, stage, tag)
+            tasks[stage, tag] = status
+            if stage == "JBROWSE_BUNDLE":
+                work, = (run / "scaled-cache/work").glob(hash_ + "*")
+                fragments = [file.read_text().splitlines()[0].strip()
+                             for file in (work / "inputs/versions").glob("*.yml")]
+                stages = Counter(header.rstrip('":').rsplit(":", 1)[-1] for header in fragments)
+                for coverage_stage in ("SCALE_COVERAGE", "UCSC_BEDGRAPHTOBIGWIG"):
+                    assert stages[coverage_stage] == versions[tag][coverage_stage], (name, tag, stages, versions)
+                signed = strand != "off" and tag == "mixed"
+                assert stages["MOSDEPTH_STRAND_PASSES"] == len(SIGNED) * signed, (name, tag, stages)
+                assert stages["MERGE_STRAND_DEPTH"] == len(SIGNED) * signed, (name, tag, stages)
+        assert tasks == expected, (name, tasks.items() - expected.items(), expected.items() - tasks.items())
+        collated = (run / name / "pipeline_info/software_versions.yml").read_text()
+        assert ('"QUICKALIGN:DISPLAY_TRACKS:SCALE_COVERAGE":\n' in collated) == (scale != "off"), name
+        print(f"ok {name}: task names, tags, cache statuses, and per-reference versions")
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "--stranded":
         stranded(Path(sys.argv[2]))
+        scaled(Path(sys.argv[2]))
     else:
         main(sys.argv[1])
