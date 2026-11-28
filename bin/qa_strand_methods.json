@@ -1,0 +1,28 @@
+{
+  "mosdepth-subtraction-v1": {
+    "layouts": ["paired", "interleaved"],
+    "total_exclude": 1796,
+    "passes": [
+      {"name": "x2", "include": 144, "exclude": 1796},
+      {"name": "y2", "include": 128, "exclude": 1828},
+      {"name": "a", "include": 128, "exclude": 1814},
+      {"name": "b", "include": 32, "exclude": 1862}
+    ],
+    "formula": "R = X2 - Y2 + A - B; F = U - R",
+    "library": {"forward": ["F", "R"], "reverse": ["R", "F"]},
+    "minus_sign": -1,
+    "assumptions": ["Mapper-consistent mate flags", "Unique template QNAMEs for proper-pair correlation"]
+  },
+  "mosdepth-orientation-v1": {
+    "layouts": ["single"],
+    "total_exclude": 1796,
+    "passes": [
+      {"name": "f", "include": null, "exclude": 1812},
+      {"name": "v", "include": 16, "exclude": 1796}
+    ],
+    "formula": "F + V = U",
+    "library": {"forward": ["F", "V"], "reverse": ["V", "F"]},
+    "minus_sign": -1,
+    "assumptions": []
+  }
+}

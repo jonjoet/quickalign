@@ -1,0 +1,9 @@
+@HD	VN:1.6	SO:coordinate
+@SQ	SN:collision	LN:30
+@SQ	SN:contradiction	LN:30
+dup	99	collision	5	60	10M	=	10	15	AAAAAAAAAA	IIIIIIIIII
+dup	163	collision	6	60	10M	=	11	15	AAAAAAAAAA	IIIIIIIIII
+dup	147	collision	10	60	10M	=	5	-15	AAAAAAAAAA	IIIIIIIIII
+dup	83	collision	11	60	10M	=	6	-15	AAAAAAAAAA	IIIIIIIIII
+bad	83	contradiction	5	60	10M	=	10	15	AAAAAAAAAA	IIIIIIIIII
+bad	131	contradiction	10	60	10M	=	5	-15	AAAAAAAAAA	IIIIIIIIII
