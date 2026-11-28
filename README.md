@@ -495,7 +495,9 @@ Each bundle (manifest schema 5):
 - the versions of the tools that touched this reference;
 - an inventory of every file with its size and SHA-256.
 
-Every bundle is validated before publication. The validator checks the selected coverage inventory,
+Every bundle is validated before publication. The validator allows up to 16 MiB each for the manifest,
+portable config and localized template, including manifests with multiple coverage forms per group.
+It checks the selected coverage inventory,
 portable config, localized template and manifest together. It accepts schema 5 and rejects duplicate JSON fields
 or track IDs. Keep `coverage/` limited to the selected products. Extra files there, including hidden files,
 fail validation.

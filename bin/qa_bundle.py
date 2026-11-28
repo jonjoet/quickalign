@@ -22,7 +22,7 @@ from qa_common import RESERVED_TRACK_IDS, SAFE_TOKEN, WINDOW_BP, WINDOW_STEP_BP,
 from qa_scale_coverage import qualifying_reads
 
 SCHEMA_VERSION = 5
-MAX_MANIFEST_BYTES = 2 * 1024 * 1024
+MAX_MANIFEST_BYTES = 16 * 1024 * 1024
 MAX_CONFIG_BYTES = 16 * 1024 * 1024
 ASSEMBLY = "assembly"
 REFERENCE_TRACK_ID = "assembly-ReferenceSequenceTrack"

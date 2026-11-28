@@ -582,6 +582,25 @@ def coverage_inputs(mode, tech="mixed", *, method="mosdepth-subtraction-v1", sca
             "run": {**RUN, "stranded_coverage": mode, "strandedness": "reverse", "scaled_coverage": scale}}
 
 
+@pytest.mark.parametrize("size,scale", [(256, "off"), (416, "off"), (256, "add")])
+def test_cohort_manifest_capacity(tmp_path, size, scale):
+    inputs = coverage_inputs("add", "illumina", scale=scale)
+    template = inputs["tracks"][0]
+    inputs["tracks"] = [
+        {**template, "track_id": f"sample-{i:03}", "label": f"Sample {i:03}", "order": i} for i in range(size)
+    ]
+    out, _ = build(tmp_path, inputs, densest={track["track_id"]: 10 for track in inputs["tracks"]})
+    assert len(validate_bundle(out)["read_groups"]) == size
+
+
+def test_manifest_limit_stays_bounded(tmp_path):
+    out, _ = build(tmp_path)
+    with (out / "manifest.json").open("ab") as stream:
+        stream.truncate(16 * 1024**2 + 1)
+    with pytest.raises(ValidationError, match="manifest.json exceeds the 16777216-byte limit"):
+        validate_bundle(out)
+
+
 @pytest.mark.parametrize("mode", ["off", "add", "replace"])
 @pytest.mark.parametrize("tech", ["illumina", "nanopore", "mixed"])
 def test_selected_coverage_products(tmp_path, mode, tech):
