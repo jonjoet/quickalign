@@ -36,12 +36,17 @@ TRIX_FILES = ("trix/assembly.ix", "trix/assembly.ixx", "trix/assembly_meta.json"
 RESOLVERS = ("resolve-local.sh", "resolve-local.ps1", "resolve-local.cmd")
 BASE_FILES = ("config.json", "README.html", "README.txt", "local.template.jbrowse", *RESOLVERS, *REFERENCE_FILES)
 COVERAGE_FLAG_FILTER = 1796   # mosdepth --flag in modules/local/mosdepth/main.nf
+BIGWIG_PRECISION = "BigWig stores binary32 scores. Integer depths above 2^24 (16,777,216) can round."
+STRANDED_DEPTH_EQUALITY = (
+    "The counting seam always preserves plus + |minus| = unstranded exactly in integers. "
+    "In published BigWigs the equality is exact at loci with unstranded depth at most 2^24."
+)
 COVERAGE_SEMANTICS = (
     "mosdepth CIGAR-aligned bases from the full BAM, excluding unmapped, secondary, QC-fail and duplicate "
     "records (flag 1796). Eligible supplementary records count individually. The pinned version corrects "
     "overlaps between eligible primary proper mates on the same contig, with a known undercount beyond the "
     "shorter mate in contained pairs. Nonproper mate overlaps count twice. A deletion contributes zero bases "
-    "from that read, and the other mate can still cover it."
+    "from that read, and the other mate can still cover it. " + BIGWIG_PRECISION
 )
 STRAND_METHODS = json.loads(Path(__file__).with_name("qa_strand_methods.json").read_text(encoding="utf-8"))
 DENSITY_COUNT = ("records overlapping the window, every flag, including placed unmapped records "
@@ -285,6 +290,7 @@ class CoverageProducts:
             plus, minus = self.signed_files
             result["stranded"] = {"track_id": self.signed_id, "plus_file": plus, "minus_file": minus,
                                    "strand_method": self.strand_method,
+                                   "semantics": f"{BIGWIG_PRECISION} {STRANDED_DEPTH_EQUALITY}",
                                    "strand_recipe": {**STRAND_METHODS[self.strand_method],
                                                      "selected_library": self.strandedness}}
         return result
@@ -757,7 +763,7 @@ Mark-of-the-Web; unblock the archive or scripts in Windows Properties if necessa
 
 def _coverage_readme(tracks: tuple[BundleTrack, ...]) -> str:
     overlays = _overlay_ids(tracks)
-    lines = []
+    lines = [f"- {BIGWIG_PRECISION}"]
     if "unstranded" in overlays:
         lines.append('- "Coverage (all read groups)" opens with a line for each read group.')
     if any(track.coverage.unstranded for track in tracks):
@@ -771,6 +777,7 @@ def _coverage_readme(tracks: tuple[BundleTrack, ...]) -> str:
             '  coverage/plus/ and coverage/minus/. Keep the scale linear to see both signs.',
             f'- This bundle uses a {tracks[0].coverage.strandedness} library direction. The method and flag masks\n'
             '  are in each stranded coverage record in manifest.json.',
+            f'- {STRANDED_DEPTH_EQUALITY}',
         ])
     return "\n".join(lines)
 

@@ -7,44 +7,59 @@ import sys
 from pathlib import Path
 
 
-def values(path, lengths, *, complete=False):
-    """Read fixture-sized depth arrays, defaulting wholly absent contigs to zero."""
-    result = {name: [0] * length for name, length in lengths.items()}
-    ends = {}
+from strand_bigwig import binary32, rows as bigwig_rows
+
+
+def text_rows(path):
     opener = gzip.open if path.suffix == ".gz" else open
     with opener(path, "rt") as stream:
         for row in stream:
             name, first, last, depth = row.split()
-            first, last = int(first), int(last)
-            assert first == ends.get(name, 0) and first < last <= lengths[name], (path, row)
-            # bwToBedGraph may serialize integral depths as decimals.
-            try:
-                value = int(depth)
-            except ValueError:
-                value = int(float(depth))
-                assert value == float(depth), (path, row)
-            result[name][first:last] = [value] * (last - first)
-            ends[name] = last
+            yield name, int(first), int(last), int(depth)
+
+
+def values(path, lengths, *, complete=False):
+    """Read fixture-sized depth arrays, defaulting wholly absent contigs to zero."""
+    result = {name: [0] * length for name, length in lengths.items()}
+    ends = {}
+    if path.suffix == ".bw":
+        contig, = lengths
+        rows = bigwig_rows(path, contig)
+    else:
+        rows = text_rows(path)
+    for name, first, last, depth in rows:
+        assert first == ends.get(name, 0) and first < last <= lengths[name], (path, name, first, last)
+        assert int(depth) == depth, (path, name, first, last, depth)
+        result[name][first:last] = [int(depth)] * (last - first)
+        ends[name] = last
     assert all(ends[name] == lengths[name] for name in ends), (path, ends)
     assert not complete or ends.keys() == lengths.keys(), (path, ends.keys())
     return result
 
 
-def compare(fai, total, plus, minus, oracle, library, limitations=None):
+def compare(fai, total, plus, minus, oracle, library, limitations=None, *, raw_bigwig=None):
     lengths = {fields[0]: int(fields[1]) for fields in map(str.split, fai.read_text().splitlines())}
     u, p, n, f, r = [values(path, lengths, complete=path in (plus, minus)) for path in (
         total, plus, minus, oracle / "F.per-base.bed.gz", oracle / "R.per-base.bed.gz")]
+    published = plus.suffix == ".bw"
+    raw = values(raw_bigwig, lengths, complete=True) if raw_bigwig else None
     limitations = limitations or {}
     seen = set()
     for contig in lengths:
         for i, (uv, pv, nv, fv, rv) in enumerate(zip(u[contig], p[contig], n[contig], f[contig], r[contig]), 1):
-            assert pv >= 0 and nv <= 0 and pv - nv == uv, (plus, contig, i, uv, pv, nv)
+            assert pv >= 0 and nv <= 0, (plus, contig, i, pv, nv)
+            if not published or uv <= 2**24:
+                assert pv - nv == uv, (plus, contig, i, uv, pv, nv)
             signed = (pv, -nv) if library == "forward" else (-nv, pv)
             if (contig, i) in limitations:
                 assert (*signed, fv, rv) == limitations[contig, i], (plus, contig, i, signed, fv, rv)
                 seen.add((contig, i))
             else:
-                assert signed == (fv, rv), f"{plus} {contig}:{i}: observed F,R={signed}; oracle={(fv, rv)}"
+                assert fv + rv == uv, (total, contig, i, uv, fv, rv)
+                expected = (binary32(fv), binary32(rv)) if published and uv > 2**24 else (fv, rv)
+                assert signed == expected, f"{plus} {contig}:{i}: observed F,R={signed}; oracle={expected}"
+            if raw is not None:
+                assert raw[contig][i - 1] == binary32(uv), (raw_bigwig, contig, i, uv)
     assert seen == limitations.keys()
     return p, n
 
@@ -160,29 +175,52 @@ def published(run):
         for tag in sorted(SIGNED):
             track = tag.removeprefix("mixed.")
             total = out / "intermediates/display/mixed" / f"{track}.per-base.bed.gz"
-            p, n = compare(fai, total, depth / f"{track}.plus.bg", depth / f"{track}.minus.bg",
-                           depth / "oracle" / track, library)
+            coverage = bundle / "coverage"
+            raw_bw = coverage / f"{track}.bw" if name.endswith("-add") else None
+            p, n = compare(fai, total, coverage / f"plus/{track}.bw", coverage / f"minus/{track}.bw",
+                           depth / "oracle" / track, library, raw_bigwig=raw_bw)
             assert p["plasmid"][429] > 0 and n["plasmid"][429] < 0, (name, track, "plasmid:430")
             for sign in ("plus", "minus"):
-                actual = (depth / f"{track}.{sign}.intermediate.bg").read_text()
-                assert actual == (depth / f"{track}.{sign}.bg").read_text(), (name, track, sign)
+                actual = out / "intermediates/display/mixed" / sign / f"{track}.bw"
+                assert actual.read_bytes() == (coverage / sign / f"{track}.bw").read_bytes(), (name, track, sign)
             print(f"ok {name}/{track}: published signs, split-BAM oracle and original mosdepth total")
 
     lengths = {fields[0]: int(fields[1]) for fields in map(str.split, fai.read_text().splitlines())}
+    display_dir = "intermediates/display/mixed"
+    before_dir = run / "forward-add" / display_dir
+    after_dir = run / "reverse-add" / display_dir
     for tag in sorted(SIGNED):
         track = tag.removeprefix("mixed.")
         for first, second in (("plus", "minus"), ("minus", "plus")):
-            before = values(run / f"readback/forward-add/{track}.{first}.intermediate.bg", lengths)
-            after = values(run / f"readback/reverse-add/{track}.{second}.intermediate.bg", lengths)
+            before = values(before_dir / f"{first}/{track}.bw", lengths)
+            after = values(after_dir / f"{second}/{track}.bw", lengths)
             assert after == {contig: [-value for value in row] for contig, row in before.items()}, (track, first)
-        plus = values(run / f"readback/forward-add/{track}.plus.intermediate.bg", lengths)
-        minus = values(run / f"readback/forward-add/{track}.minus.intermediate.bg", lengths)
+        plus = values(before_dir / f"plus/{track}.bw", lengths)
+        minus = values(before_dir / f"minus/{track}.bw", lengths)
         assert plus["plasmid"][429] != -minus["plasmid"][429], (track, "plasmid:430 must be asymmetric")
     print("ok sense flip: published signed intermediates were overwritten with exchanged magnitudes")
+
+
+def precision(directory):
+    expected = {
+        "raw": [16777215, 16777216, 16777218],
+        "plus": [16777214, 16777215, 16777216],
+        "minus": [-1, -1, -1],
+    }
+    for role, scores in expected.items():
+        actual = values(directory / f"{role}.bw", {"c": 3}, complete=True)["c"]
+        assert actual == scores, (role, actual, scores)
+        print(f"{role}: {actual}")
+    assert [p - n for p, n in zip(expected["plus"], expected["minus"], strict=True)] == [
+        16777215, 16777216, 16777217
+    ]
+    print("ok BigWig binary32: exact through 2^24, rounded 16,777,217 to 16,777,216")
 
 
 if __name__ == "__main__":
     if sys.argv[1] == "--published":
         published(Path(sys.argv[2]))
+    elif sys.argv[1] == "--precision":
+        precision(Path(sys.argv[2]))
     else:
         main(*map(Path, sys.argv[1:]))

@@ -10,6 +10,22 @@ echo "Artifacts: $RUN"
 qa_snapshot_source "$RUN"
 cd "$RUN"
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/lib/make_stranded_coverage.py" input
+# Pin the actual stored floats around the binary32 integer precision boundary.
+mkdir coverage-precision
+converter=$(sed -n "s/^ *container '\([^']*\)'.*/\1/p" "$REPO/modules/local/ucsc/bedgraphtobigwig/main.nf")
+qa_in_image "$converter" "$REPO" "$RUN" bash -euc '
+    cd coverage-precision
+    printf "c\t3\n" > chrom.sizes
+    printf "c\t0\t1\t16777215\nc\t1\t2\t16777216\nc\t2\t3\t16777218\n" > raw.bg
+    printf "c\t0\t1\t16777214\nc\t1\t2\t16777215\nc\t2\t3\t16777217\n" > plus.bg
+    printf "c\t0\t1\t-1\nc\t1\t2\t-1\nc\t2\t3\t-1\n" > minus.bg
+    for role in raw plus minus; do
+        bedGraphToBigWig "$role.bg" chrom.sizes "$role.bw"
+    done
+'
+qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_strand_depth.py" --precision \
+    "$RUN/coverage-precision" | tee precision.log
+
 run_mode() {
     local name=$1 direction=$2 mode=$3
     shift 3
