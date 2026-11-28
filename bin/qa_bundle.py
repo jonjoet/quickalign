@@ -710,15 +710,13 @@ README_SAMPLED = """The initial view shows the reference{annotation}, the covera
 alignment track at the first contig (up to 100,000 bases). Every other track is in the track selector.
 
 The tracks
-- "Coverage (all read groups)": every read group's full-data coverage, one line each (coverage/<track>.bw).
-  Switch it to a log scale with the track menu: Score > Scale type > Log scale.
+{coverage}
 - "<label> (<layout>) · display ~N/100 kb": a sampled copy of the alignments with about N records in the densest
   100 kb window, never more than --display_ceiling, so JBrowse can draw it. A sampled read's mate and other
   alignments are always kept. manifest.json records the sampling probability and seed.
 - "<label> (<layout>) · full": every alignment (alignments/<track>.bam). When its name says dense regions will
   not render, JBrowse cannot draw it in those regions at any zoom; use the display and coverage tracks there.
   The full BAM stays complete for downloads and command-line tools.
-- "<label> (<layout>) · coverage (all reads)": one read group's coverage on its own.
 - "Max layout height reached" on a deep alignment track is normal: JBrowse draws the rows that fit.
 """
 
@@ -727,13 +725,11 @@ reference{annotation} and the coverage overlay at the first contig (up to 100,00
 Every other track is in the track selector.
 
 The tracks
-- "Coverage (all read groups)": every read group's full-data coverage, one line each (coverage/<track>.bw).
-  Switch it to a log scale with the track menu: Score > Scale type > Log scale.
+{coverage}
 - "<label> (<layout>) · full": every alignment (alignments/<track>.bam). When its name says dense regions will
   not render, JBrowse cannot draw it in those regions at any zoom; use the coverage tracks there, or run again
   without --skip_display_tracks to get sampled display tracks. The full BAM stays complete for downloads and
   command-line tools.
-- "<label> (<layout>) · coverage (all reads)": one read group's coverage on its own.
 - "Max layout height reached" on a deep alignment track is normal: JBrowse draws the rows that fit.
 """
 
@@ -745,14 +741,35 @@ Mark-of-the-Web; unblock the archive or scripts in Windows Properties if necessa
 """
 
 
+def _coverage_readme(tracks: tuple[BundleTrack, ...]) -> str:
+    overlays = _overlay_ids(tracks)
+    lines = []
+    if "unstranded" in overlays:
+        lines.append('- "Coverage (all read groups)" opens with a line for each read group.')
+    if any(track.coverage.unstranded for track in tracks):
+        lines.append('- Unstranded coverage for one group is in coverage/<track>.bw. For raw depth, the track menu\n'
+                     '  offers Score > Scale type > Log scale.')
+    if "stranded" in overlays:
+        lines.extend([
+            '- "Stranded coverage (all read groups)" shows both signs for each Illumina group. Each Nanopore\n'
+            '  group has one line labeled unstranded.',
+            '- Select "<label> (<layout>) · stranded coverage" for one group. The plus and minus BigWigs are in\n'
+            '  coverage/plus/ and coverage/minus/. Keep the scale linear to see both signs.',
+            f'- This bundle uses a {tracks[0].coverage.strandedness} library direction. The method and flag masks\n'
+            '  are in each stranded coverage record in manifest.json.',
+        ])
+    return "\n".join(lines)
+
+
 def write_readmes(root: Path, sample: str, *, annotated: bool, tracks: tuple[BundleTrack, ...]) -> None:
     annotation = ", the annotation" if annotated else ""
+    coverage = _coverage_readme(tracks)
     if tracks[0].skipped:
         first = ("with the first read group's full alignments" if tracks[0].default_track_id
                  else "without an alignment track: the first read group's full alignments are too dense to open by default")
-        body = README_SKIPPED.format(annotation=annotation, first=first)
+        body = README_SKIPPED.format(annotation=annotation, first=first, coverage=coverage)
     else:
-        body = README_SAMPLED.format(annotation=annotation)
+        body = README_SAMPLED.format(annotation=annotation, coverage=coverage)
     text = README_OPENING.format(sample=sample) + body + README_CLOSING
     (root / "README.txt").write_text(text, encoding="utf-8", newline="\n")
     escaped = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")

@@ -21,10 +21,15 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
   was taken from PR17 (mixed-population analysis was not; it is preserved on
   `preserve/pr17-mixed-population-for-schav`). It supersedes the earlier plans' "Illumina -> BWA-MEM2".
 
+- `docs/superpowers/plans/2026-11-28-rnaseq-phase1-stranded-coverage.md` and the amendment in
+  `2026-11-26-rnaseq-coverage.md` define stranded coverage, schema 5 and its verification gates. Preserve both plans.
+
 ## Conventions (nf-core shape, as in cc_gcev)
 - One process per `modules/local/<tool>/main.nf` (UPPER_SNAKE_CASE). `subworkflows/local/{prepare_references,
   align_reads,display_tracks,build_bundles}.nf` compose them; `workflows/quickalign.nf` composes the subworkflows; `main.nf`
-  runs `validateParams()` then `QUICKALIGN()`.
+  runs `validateParams()` then `QUICKALIGN()`. Tool-specific variants can nest under the tool, as in
+  `modules/local/mosdepth/strand_passes/main.nf` beside `modules/local/mosdepth/main.nf` and
+  `modules/local/samtools/display/main.nf`.
 - **meta maps** everywhere: `tuple val(meta), path(...)`, `tag "${meta.id}"`. `[]` stands for "no file" on an
   optional path input (no GFF).
 - Every process emits `versions.yml`, collated into `pipeline_info/software_versions.yml` and the bundle manifests.
@@ -40,7 +45,8 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
   `meta.layout`: `-ax map-ont` (`PL:ONT`) for Nanopore, `-ax sr -B4` (`PL:ILLUMINA`) for Illumina, plus `--frag=no`
   for a declared single-end group. Keep the Nanopore command line as it is.
 - minimap2 pairs reads by name. `CHECK_READS` rejects consecutive pairs with one read name, and the module fails
-  a paired BAM holding any record that is not exactly read 1 or read 2 of a pair. Do not remove either.
+  a paired BAM holding any record that lacks the paired flag or exactly one mate flag. BWA-MEM2 applies the
+  same post-sort guard to paired and interleaved groups. The guard runs in every coverage mode.
 - `BWAMEM2_INDEX` and `BWAMEM2_MEM` run only with `--illumina_aligner bwa-mem2` (`planRun()`'s `needs_bwa`, the
   `bwa` branch in `ALIGN_READS`). The pinned build misplaces reads at contig starts (README "Illumina aligner");
   `tests/mapper.sh` pins both the defect and the default aligner's correct placements.
@@ -62,13 +68,13 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
   (`tests/lib/common.sh`), e.g. the samtools and bigWigToBedGraph steps in `tests/pipeline.sh`. The check scripts themselves run in
   the utility image (`qa_in_utils`).
 
-## Bundle contract (manifest schema 3)
-- `bin/qa_bundle.py` owns the contract: `make_config`, `make_manifest`, `validate_bundle`. Schema 3 is the only
+## Bundle contract (manifest schema 5)
+- `bin/qa_bundle.py` owns the contract: `make_config`, `make_manifest`, `validate_bundle`. Schema 5 is the only
   schema written or validated. The 0.1.0 parity contract (schemas 1/2, `tests/parity.sh`) was retired in issue #2.
 - `validate_bundle` rebuilds the tracks from the manifest and requires `config.json` (minus the Trix adapter) to
   equal `make_config()` of them. Change config and manifest together, never one alone.
-- Each read group has a full BAM (`alignments/<track>.bam`, byte-identical to the aligner output), a coverage
-  BigWig (`coverage/<track>.bw`), and display BAMs (`alignments/display/<track>.<tag>.bam`) for the
+- Each read group has a full BAM (`alignments/<track>.bam`, byte-identical to the aligner output), one or more coverage
+  BigWigs and display BAMs (`alignments/display/<track>.<tag>.bam`) for the
   `--display_targets` its densest window exceeds. With `--skip_display_tracks`, `DISPLAY_SKIPPED` replaces
   `SAMTOOLS_DISPLAY` and `DISPLAY_LEVEL`: every level is `skipped`, a bundle's levels are all skipped or none
   are, and no display file may exist. The full BAM is then the default track only when its densest window is at
@@ -77,11 +83,16 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
   inputs. The validator ties the manifest's `run` record to what was built from it (`_check_run`): every preset
   must follow from its technology and `run.illumina_aligner`, and `run`'s display fields must equal
   `display_policy`.
-- Schema 3 has gained fields without a version bump (0.4.0: `preset` values, `display_policy.skip_display_tracks`,
-  `run.illumina_aligner`, `run.skip_display_tracks`, the `skipped` status), so an older validator rejects newer
-  bundles. Bump the schema for a structural change, such as new per-read-group products.
-- `_read_json` rejects duplicate JSON fields in the manifest, config and local template. `overlay:coverage` overlays the BigWigs. IDs with `:` are
-  generated, so they can never collide with a label. `annotation` stays reserved in both allocators.
+- `CoverageProducts` derives the available forms from technology and run options, and validates the method
+  ID against `bin/qa_strand_methods.json`. The selected BigWig paths must agree with the inventory, config and
+  coverage tree. `coverage/plus/<track>.bw` and `coverage/minus/<track>.bw` allow dotted IDs to coexist.
+- `STRAND_DEPTH` consumes the original BAM/BAI, existing mosdepth total U and FAI. It emits signed bedGraphs,
+  a method ID and the tool versions. Keep masks, the interval merge and the split-BAM oracle behind this seam.
+  Only the signed merge receives library direction. The descriptor is read eagerly and staged with the merge.
+- `overlay:coverage` is the default in `add`. `replace` opens `overlay:coverage-stranded` when it exists.
+  Nanopore keeps raw coverage and contributes one explicitly unstranded series to a signed overlay.
+- `_read_json` rejects duplicate fields in the manifest, config and local template. Generated IDs use `:`.
+  `annotation` stays reserved in both allocators.
 - Display thresholds are evidence-based (plan `2026-09-25-display-density.md`, Evidence). BAM, not CRAM: CRAM
   display files failed at about 2.5M records. `.bai`, not CSI: CSI crashed the Desktop window on dense contigs.
 - The resolvers in `assets/jbrowse/` rewrite every `LocalPathLocation`, including nested ones; new file types
@@ -112,7 +123,9 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
   tmeta = gmeta + `{id: "<ref>.<track>", reference}`, lmeta = tmeta + `{target, tag}` (SAMTOOLS_DISPLAY and DISPLAY_LEVEL only).
   The display seed and ceiling reach tasks through `task.ext`, never meta. `--illumina_aligner` and
   `--skip_display_tracks` only route (`illuminaAligner()`, `displayPolicy()`) and reach the bundle through
-  `inputs.run`; neither is in a meta map, so switching one re-runs only the tasks it replaces and the bundles.
+  `inputs.run`. `--strandedness` and `--stranded_coverage` also stay out of the process meta maps. The
+  coverage mode routes products and the library direction goes to the signed merge. The bundle inputs add
+  `strand_method` after grouping. `tests/stranded_coverage.sh` verifies the option transitions under `-resume`.
 - Assignment-wide data (track counts, samplesheet order, bundle prefix, a read group's other references, the BWA
   decision) lives in `planRun()`'s `assignments` / `bundles` / `track_order`. Only routing and the bundle stage
   (`JBROWSE_CONFIG` onward, meta = bmeta) read it.
@@ -123,6 +136,8 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
 - Command-line values are strings in Nextflow 26.04: `--zip` arrives as `'true'`, and `--zip false` as the
   string `'false'`, which Groovy treats as true. Test flags with `params.<name>.toString() == 'true'`, never
   with Groovy truth or `instanceof Boolean`. `validateParams()` accepts only `true`/`false`.
+- Coverage options are string enums. `validateParams()` rejects bare flags and non-string YAML values.
+  Quote `'off'` in YAML.
 - Params set in a profile's `params {}` block are not visible to `process.resourceLimits`, so `conf/test*.config`
   also set `process.resourceLimits` directly.
 
@@ -137,6 +152,8 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
 ## Verify
 `bash tests/lint.sh && bash tests/unit/run_unit.sh && bash tests/functions.sh && bash tests/sampling.sh &&
 bash tests/window_counts.sh && bash tests/mapper.sh && bash tests/pipeline.sh && bash tests/negatives.sh &&
-bash tests/extreme.sh && bash tests/extreme.sh --skip_display_tracks true`.
+bash tests/extreme.sh && bash tests/extreme.sh --skip_display_tracks true &&
+bash tests/strand_depth.sh && bash tests/strand_depth.sh --benchmark && bash tests/stranded_coverage.sh`.
+At acceptance also run `bash tests/strand_depth.sh --benchmark-full` for the 500-million-row case.
 Build the images first: `docker build -t localhost/quickalign-utils:0.1.0 containers/quickalign-utils` and
 `docker build -t localhost/quickalign-browser-test:4.3.0 containers/quickalign-browser-test`.

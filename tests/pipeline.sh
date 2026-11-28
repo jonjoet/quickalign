@@ -35,6 +35,7 @@ qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_rerun.py" "$RU
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_retarget.py" "$RUN/retarget" | tee "$RUN/check_retarget.log"
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_skip.py" "$RUN/skip" | tee "$RUN/check_skip.log"
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_display.py" "$RUN/multi" | tee "$RUN/check_display.log"
+# Cross-check the unstranded BigWigs against samtools depth on this fixture.
 mkdir -p "$RUN/coverage"
 for bw in "$RUN"/multi/intermediates/display/*/*.bw; do
     ref=$(basename "$(dirname "$bw")"); track=$(basename "$bw" .bw)

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""The coverage BigWig holds exactly `samtools depth -aa -s` of the full BAM: mosdepth --flag 1796 semantics
-(no deletions, overlapping mates counted once). Input: DIR of <stem>.bedgraph (bigWigToBedGraph of the BigWig)
-and <stem>.depth (samtools depth -aa -s of the BAM) pairs."""
+"""Compare the pipeline fixture's unstranded BigWigs with samtools depth -aa -s.
+
+Input DIR contains matched .bedgraph and .depth files for the fixture alignments.
+"""
 import sys
 from pathlib import Path
 
