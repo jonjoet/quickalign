@@ -158,8 +158,8 @@ From the two independent field-research reports (2026-11-27):
 - **Paired-record guard:** the method relies on every record in a paired BAM being exactly read 1 or read 2. Both
   aligner routes enforce it (BWA-MEM2 since phase 1).
 - **mosdepth 0.3.14 contained-mate undercount:** a proper mate lying wholly inside its longer mate loses depth after
-  the short mate ends. U already has it; the strand tracks reproduce it exactly. Issue draft:
-  `~/qbk-code/tmp/quickalign/20261126-205833-stranded-coverage-field-research-3401347/issue-draft-mosdepth-contained-mate.md`.
+  the short mate ends, when both CIGARs are a single operation. U already has it; the strand tracks reproduce it
+  exactly. Tracked in issue #24, with a draft upstream report.
 - **Residual mate-table retention:** an overlapping R2 that sorts first or ties its mate can stay in a pass's mate
   table until the end of its contig.
 - **Merge speed on large genomes:** worst case (depth changes at every base of a 3.1 Gb genome) extrapolates to
