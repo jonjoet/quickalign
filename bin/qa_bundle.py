@@ -979,7 +979,8 @@ def validate_bundle(path: Path) -> dict[str, Any]:
             except (OSError, UnicodeError) as exc:
                 raise ValidationError(f"Read group {track.track_id}: cannot read flagstat {path}: {exc}") from exc
             n = qualifying_reads(report, track.track_id)
-            if _json_bytes(group["coverage_scaling"]) != _json_bytes(_scaling_record(n)):
+            scaling = group["coverage_scaling"]
+            if type(scaling.get("factor")) is bool or scaling != _scaling_record(n):
                 raise ValidationError(f"Read group {track.track_id} has inconsistent coverage_scaling")
         if group != _read_group_record(track):
             raise ValidationError(f"Manifest read group {track.track_id} is inconsistent")

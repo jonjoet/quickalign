@@ -801,8 +801,10 @@ def test_scaled_coverage_matrix(tmp_path, mode, scale, illumina, ont, tech):
     ("off", lambda m, g: g.update(coverage_scaling={"n": 2}), "inconsistent"),
     ("replace", lambda m, g: g.pop("coverage_scaling"), "coverage_scaling"),
     ("replace", lambda m, g: g["coverage_scaling"].update(n=2.0), "coverage_scaling"),
-    ("replace", lambda m, g: g["coverage_scaling"].update(factor=500_001), "coverage_scaling"),
-    ("replace", lambda m, g: g["coverage_scaling"].update(n=4, factor=250_000), "coverage_scaling"),
+    pytest.param("replace", lambda m, g: g["coverage_scaling"].update(factor=500_001.0), "coverage_scaling",
+                 id="wrong-factor"),
+    pytest.param("replace", lambda m, g: g["coverage_scaling"].update(n=4, factor=250_000.0), "coverage_scaling",
+                 id="coordinated-n-and-factor"),
     ("replace", lambda m, g: g["coverage"]["stranded_scaled"].update(strand_recipe={}), "inconsistent"),
     ("replace", lambda m, g: g["coverage"]["stranded_scaled"].update(plus_file="coverage/plus/reads-one.bw"),
      "inconsistent"),
@@ -811,6 +813,28 @@ def test_scaled_manifest_tampering(tmp_path, scale, change, match):
     out, _ = build(tmp_path, coverage_inputs("add", scale=scale))
     edit_json(out / "manifest.json", lambda m: change(m, m["read_groups"][0]))
     with pytest.raises(ValidationError, match=match):
+        validate_bundle(out)
+
+
+@pytest.mark.parametrize("factor", [500_000, 500_000.0], ids=["integer", "float"])
+def test_integral_scaling_factor_json_spelling(tmp_path, factor):
+    out, _ = build(tmp_path, coverage_inputs("off", scale="add"))
+    edit_json(out / "manifest.json", lambda m: m["read_groups"][0]["coverage_scaling"].update(factor=factor))
+    result = validate_bundle(out)["read_groups"][0]["coverage_scaling"]
+    assert result["factor"] == factor and type(result["factor"]) is type(factor)
+
+
+@pytest.mark.parametrize("field,n", [("n", 1), ("factor", 1_000_000)])
+def test_scaling_numbers_reject_equal_booleans(tmp_path, field, n):
+    inputs = coverage_inputs("off", scale="replace")
+    staged = stage(tmp_path, inputs)
+    (staged / "alignments/reads-one.flagstat.txt").write_text(
+        FLAGSTAT.replace("2 + 0 primary mapped", f"{n} + 0 primary mapped")
+    )
+    out = tmp_path / "out.jbrowse"
+    qa_build_bundle.build(inputs, staged, out)
+    edit_json(out / "manifest.json", lambda m: m["read_groups"][0]["coverage_scaling"].update({field: True}))
+    with pytest.raises(ValidationError, match="coverage_scaling"):
         validate_bundle(out)
 
 
