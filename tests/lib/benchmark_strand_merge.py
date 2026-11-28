@@ -10,7 +10,8 @@ from pathlib import Path
 from time import monotonic
 
 from strand_bgzf import block
-from qa_strand_depth import BGZF_EOF, METHODS_PATH
+from qa_common import BGZF_EOF
+from qa_strand_depth import METHODS_PATH
 
 CONTIGS = 20
 LENGTH = 155_000_000

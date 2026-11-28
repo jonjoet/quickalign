@@ -25,6 +25,8 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
   `2026-11-26-rnaseq-coverage.md` define stranded coverage, schema 5 and its verification gates. Preserve both plans.
   `docs/research/2026-11-28-stranded-coverage-method.md` explains why the subtraction method is correct, with a
   measured worked example and the decision history.
+- `docs/superpowers/plans/2026-11-28-rnaseq-phase2-scaled-coverage.md` and its header amendments define scale
+  modes, per-reference denominators, product routing and the acceptance gates. Preserve the plan.
 
 ## Conventions (nf-core shape, as in cc_gcev)
 - One process per `modules/local/<tool>/main.nf` (UPPER_SNAKE_CASE). `subworkflows/local/{prepare_references,
@@ -87,13 +89,19 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
   `display_policy`.
 - `CoverageProducts` derives the available forms from technology and run options, and validates the method
   ID against `bin/qa_strand_methods.json`. The selected BigWig paths must agree with the inventory, config and
-  coverage tree. `coverage/plus/<track>.bw` and `coverage/minus/<track>.bw` allow dotted IDs to coexist.
+  coverage tree. Separate `plus/`, `minus/` and `scaled/` directories allow dotted IDs to coexist.
 - `STRAND_DEPTH` consumes the original BAM/BAI, existing mosdepth total U and FAI. It emits signed bedGraphs,
   a method ID and the tool versions. Keep masks, the interval merge and the split-BAM oracle behind this seam.
   Only the signed merge receives library direction. The seam selects its writer IDs eagerly. The merge
   stages the descriptor and its Python sources as inputs so recipe and code edits invalidate cached results.
-- `overlay:coverage` is the default in `add`. `replace` opens `overlay:coverage-stranded` when it exists.
-  Nanopore keeps raw coverage and contributes one explicitly unstranded series to a signed overlay.
+- `SCALE_COVERAGE` streams one selected integer bedGraph at a time, uses the shared flagstat denominator
+  parser and stages its scripts for cache invalidation. BedGraph and flagstat inputs stage under `input/`
+  so a group named `plus` or `minus` can write its output in the work root without overwriting the merge.
+  `JBROWSE_BUNDLE` writes the scaling record from the same report. The validator rederives it from the
+  inventoried flagstat.
+- Coverage conversion uses one `UCSC_BEDGRAPHTOBIGWIG` process keyed by track and product directory.
+  The default is the first available overlay in order, raw unstranded, raw signed, scaled unstranded,
+  scaled signed. Each Nanopore line in a signed overlay uses that overlay's unit.
 - `_read_json` rejects duplicate fields in the manifest, config and local template. Generated IDs use `:`.
   `annotation` and `overlay` stay reserved in both allocators.
 - Display thresholds are evidence-based (plan `2026-09-25-display-density.md`, Evidence). BAM, not CRAM: CRAM
@@ -126,9 +134,10 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
   tmeta = gmeta + `{id: "<ref>.<track>", reference}`, lmeta = tmeta + `{target, tag}` (SAMTOOLS_DISPLAY and DISPLAY_LEVEL only).
   The display seed and ceiling reach tasks through `task.ext`, never meta. `--illumina_aligner` and
   `--skip_display_tracks` only route (`illuminaAligner()`, `displayPolicy()`) and reach the bundle through
-  `inputs.run`. `--strandedness` and `--stranded_coverage` also stay out of the process meta maps. The
-  coverage mode routes products and the library direction goes to the signed merge. The bundle inputs add
-  `strand_method` after grouping. `tests/stranded_coverage.sh` verifies the option transitions under `-resume`.
+  `inputs.run`. Coverage policy also stays out of the process meta maps. The coverage modes route products
+  and the library direction goes to the signed merge. Scaler and converter take `val(product)` beside meta.
+  The bundle inputs add `strand_method` after grouping. `tests/stranded_coverage.sh` verifies the option
+  transitions under `-resume`.
 - Assignment-wide data (track counts, samplesheet order, bundle prefix, a read group's other references, the BWA
   decision) lives in `planRun()`'s `assignments` / `bundles` / `track_order`. Only routing and the bundle stage
   (`JBROWSE_CONFIG` onward, meta = bmeta) read it.

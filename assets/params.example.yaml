@@ -25,6 +25,7 @@ display_ceiling: 2500000
 display_seed: 42
 skip_display_tracks: false         # true: no sampled display BAMs; full BAMs and coverage are still produced
 
-# Coverage (README "Stranded Illumina coverage"). Keep enum values quoted in YAML.
+# Coverage (README "Stranded Illumina coverage" and "Scaled coverage"). Keep enum values quoted in YAML.
 strandedness: 'none'               # 'forward' or 'reverse' for stranded Illumina libraries
 stranded_coverage: 'off'           # 'add' keeps raw coverage, 'replace' keeps signed coverage for Illumina
+scaled_coverage: 'off'             # 'add' adds depth per million mapped reads, 'replace' publishes that unit only

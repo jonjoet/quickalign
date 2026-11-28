@@ -31,6 +31,8 @@ def run(tmp_path, rows, *, method=SINGLE, library="forward", bad_eof=None, corru
         paths[corrupt].write_bytes(data)
     plus, minus = tmp_path / "plus.bedgraph.gz", tmp_path / "minus.bedgraph.gz"
     merge("group", method, library, fai, paths, plus, minus)
+    for path in (plus, minus):
+        assert path.read_bytes()[4:8] == bytes(4)
     return gzip.open(plus, "rt").read(), gzip.open(minus, "rt").read()
 
 

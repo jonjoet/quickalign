@@ -45,6 +45,8 @@ expect_fail skip_yaml       "ERROR: --skip_display_tracks must be true or false"
 COVERAGE_INPUT=(--input "$FIX/read-groups.tsv" "${REF[@]}")
 expect_fail coverage_direction "requires --strandedness forward or reverse" "${COVERAGE_INPUT[@]}" --stranded_coverage add
 expect_fail coverage_bare "--stranded_coverage must be off, add, replace" "${COVERAGE_INPUT[@]}" --stranded_coverage
+expect_fail scale_bare "--scaled_coverage must be off, add, replace" "${COVERAGE_INPUT[@]}" --scaled_coverage
+expect_fail scale_invalid "--scaled_coverage must be off, add, replace" "${COVERAGE_INPUT[@]}" --scaled_coverage yes
 expect_fail direction_bare "--strandedness must be none, forward, reverse" "${COVERAGE_INPUT[@]}" --strandedness
 expect_fail direction_invalid "--strandedness must be none, forward, reverse" "${COVERAGE_INPUT[@]}" --strandedness sense
 printf 'stranded_coverage: off\n' > "$RUN/bad-coverage.yaml"
@@ -54,6 +56,13 @@ for item in 'numeric:1' 'list:["add"]' "empty:''"; do
     value=${item#*:}
     printf 'stranded_coverage: %s\n' "$value" > "$RUN/bad-coverage.yaml"
     expect_fail "coverage_yaml_$kind" "--stranded_coverage must be off, add, replace" "${COVERAGE_INPUT[@]}" -params-file "$RUN/bad-coverage.yaml"
+done
+for item in 'boolean:off' 'numeric:1' 'list:["add"]'; do
+    kind=${item%%:*}
+    value=${item#*:}
+    printf 'scaled_coverage: %s\n' "$value" > "$RUN/bad-scale.yaml"
+    expect_fail "scale_yaml_$kind" "--scaled_coverage must be off, add, replace" "${COVERAGE_INPUT[@]}" \
+        -params-file "$RUN/bad-scale.yaml"
 done
 # Skipping does not relax the display policy: the targets are still recorded, so they are still required.
 for skip in false true; do
@@ -133,7 +142,7 @@ echo "ok   colon_contig"
 sheet tagcoll "rep,nanopore,single,$FIX/nanopore.fastq,\nrep.1,nanopore,single,$FIX/nanopore.fastq,\n"
 run_nf tag_collision --input "$RUN/in/tagcoll/reads.csv" "${REF[@]}" --display_targets 1200000,2000000 \
     --save_intermediates true || { echo "FAIL tag_collision (see $RUN/tag_collision.log)" >&2; exit 1; }
-levels="$(cd "$RUN/tag_collision-out/intermediates/display/refa" && ls -1 -- *.level.tsv | sort | tr '\n' ' ')"
+levels="$(cd "$RUN/tag_collision-out/intermediates/display/refa" && ls -1 -- *.level.tsv | LC_ALL=C sort | tr '\n' ' ')"
 [[ "$levels" == "rep.1.1200k.level.tsv rep.1.2M.level.tsv rep.1200k.level.tsv rep.2M.level.tsv " ]] \
     || { echo "FAIL tag_collision: level records are '$levels'" >&2; exit 1; }
 [[ -d "$RUN/tag_collision-out/jbrowse/refa.jbrowse" ]] || { echo "FAIL tag_collision: no bundle" >&2; exit 1; }

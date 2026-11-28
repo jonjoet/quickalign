@@ -147,10 +147,10 @@ def main(repo, run):
 
 
 def published(run):
-    from check_rerun import SEAM_PREFIX, SIGNED, read_trace
+    from check_rerun import SCALED_STATES, SEAM_PREFIX, SIGNED, read_trace
 
     names = ("none-off", "forward-off", "forward-add", "reverse-add", "reverse-replace", "reverse-off",
-             "bwa-forward-add")
+             "bwa-forward-add", "scaled-forward-add-add", "bwa-forward-add-add")
     for name in names:
         path = run / name / "pipeline_info" / f"execution_trace_{name}.txt"
         tasks = {}
@@ -161,9 +161,12 @@ def published(run):
                 tasks[key] = status
         expected = {}
         if not name.endswith("-off"):
+            add_add = name.endswith("-add-add")
             for tag in SIGNED:
-                expected["MOSDEPTH_STRAND_PASSES", tag] = "CACHED" if name.startswith("reverse-") else "COMPLETED"
-                expected["MERGE_STRAND_DEPTH", tag] = "CACHED" if name == "reverse-replace" else "COMPLETED"
+                expected["MOSDEPTH_STRAND_PASSES", tag] = (
+                    "CACHED" if name.startswith("reverse-") or add_add else "COMPLETED")
+                expected["MERGE_STRAND_DEPTH", tag] = (
+                    "CACHED" if name == "reverse-replace" or add_add else "COMPLETED")
         assert tasks == expected, (name, tasks, expected)
         if not expected:
             continue
@@ -199,6 +202,24 @@ def published(run):
         minus = values(before_dir / f"minus/{track}.bw", lengths)
         assert plus["plasmid"][429] != -minus["plasmid"][429], (track, "plasmid:430 must be asymmetric")
     print("ok sense flip: published signed intermediates were overwritten with exchanged magnitudes")
+
+    scanned = False
+    merged = set()
+    for state in SCALED_STATES:
+        name = f"scaled-{state}"
+        direction, strand, _scale = state.split("-")
+        trace = run / name / "pipeline_info" / f"execution_trace_{name}.txt"
+        tasks = [(qualified.removeprefix(SEAM_PREFIX), tag, status)
+                 for qualified, tag, status, _ in read_trace(trace) if qualified.startswith(SEAM_PREFIX)]
+        wanted = []
+        if strand != "off":
+            for tag in SIGNED:
+                wanted.append(("MOSDEPTH_STRAND_PASSES", tag, "CACHED" if scanned else "COMPLETED"))
+                wanted.append(("MERGE_STRAND_DEPTH", tag, "CACHED" if direction in merged else "COMPLETED"))
+            scanned = True
+            merged.add(direction)
+        assert sorted(tasks) == sorted(wanted), (name, tasks, wanted)
+        print(f"ok {name}: strand scans and signed merge cache statuses")
 
 
 def precision(directory):

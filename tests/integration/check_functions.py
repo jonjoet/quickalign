@@ -25,12 +25,15 @@ def main(run_dir):
     assert parity["track_ids"] == track_ids(labels), (parity["track_ids"], track_ids(labels))
 
     multi = load(run, "multi")
-    assert multi["coverage"] == {"strandedness": "none", "stranded_coverage": "off"}
+    assert multi["coverage"] == {"strandedness": "none", "stranded_coverage": "off", "scaled_coverage": "off"}
     for direction in ("forward", "reverse"):
         for mode in ("off", "add", "replace"):
             coverage_run = json.loads((run / f"{direction}-{mode}.json").read_text())
-            assert coverage_run.pop("coverage") == {"strandedness": direction, "stranded_coverage": mode}
+            assert coverage_run.pop("coverage") == {
+                "strandedness": direction, "stranded_coverage": mode, "scaled_coverage": mode,
+            }
             assert coverage_run == {key: value for key, value in multi.items() if key != "coverage"}
+    assert load(run, "scaled-cli") == {**multi, "coverage": {**multi["coverage"], "scaled_coverage": "replace"}}
     assert [g["track_id"] for g in multi["groups"]] == IDS
     # Process inputs carry only per-task facts, so assignment changes do not invalidate cached tasks.
     assert all(set(g) == GROUP_KEYS for g in multi["groups"]), [sorted(g) for g in multi["groups"]]

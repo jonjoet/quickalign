@@ -22,7 +22,16 @@ for layout, positives, negatives in (("paired", 3, 2), ("interleaved", 4, 3)):
             (root / f"paired{mate + 1}.fastq").write_text("".join(pair[mate] for pair in records))
     else:
         (root / "interleaved.fastq").write_text("".join(r1 + r2 for r1, r2 in records))
-(root / "ont.fastq").write_text(record("long", reference[:3000]))
+(root / "ont.fastq").write_text(
+    record("long", reference[:3000])
+    + record("chim", reference[4000:6000] + reverse_complement(reference[8000:10500]))
+    + record("junk", "ACGGTCA" * 60)
+)
+(root / "collisions.csv").write_text(
+    "label,technology,layout,read1,read2\n"
+    "plus,illumina,single,single.fastq,\n"
+    "minus,illumina,single,single.fastq,\n"
+)
 with (root / "reads.csv").open("w", newline="") as stream:
     writer = csv.writer(stream)
     writer.writerow(("label", "technology", "layout", "read1", "read2", "reference"))

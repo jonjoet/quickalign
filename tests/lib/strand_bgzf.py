@@ -2,7 +2,7 @@
 import struct
 import zlib
 
-from qa_strand_depth import BGZF_EOF
+from qa_common import BGZF_EOF
 
 
 def block(data):

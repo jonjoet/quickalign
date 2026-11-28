@@ -5,7 +5,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$REPO/tests/lib/common.sh"
 source "$REPO/tests/lib/strand_oracle.sh"
 NF="${NEXTFLOW_BIN:-nextflow}"
-RUN="$(qa_start_run 'capstone: stranded coverage publication, cache, split-BAM oracle and browser' stranded-coverage)"
+RUN="$(qa_start_run 'capstone: stranded and scaled coverage publication, cache, oracles and browser' stranded-coverage)"
 echo "Artifacts: $RUN"
 qa_snapshot_source "$RUN"
 cd "$RUN"
@@ -47,7 +47,46 @@ for name in none-off forward-off forward-add reverse-add reverse-replace reverse
 done
 run_mode bwa-forward-add forward add --illumina_aligner bwa-mem2 -resume
 
-for name in forward-add reverse-add reverse-replace bwa-forward-add; do
+mkdir scaled-cache
+cd scaled-cache
+previous=
+for state in forward-off-off forward-off-add forward-off-replace forward-add-off forward-add-add \
+    forward-replace-replace forward-replace-add forward-replace-off forward-add-replace reverse-add-replace; do
+    name="scaled-$state"
+    IFS=- read -r direction mode scale <<< "$state"
+    args=()
+    if [[ -n "$previous" ]]; then
+        cp -a "$RUN/$previous" "$RUN/$name"
+        args=(-resume)
+    fi
+    run_mode "$name" "$direction" "$mode" --scaled_coverage "$scale" "${args[@]}"
+    previous=$name
+done
+cd "$RUN"
+run_mode bwa-forward-add-add forward add --scaled_coverage add --illumina_aligner bwa-mem2 -resume
+
+mkdir collisions-launch multi-launch
+(
+    cd collisions-launch
+    "$NF" run "$REPO/main.nf" -profile docker --max_cpus 4 --max_memory 6.GB \
+        --input "$RUN/input/collisions.csv" --fasta "$RUN/input/plasmid.fasta" --outdir "$RUN/collisions" \
+        --strandedness forward --stranded_coverage add --scaled_coverage add > "$RUN/collisions.log" 2>&1
+)
+(
+    cd multi-launch
+    "$NF" run "$REPO/main.nf" -profile docker --max_cpus 4 --max_memory 6.GB \
+        --input "$REPO/tests/fixtures/reads.csv" --references "$REPO/tests/fixtures/references.csv" \
+        --outdir "$RUN/scaled-multi" --scaled_coverage add > "$RUN/scaled-multi.log" 2>&1
+)
+mkdir -p readback/scaled-multi
+qa_in_image "$QA_BIGWIGTOBEDGRAPH_IMAGE" "$REPO" "$RUN" bash -euc '
+    for ref in refA refC; do
+        bigWigToBedGraph "scaled-multi/jbrowse/$ref.jbrowse/coverage/scaled/interleaved-reads.bw" \
+            "readback/scaled-multi/$ref.interleaved-reads.bg"
+    done
+'
+
+for name in forward-add reverse-add reverse-replace bwa-forward-add scaled-forward-add-add bwa-forward-add-add; do
     bundle="$RUN/$name/jbrowse/mixed.jbrowse"
     display="$RUN/$name/intermediates/display/mixed"
     output="$RUN/readback/$name"
@@ -65,10 +104,23 @@ for name in forward-add reverse-add reverse-replace bwa-forward-add; do
         qa_strand_oracle "$bundle/alignments/$track.bam" "$layout" "$output/oracle/$track"
     done
 done
+for name in scaled-forward-add-add bwa-forward-add-add; do
+    qa_in_image "$QA_SAMTOOLS_IMAGE" "$REPO" "$RUN" bash -euc '
+        for bundle in "$1"/jbrowse/*.jbrowse; do
+            for bam in "$bundle"/alignments/*.bam; do
+                printf "%s\t%s\t" "$(basename "$bundle" .jbrowse)" "$(basename "$bam" .bam)"
+                samtools view -c -F 3844 "$bam"
+            done
+        done
+    ' _ "$RUN/$name" > "$RUN/readback/$name/qualifying.tsv"
+    qa_in_image "$QA_SAMTOOLS_IMAGE" "$REPO" "$RUN" samtools view "$RUN/$name/jbrowse/mixed.jbrowse/alignments/ont.bam" \
+        > "$RUN/readback/$name/ont.sam"
+done
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_stranded_coverage.py" "$RUN" | tee bundle.log
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_rerun.py" --stranded "$RUN" | tee rerun.log
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_strand_depth.py" --published "$RUN" | tee oracle.log
 qa_in_browser "$RUN/forward-add/jbrowse/mixed.jbrowse" "$RUN/browser" --stranded | tee browser.log
+qa_in_browser "$RUN/scaled-forward-add-add/jbrowse/mixed.jbrowse" "$RUN/browser-scaled" --scaled | tee browser-scaled.log
 qa_check_source "$RUN"
 printf 'PASS %s\n' "$(date -Iseconds)" > RESULTS.txt
 echo "Artifacts: $RUN"

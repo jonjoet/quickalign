@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 /**
  * Render a quickalign bundle in pinned JBrowse Web 4.3.0 (tests only).
- *   node render_bundle.mjs --bundle DIR --artifacts DIR [--densest] [--expect-full-failure] [--stranded]
+ *   node render_bundle.mjs --bundle DIR --artifacts DIR [--densest] [--expect-full-failure] [--stranded] [--scaled]
  * Always: the default view must render every track (reference excepted) with no error.
  * --densest: the default view moved to the first read group's densest window must render.
  * --expect-full-failure: that read group's full BAM alone at that window must fail (track error, page crash or
  *   hang), which proves a fixture is dense enough to need the display track.
  * --stranded: open the signed track and mixed overlay from the tests/stranded_coverage.sh fixture, and
  *   read the signed scores JBrowse used to render the plot at plasmid base 430.
+ * --scaled: inspect both scaled signed displays and the individual scaled quantitative track at the same locus.
  * Writes <case>.json and <case>.png per case to --artifacts; exits 1 on any unmet expectation.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -27,14 +28,27 @@ const STRANDED_EXPECTED = {
     'ont (single) (unstranded)': 1,
   },
 };
+const SCALED_REP = { 'rep (single) +': Math.fround(2e6 / 3), 'rep (single) −': Math.fround(-1e6 / 3) };
+const SCALED_EXPECTED = {
+  'rep:coverage-stranded-scaled': SCALED_REP,
+  'overlay:coverage-stranded-scaled': {
+    ...SCALED_REP,
+    'rep.plus (paired) +': Math.fround(3e6 / 10), 'rep.plus (paired) −': Math.fround(-2e6 / 10),
+    'interleaved (interleaved) +': Math.fround(4e6 / 14), 'interleaved (interleaved) −': Math.fround(-3e6 / 14),
+    'ont (single) (unstranded)': 500000,
+  },
+};
+const SCALED_QUANTITATIVE = 'rep:coverage-scaled';
+const SCALED_UNIT = 'depth per million mapped reads';
 const TIMEOUT_MS = Number(process.env.RENDER_TIMEOUT_MS || 300000);
 
 function parseArgs(argv) {
-  const args = { densest: false, expectFullFailure: false, stranded: false };
+  const args = { densest: false, expectFullFailure: false, stranded: false, scaled: false };
   for (let i = 0; i < argv.length; i += 1) {
     const key = argv[i];
     if (key === '--densest') args.densest = true;
     else if (key === '--stranded') args.stranded = true;
+    else if (key === '--scaled') args.scaled = true;
     else if (key === '--expect-full-failure') args.expectFullFailure = true;
     else if (key === '--bundle' || key === '--artifacts') args[key.slice(2)] = argv[++i];
     else throw new Error(`unknown argument ${key}`);
@@ -70,6 +84,7 @@ async function render(browser, url, name, artifacts) {
   page.on('pageerror', error => pageErrors.push(error.message.slice(0, 200)));
   const started = Date.now();
   const result = { case: name, outcome: 'timeout', forceLoad: false, hangs: 0 };
+  const plateauCase = name === 'stranded' || name === 'scaled';
   await page.goto(`${url}/?config=/cfg/${name}.json`);
   const probe = () => page.evaluate(({ reference, plateau }) => {
     const view = window.JBrowseSession?.views?.[0];
@@ -81,25 +96,29 @@ async function render(browser, url, name, artifacts) {
       const display = track.displays[0];
       for (const part of display.PileupDisplay ? [display.PileupDisplay, display.SNPCoverageDisplay] : [display]) {
         const blocks = [...(part.blockState?.values() || [])];
+        const multi = part.type === 'MultiLinearWiggleDisplay';
+        const wiggle = multi || part.type === 'LinearWiggleDisplay';
+        const features = plateau != null && wiggle ? blocks.flatMap(block => [...(block.features?.values?.() ?? [])]
+          .map(feature => typeof feature.toJSON === 'function' ? feature.toJSON() : feature)
+          .filter(f => f.refName === 'plasmid' && f.start <= plateau && plateau < f.end)) : [];
         parts.push({
           id, type: part.type, tooLarge: Boolean(part.regionTooLarge),
           error: part.error ? String(part.error).slice(0, 200) : null,
           blockError: blocks.map(block => block.error && String(block.error).slice(0, 200)).find(Boolean) || null,
           filled: blocks.length > 0 && blocks.every(block => block.filled && !block.isRenderingPending),
-          ...(plateau != null && part.type === 'MultiLinearWiggleDisplay' ? {
+          ...(plateau != null && wiggle ? {
+            title: track.configuration.name.value,
             domain: part.domain,
             scaleType: part.scaleType,
             sources: part.sources?.map(({ name, color }) => ({ name, color })),
-            plateau: Object.fromEntries(blocks.flatMap(block => [...(block.features?.values?.() ?? [])]
-              .map(feature => typeof feature.toJSON === 'function' ? feature.toJSON() : feature)
-              .filter(f => f.refName === 'plasmid' && f.start <= plateau && plateau < f.end)
-              .map(f => [f.source, f.score]))),
+            plateau: multi ? Object.fromEntries(features.map(f => [f.source, f.score]))
+              : [...new Set(features.map(f => f.score))],
           } : {}),
         });
       }
     }
     return parts;
-  }, { reference: REFERENCE_TRACK, plateau: name === 'stranded' ? PLATEAU_BASE : null });
+  }, { reference: REFERENCE_TRACK, plateau: plateauCase ? PLATEAU_BASE : null });
   while (Date.now() - started < TIMEOUT_MS) {
     await page.waitForTimeout(2000);
     if (crashed) { result.outcome = 'page-crash'; break; }
@@ -108,7 +127,7 @@ async function render(browser, url, name, artifacts) {
       state = await Promise.race([probe(), new Promise((_, reject) => setTimeout(() => reject(new Error('unresponsive')), 20000))]);
     } catch (error) {
       if (crashed) { result.outcome = 'page-crash'; break; }
-      if (name === 'stranded' && error.message !== 'unresponsive') {
+      if (plateauCase && error.message !== 'unresponsive') {
         result.outcome = 'probe-error';
         result.probeError = error.message;
         break;
@@ -131,6 +150,17 @@ async function render(browser, url, name, artifacts) {
     if (state.length > 0 && state.every(part => part.filled)) { result.outcome = 'rendered'; break; }
   }
   if (name === 'stranded') result.signed = verifyStranded(result.state);
+  if (name === 'scaled' && result.outcome === 'rendered') {
+    const single = result.state.find(part => part.id === SCALED_QUANTITATIVE);
+    const signed = result.state.filter(part => part.id !== SCALED_QUANTITATIVE);
+    const titles = await Promise.all(result.state.map(part =>
+      typeof part.title === 'string' && part.title.includes(SCALED_UNIT)
+        && page.getByText(part.title, { exact: true }).first().isVisible()));
+    result.scaled = verifyStranded(signed, SCALED_EXPECTED) && titles.every(Boolean)
+      && single?.type === 'LinearWiggleDisplay' && single.scaleType === 'linear'
+      && single.domain?.[0] === 0 && single.domain?.[1] >= 1000000
+      && single.plateau.length === 1 && single.plateau[0] === 1000000;
+  }
   result.seconds = Math.round((Date.now() - started) / 1000);
   result.pageErrors = pageErrors.slice(0, 10);
   if (!crashed && result.outcome !== 'hang') {
@@ -142,16 +172,18 @@ async function render(browser, url, name, artifacts) {
   return result;
 }
 
-function verifyStranded(state) {
-  const ids = Object.keys(STRANDED_EXPECTED);
+function verifyStranded(state, scores = STRANDED_EXPECTED) {
+  const ids = Object.keys(scores);
   if (state?.length !== ids.length) return false;
   return state.every((part, index) => {
     if (part.id !== ids[index] || part.type !== 'MultiLinearWiggleDisplay' || !part.filled
         || part.error || part.blockError || part.scaleType !== 'linear') return false;
-    const expected = STRANDED_EXPECTED[part.id];
+    const expected = scores[part.id];
     const sources = Object.keys(expected);
+    const depths = Object.values(expected);
     return part.domain?.length === 2 && part.domain.every(Number.isFinite)
       && part.domain[0] < 0 && part.domain[1] > 0
+      && part.domain[0] <= Math.min(...depths) && part.domain[1] >= Math.max(...depths)
       && JSON.stringify(part.sources?.map(source => source.name)) === JSON.stringify(sources)
       && new Set(part.sources.map(source => source.color)).size === sources.length
       && Object.keys(part.plateau).length === sources.length
@@ -169,6 +201,8 @@ const densestLoc = `${densestWindow.contig}:${densestWindow.start + 1}..${Math.m
 const cases = [['default', config, 'rendered']];
 if (args.stranded) cases.push(['stranded', withView(config, STRANDED_LOC,
   [REFERENCE_TRACK, ...Object.keys(STRANDED_EXPECTED)]), 'rendered']);
+if (args.scaled) cases.push(['scaled', withView(config, STRANDED_LOC,
+  [REFERENCE_TRACK, ...Object.keys(SCALED_EXPECTED), SCALED_QUANTITATIVE]), 'rendered']);
 if (args.densest) cases.push(['densest', withView(config, densestLoc, null), 'rendered']);
 if (args.expectFullFailure) cases.push(['full-at-densest', withView(config, densestLoc, [REFERENCE_TRACK, first.track_id]), 'failure']);
 
@@ -178,7 +212,7 @@ let ok = true;
 for (const [name, , expected] of cases) {
   const result = await render(browser, server.url, name, args.artifacts);
   const met = expected === 'rendered'
-    ? result.outcome === 'rendered' && (name !== 'stranded' || result.signed)
+    ? result.outcome === 'rendered' && (name !== 'stranded' || result.signed) && (name !== 'scaled' || result.scaled)
     : ['error', 'page-crash', 'hang'].includes(result.outcome);
   ok = ok && met;
   console.log(`${met ? 'ok  ' : 'FAIL'} ${name}: ${result.outcome} (expected ${expected}; ${result.seconds}s${result.forceLoad ? ', force-load clicked' : ''})`);

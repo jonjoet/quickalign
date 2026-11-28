@@ -13,11 +13,10 @@ include { SAMTOOLS_DISPLAY      } from '../../modules/local/samtools/display/mai
 include { DISPLAY_SKIPPED       } from '../../modules/local/display_skipped/main'
 include { DISPLAY_LEVEL         } from '../../modules/local/display_level/main'
 include { MOSDEPTH              } from '../../modules/local/mosdepth/main'
+include { SCALE_COVERAGE        } from '../../modules/local/scale_coverage/main'
 include { UCSC_BEDGRAPHTOBIGWIG } from '../../modules/local/ucsc/bedgraphtobigwig/main'
 
 include { STRAND_DEPTH } from './strand_depth'
-include { UCSC_BEDGRAPHTOBIGWIG as UCSC_BEDGRAPHTOBIGWIG_PLUS
-          UCSC_BEDGRAPHTOBIGWIG as UCSC_BEDGRAPHTOBIGWIG_MINUS } from '../../modules/local/ucsc/bedgraphtobigwig/main'
 
 workflow DISPLAY_TRACKS {
     take:
@@ -26,7 +25,7 @@ workflow DISPLAY_TRACKS {
     ch_fai      // [rmeta, assembly.fasta.fai]
     policy      // Map: displayPolicy(). targets keep the user's order; skip_display_tracks only routes here
 
-    coverage
+    coverage    // Validated coverage policy, used only to route products and select the library
     strandDescriptor
 
     main:
@@ -36,52 +35,97 @@ workflow DISPLAY_TRACKS {
         .map { _refId, tmeta, bam, bai, bed -> [tmeta, bam, bai, bed] }
     WINDOW_COUNTS(ch_bam)
     MOSDEPTH(ch_bam.map { tmeta, bam, bai, _bed -> [tmeta, bam, bai] })
-    ch_by_strand = ch_bam.map { meta, bam, bai, _bed -> [meta, bam, bai] }
-        .join(MOSDEPTH.out.bedgraph, failOnMismatch: true, failOnDuplicate: true)
-        .map { meta, bam, bai, total -> [meta.reference, meta, bam, bai, total] }
+    ch_by_strand = ch_tracks.map { meta, bam, bai, _flagstat, _versions -> [meta.reference, meta, bam, bai] }
         .combine(ch_fai.map { meta, fai -> [meta.id, fai] }, by: 0)
-        .map { _ref, meta, bam, bai, total, fai -> [meta, bam, bai, total, fai] }
-        .branch { meta, _bam, _bai, _total, _fai ->
-            signed: strandEligible(meta, coverage)
-            raw_only: true
-        }
-    def both = coverage.stranded_coverage == 'add'
-    ch_raw_input = ch_by_strand.raw_only.map { meta, _bam, _bai, total, fai -> [meta, total, fai, false] }
-        .mix(both ? ch_by_strand.signed.map { meta, _bam, _bai, total, fai -> [meta, total, fai, true] } : channel.empty())
-    UCSC_BEDGRAPHTOBIGWIG(ch_raw_input.map { meta, total, fai, _signed -> [meta, total, fai] })
-    ch_raw_products = ch_raw_input.map { meta, _total, _fai, signed -> [meta, signed] }
-        .join(UCSC_BEDGRAPHTOBIGWIG.out.bigwig, failOnMismatch: true, failOnDuplicate: true)
-        .join(UCSC_BEDGRAPHTOBIGWIG.out.versions, failOnMismatch: true, failOnDuplicate: true)
-        .branch { _meta, signed, _raw, _versions ->
-            both: signed
-            raw_only: true
-        }
-
-    STRAND_DEPTH(ch_by_strand.signed, coverage.strandedness, strandDescriptor)
-    ch_signed_depth = STRAND_DEPTH.out.depth
-        .join(ch_by_strand.signed.map { meta, _bam, _bai, _total, fai -> [meta, fai] },
+        .map { _ref, meta, bam, bai, fai -> [meta, bam, bai, fai] }
+        .join(MOSDEPTH.out.bedgraph, failOnMismatch: true, failOnDuplicate: true)
+        .join(ch_tracks.map { meta, _bam, _bai, flagstat, _versions -> [meta, flagstat] },
               failOnMismatch: true, failOnDuplicate: true)
-    UCSC_BEDGRAPHTOBIGWIG_PLUS(ch_signed_depth.map { meta, plus, _minus, fai -> [meta, plus, fai] })
-    UCSC_BEDGRAPHTOBIGWIG_MINUS(ch_signed_depth.map { meta, _plus, minus, fai -> [meta, minus, fai] })
-    ch_signed_products = UCSC_BEDGRAPHTOBIGWIG_PLUS.out.bigwig
-        .join(UCSC_BEDGRAPHTOBIGWIG_MINUS.out.bigwig, failOnMismatch: true, failOnDuplicate: true)
-        .join(STRAND_DEPTH.out.method, failOnMismatch: true, failOnDuplicate: true)
-        .join(STRAND_DEPTH.out.versions, failOnMismatch: true, failOnDuplicate: true)
-        .join(UCSC_BEDGRAPHTOBIGWIG_PLUS.out.versions, failOnMismatch: true, failOnDuplicate: true)
-        .join(UCSC_BEDGRAPHTOBIGWIG_MINUS.out.versions, failOnMismatch: true, failOnDuplicate: true)
-        .map { meta, plus, minus, method, versions, plusVersion, minusVersion ->
-            [meta, plus, minus, method, versions + [plusVersion, minusVersion]]
+        .branch { meta, _bam, _bai, _fai, _total, _flagstat ->
+            signed: strandEligible(meta, coverage)
+            unsigned: true
         }
-    ch_stranded_products = both
-        ? ch_signed_products
-            .join(ch_raw_products.both, failOnMismatch: true, failOnDuplicate: true)
-            .map { meta, plus, minus, method, versions, _signed, raw, rawVersion ->
-                [meta.id, raw, plus, minus, method, versions + [rawVersion]]
+    STRAND_DEPTH(ch_by_strand.signed.map { meta, bam, bai, fai, total, _flagstat -> [meta, bam, bai, total, fai] },
+                 coverage.strandedness, strandDescriptor)
+    ch_depth = ch_by_strand.signed.map { meta, _bam, _bai, fai, total, flagstat -> [meta, fai, total, flagstat] }
+        .join(STRAND_DEPTH.out.depth, failOnMismatch: true, failOnDuplicate: true)
+        .mix(ch_by_strand.unsigned.map { meta, _bam, _bai, fai, total, flagstat -> [meta, fai, total, flagstat, [], []] })
+    ch_selected = ch_depth.map { meta, fai, total, flagstat, plus, minus ->
+        def streams = [:]
+        if (plus == [] || coverage.stranded_coverage == 'add') {
+            streams[''] = total
+        }
+        if (plus != []) {
+            streams['plus'] = plus
+            streams['minus'] = minus
+        }
+        [meta, fai, flagstat, streams]
+    }
+    def scaling = coverage.scaled_coverage != 'off'
+    ch_expected = ch_selected.map { meta, _fai, _flagstat, streams ->
+        def raw = streams.keySet().toList()
+        def scaled = raw.collect { product -> product == '' ? 'scaled' : 'scaled/' + product }
+        [meta, (coverage.scaled_coverage == 'replace' ? [] : raw) + (scaling ? scaled : [])]
+    }
+    ch_convert = coverage.scaled_coverage == 'replace' ? channel.empty()
+        : ch_selected.flatMap { meta, fai, _flagstat, streams ->
+            streams.collect { product, bedgraph -> [meta, product, bedgraph, fai] }
+        }
+    ch_scale_versions = channel.empty()
+    if (scaling) {
+        def binDir = file(strandDescriptor).parent
+        ch_scale = ch_selected.flatMap { meta, fai, flagstat, streams ->
+            streams.collect { product, bedgraph ->
+                [meta, product == '' ? 'scaled' : 'scaled/' + product, bedgraph, flagstat, fai]
             }
-        : ch_signed_products.map { meta, plus, minus, method, versions -> [meta.id, [], plus, minus, method, versions] }
-    ch_coverage_products = ch_stranded_products.mix(
-        ch_raw_products.raw_only.map { meta, _signed, raw, versions -> [meta.id, raw, [], [], '', [versions]] }
-    )
+        }
+        SCALE_COVERAGE(ch_scale.map { meta, product, bedgraph, flagstat, _fai -> [meta, product, bedgraph, flagstat] },
+                       [binDir.resolve('qa_scale_coverage.py'), binDir.resolve('qa_common.py')])
+        ch_convert = ch_convert.mix(SCALE_COVERAGE.out.bedgraph
+            .join(ch_scale.map { meta, product, _bedgraph, _flagstat, fai -> [meta, product, fai] },
+                  by: [0,1], failOnMismatch: true, failOnDuplicate: true))
+        ch_scale_versions = SCALE_COVERAGE.out.versions
+    }
+    UCSC_BEDGRAPHTOBIGWIG(ch_convert)
+    ch_bigwigs = UCSC_BEDGRAPHTOBIGWIG.out.bigwig
+        .join(UCSC_BEDGRAPHTOBIGWIG.out.versions, by: [0,1], failOnMismatch: true, failOnDuplicate: true)
+        .combine(ch_expected, by: 0)
+        .map { meta, product, bigwig, version, expected -> [groupKey(meta, expected.size()), product, bigwig, version] }
+        .groupTuple(remainder: true)
+        .map { key, products, bigwigs, versions -> [key.getGroupTarget(), products, bigwigs, versions] }
+        .join(ch_expected, failOnMismatch: true, failOnDuplicate: true)
+        .map { meta, products, bigwigs, versions, expected ->
+            if (products.size() != expected.size() || products.toSet() != expected.toSet()) {
+                throw new IllegalStateException("Coverage products for ${meta.id}: expected ${expected}, found ${products}")
+            }
+            [meta, expected.collectEntries { product -> [product, bigwigs[products.indexOf(product)]] },
+             expected.collect { product -> versions[products.indexOf(product)] }]
+        }
+    ch_strand_info = STRAND_DEPTH.out.method
+        .join(STRAND_DEPTH.out.versions, failOnMismatch: true, failOnDuplicate: true)
+        .mix(ch_by_strand.unsigned.map { meta, _bam, _bai, _fai, _total, _flagstat -> [meta, '', []] })
+    ch_bigwigs_with_scale_versions = ch_bigwigs.map { meta, bigwigs, versions -> [meta, bigwigs, versions, []] }
+    if (scaling) {
+        ch_scaled_expected = ch_expected.map { meta, products -> [meta, products.findAll { product -> product.startsWith('scaled') }] }
+        ch_scale_grouped = ch_scale_versions
+            .combine(ch_scaled_expected, by: 0)
+            .map { meta, product, version, expected -> [groupKey(meta, expected.size()), product, version] }
+            .groupTuple(remainder: true)
+            .map { key, products, versions -> [key.getGroupTarget(), products, versions] }
+            .join(ch_scaled_expected, failOnMismatch: true, failOnDuplicate: true)
+            .map { meta, products, versions, expected ->
+                if (products.size() != expected.size() || products.toSet() != expected.toSet()) {
+                    throw new IllegalStateException("Scaler versions for ${meta.id}: expected ${expected}, found ${products}")
+                }
+                [meta, expected.collect { product -> versions[products.indexOf(product)] }]
+            }
+        ch_bigwigs_with_scale_versions = ch_bigwigs.join(ch_scale_grouped, failOnMismatch: true, failOnDuplicate: true)
+    }
+    ch_coverage_products = ch_bigwigs_with_scale_versions
+        .join(ch_strand_info, failOnMismatch: true, failOnDuplicate: true)
+        .map { meta, bigwigs, versions, scaleVersions, method, strandVersions ->
+            [meta.id, bigwigs, method, strandVersions + versions + scaleVersions]
+        }
 
     def targets = policy.targets
     def nTargets = targets.size()
@@ -134,18 +178,19 @@ workflow DISPLAY_TRACKS {
         .join(ch_coverage_products, failOnMismatch: true, failOnDuplicate: true)
         .join(MOSDEPTH.out.versions.map { tmeta, versions -> [tmeta.id, versions] }, failOnMismatch: true, failOnDuplicate: true)
         .map { _id, tmeta, bam, bai, flagstat, versions, densityVersions, levels, displays, levelVersions,
-               raw, plus, minus, method, coverageVersions, mosdepthVersion ->
-            [tmeta, bam, bai, flagstat, levels, displays, raw, plus, minus, method,
+               bigwigs, method, coverageVersions, mosdepthVersion ->
+            [tmeta, bam, bai, flagstat, levels, displays, bigwigs, method,
              versions + [densityVersions] + levelVersions + [mosdepthVersion] + coverageVersions]
         }
 
     ch_versions = WINDOW_COUNTS.out.versions
-        .mix(ch_executed_versions, MOSDEPTH.out.versions, UCSC_BEDGRAPHTOBIGWIG.out.versions,
-             UCSC_BEDGRAPHTOBIGWIG_PLUS.out.versions, UCSC_BEDGRAPHTOBIGWIG_MINUS.out.versions)
+        .mix(ch_executed_versions, MOSDEPTH.out.versions)
         .map { _meta, versions -> versions }
+        .mix(UCSC_BEDGRAPHTOBIGWIG.out.versions.map { _meta, _product, version -> version },
+             ch_scale_versions.map { _meta, _product, version -> version })
         .mix(STRAND_DEPTH.out.versions.flatMap { _meta, versions -> versions })
 
     emit:
-    tracks   = ch_out        // [tmeta, bam, bai, flagstat, [level.tsv], [display bam/bai], raw, plus, minus, method, [versions.yml]]
+    tracks   = ch_out        // [tmeta, bam, bai, flagstat, [level.tsv], [display bam/bai], bigwigs by product, method, [versions.yml]]
     versions = ch_versions   // versions.yml files (run-wide collation only)
 }

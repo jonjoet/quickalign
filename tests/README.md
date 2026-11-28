@@ -81,8 +81,11 @@ fail-closed FASTQ and mate-pairing check, including consecutive pairs that share
 records, config and manifest shape, the aligner presets, the default-track and too-dense naming rules, bundles
 built with `--skip_display_tracks` (no display files, the default-view rule, the README), unsafe or incomplete
 bundle inputs, and validator tamper detection, including a `run` record that contradicts the presets or the
-display policy and duplicate JSON fields (`test_build_bundle.py`), ZIP and
-mapping summary
+display policy and duplicate JSON fields (`test_build_bundle.py`). Bundle tests also cover 256- and
+416-group cohorts, the 16 MiB manifest bound, numeric factor spellings, flagstat rederivation,
+and the raw and scaled precision statements in the manifest and generated README. Scaler tests
+cover the terminal BGZF marker, newline-terminated depth rows and plain gzip signed inputs
+(`test_scale_coverage.py`). Other checks cover ZIP and mapping summary
 (`test_zip_and_summary.py`), versions merging (`test_versions.py`), the committed fixture (`test_fixtures.py`), and
 that the utility image is Python 3.12.12 with no bioinformatics tools (`test_image.py`).
 **Artifacts:** `<stamp>-unit-<pid>/` with `RUN.txt`, `pytest.log` and `pytest/` (pytest's `--basetemp` trees).
@@ -324,9 +327,26 @@ exercise both default overlays. The independent oracle compares the published si
 from the published full BAMs, in both library directions and on a BWA-MEM2 run. It checks the stored
 binary32 scores directly and pins rounding around 2^24 with the production converter image.
 
+The scaling chain starts cold in `scaled-cache/`. With `forward` library direction, the strand/scale
+pairs are `off/off → off/add → off/replace → add/off → add/add → replace/replace → replace/add →
+replace/off → add/replace`. The last run flips `add/replace` to `reverse`. The checker pins the
+exact product tasks, tags, cache statuses and per-reference version fragments. The run-wide report
+must list the strand-pass process whenever it runs and contain no stray heredoc delimiter. The check also compares reused
+scaled BigWigs byte for byte, confirms the two published signs swap on reversal, and checks legacy
+mapping summaries.
+
+The add/add checks use the pinned samtools BAM count to verify every denominator for both Illumina
+aligners and Nanopore. The ONT reads include a chimera with a supplementary alignment and one unmapped
+read. The scaler oracle compares every stored interval to the binary32 result from the corresponding
+raw score. A separate `plus` and `minus` run checks for truncated staged inputs. The `reads.csv` run
+checks the different denominators on refA and refC for `interleaved-reads`, including zero scores and
+a null factor on refC.
+
 **Artifacts.** The `stranded-coverage` run contains `RUN.txt`, published directories and ZIPs, their traces,
-`readback/`, `coverage-precision/`, `precision.log`, `bundle.log`, `rerun.log` and `oracle.log`. `browser/stranded.json` records both displays'
-domains, source names and loaded signed values. `browser/stranded.png` shows the same locus.
+`readback/`, `coverage-precision/`, `precision.log`, `bundle.log`, `rerun.log` and `oracle.log`.
+`browser/stranded.json` records both raw signed displays' domains, source names and loaded values.
+`browser-scaled/scaled.json` records the scaled titles and plateau scores for the signed track, mixed
+overlay and individual quantitative track. The corresponding PNGs show the same locus.
 
 ## Fixtures
 

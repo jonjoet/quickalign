@@ -21,12 +21,14 @@ fn --input "$FIX/reads.csv" --references "$FIX/references.csv" --sample_name fix
    --outdir "$RUN/fresh" --out bwa.json > bwa.log 2>&1
 for mode in off add replace; do
     for direction in forward reverse; do
-        printf "strandedness: '%s'\nstranded_coverage: '%s'\n" "$direction" "$mode" > coverage.yaml
+        printf "strandedness: '%s'\nstranded_coverage: '%s'\nscaled_coverage: '%s'\n" "$direction" "$mode" "$mode" > coverage.yaml
         fn --input "$FIX/reads.csv" --references "$FIX/references.csv" --sample_name fixture --shuffle true \
            --outdir "$RUN/fresh" -params-file coverage.yaml --out "$direction-$mode.json" \
            > "$direction-$mode.log" 2>&1
     done
 done
+fn --input "$FIX/reads.csv" --references "$FIX/references.csv" --sample_name fixture --scaled_coverage replace \
+   --outdir "$RUN/fresh" --out scaled-cli.json > scaled-cli.log 2>&1
 fn --input "$FIX/read-groups.tsv" --fasta "$FIX/refA.fasta" --gff "$FIX/refA.gff3" --out single.json > single.log 2>&1
 fn --input "$FIX/read-groups.tsv" --fasta "$FIX/refC.fasta" --out nogff.json > nogff.log 2>&1
 TAGS=1,40,999,1000,1500,500000,1000000,1100000,2500000,12300000,1250000,999999999999
@@ -44,6 +46,13 @@ printf '\xef\xbb\xbflabel,technology,layout,read1,read2\r\nShort reads,illumina,
 fn --input crlf/reads.csv "${SINGLE[@]}" --out crlf.json > crlf.log 2>&1
 
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_functions.py" "$RUN"
+
+# Run the scaler on an integer stream with a different mapped and primary-mapped count.
+printf 'chr1\t0\t2\t-1\n' | gzip -c > scale-input.gz
+printf '0 + 0 primary duplicates\n3 + 0 mapped (75.00%% : N/A)\n2 + 0 primary mapped (50.00%% : N/A)\n' > scale-flagstat.txt
+qa_in_utils "$REPO" "$RUN" python3 "$REPO/bin/qa_scale_coverage.py" --track standalone \
+    --flagstat scale-flagstat.txt --bedgraph scale-input.gz --output scaled.bedgraph.gz
+printf 'chr1\t0\t2\t-500000.0\n' | diff - <(gzip -dc scaled.bedgraph.gz)
 
 expect_fail() {  # expect_fail NAME MESSAGE -- ARGS...
     local name=$1 message=$2; shift 3
