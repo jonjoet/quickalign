@@ -88,11 +88,12 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
   coverage tree. `coverage/plus/<track>.bw` and `coverage/minus/<track>.bw` allow dotted IDs to coexist.
 - `STRAND_DEPTH` consumes the original BAM/BAI, existing mosdepth total U and FAI. It emits signed bedGraphs,
   a method ID and the tool versions. Keep masks, the interval merge and the split-BAM oracle behind this seam.
-  Only the signed merge receives library direction. The descriptor is read eagerly and staged with the merge.
+  Only the signed merge receives library direction. The seam selects its writer IDs eagerly. The merge
+  stages the descriptor and its Python sources as inputs so recipe and code edits invalidate cached results.
 - `overlay:coverage` is the default in `add`. `replace` opens `overlay:coverage-stranded` when it exists.
   Nanopore keeps raw coverage and contributes one explicitly unstranded series to a signed overlay.
 - `_read_json` rejects duplicate fields in the manifest, config and local template. Generated IDs use `:`.
-  `annotation` stays reserved in both allocators.
+  `annotation` and `overlay` stay reserved in both allocators.
 - Display thresholds are evidence-based (plan `2026-09-25-display-density.md`, Evidence). BAM, not CRAM: CRAM
   display files failed at about 2.5M records. `.bai`, not CSI: CSI crashed the Desktop window on dense contigs.
 - The resolvers in `assets/jbrowse/` rewrite every `LocalPathLocation`, including nested ones; new file types

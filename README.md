@@ -179,10 +179,9 @@ Long reads,nanopore,single,nanopore.fastq.gz,,refB
   - `-._` are stripped at the ends
   - an empty result becomes `track`
   - collisions get `-2`, `-3`, and so on
-  - `annotation` is **reserved** for the bundle's annotation track, so a label such as `Annotation` gets
-    `annotation-2`. This is the one deliberate change to the old rule. quickalign 0.1.0 allocated `annotation` and
-    wrote a config with two `annotation` tracks, which its own validator rejects. It applies to unannotated
-    bundles too, so that IDs do not depend on the reference.
+  - `annotation` and `overlay` are reserved for the built-in annotation track and all-samples coverage IDs.
+    For example, `Annotation` gets `annotation-2` and `Overlay!` gets `overlay-2`. The same IDs apply to
+    every assigned reference.
 
   A read group therefore has the same track ID and BAM name in every bundle.
 - Within a bundle, tracks follow the same first-appearance order, restricted to that reference's read groups.
@@ -392,19 +391,24 @@ depths. The current genomic aligner presets are unspliced.
 
 The signed files are `coverage/plus/<track>.bw` and `coverage/minus/<track>.bw`. Both back one
 `<track>:coverage-stranded` track with positive plus and negative minus depth on a linear scale.
+Local autoscaling can put the largest plateaus on the top or bottom plot border.
 **Stranded coverage (all read groups)** overlays both signs of each Illumina group, plus one explicitly
 `unstranded` line for each Nanopore group. `add` opens the unstranded overlay and `replace` opens the
 stranded overlay when available. Nanopore-only bundles always keep and open the unstranded overlay.
 
 The paired method (`mosdepth-subtraction-v1`) makes four serial scans of the original BAM in addition
 to unstranded depth. The single-end method (`mosdepth-orientation-v1`) uses two additional scans.
-The signed magnitudes sum to the original mosdepth total. The manifest records the method, masks,
+At the counting seam, `plus + |minus| = unstranded` always holds in integers. BigWig stores binary32
+scores. The equality holds exactly in published BigWigs at loci with unstranded depth at most
+2^24 (16,777,216). Scores above that threshold can round, including in raw-only tracks.
+The manifest records the method, masks,
 arithmetic and selected library. An overlapping read 2 that sorts first or ties its mate can remain
 in a component's mate table until the end of its contig.
 
-In the two four-million-pair benchmark fixtures, the scans took 4.46× and 3.06× the unstranded scan
-time. Peak scan RSS was 52 MiB and 101 MiB. The 25-million-row merge pilot processed about 328,000
-input rows per second and used 19 MiB peak RSS, projecting about 25 minutes for 500 million input rows.
+In the phase 1 baseline, the two four-million-pair fixtures took 4.464× and 3.078× the unstranded scan
+time. Peak scan RSS was 54,411,264 and 106,512,384 bytes. The 25-million-row merge pilot processed
+318,384 input rows per second with 19,861,504 bytes of peak RSS, projecting about 26 minutes for
+500 million input rows.
 The reproducible benchmark commands and retained metrics are described in [tests/README.md](tests/README.md).
 
 ## Outputs
@@ -459,7 +463,9 @@ Each bundle (manifest schema 5):
 - an inventory of every file with its size and SHA-256.
 
 Every bundle is validated before publication. The validator checks the selected coverage inventory,
-portable config, localized template and manifest together. It accepts schema 5 and rejects duplicate JSON fields.
+portable config, localized template and manifest together. It accepts schema 5 and rejects duplicate JSON fields
+or track IDs. Keep `coverage/` limited to the selected products. Extra files there, including hidden files,
+fail validation.
 A reference without a GFF has no `annotation/` or `trix/` files, no annotation track and no text search.
 
 **Existing output directories.** If `<outdir>/jbrowse` already holds any entry this run would not produce, the run
