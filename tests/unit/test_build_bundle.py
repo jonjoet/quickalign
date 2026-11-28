@@ -745,6 +745,54 @@ FORM_SEMANTICS = {
 }
 
 
+@pytest.mark.parametrize("mode,scale", [("off", "off"), ("add", "off"), ("add", "add")])
+def test_raw_coverage_config_pin(tmp_path, mode, scale):
+    out, _ = build(tmp_path, coverage_inputs(mode, scale=scale))
+    config = config_of(out)
+    raw_sources = [
+        ("reads one (paired)", "coverage/reads-one.bw"),
+        ("Long reads, ONT (single)", "coverage/long-reads-ont.bw"),
+    ]
+    signed_sources = [
+        ("reads one (paired) +", "coverage/plus/reads-one.bw"),
+        ("reads one (paired) −", "coverage/minus/reads-one.bw"),
+    ]
+    expected = [
+        ("overlay:coverage", "Coverage (all read groups)", "MultiQuantitativeTrack", "MultiWiggleAdapter",
+         [{"type": "MultiLinearWiggleDisplay", "displayId": "overlay:coverage-MultiLinearWiggleDisplay",
+           "defaultRendering": "multiline"}], raw_sources),
+        ("overlay:coverage-stranded", "Stranded coverage (all read groups)", "MultiQuantitativeTrack",
+         "MultiWiggleAdapter", [{"type": "MultiLinearWiggleDisplay",
+                                "displayId": "overlay:coverage-stranded-MultiLinearWiggleDisplay",
+                                "defaultRendering": "multiline", "scaleType": "linear"}],
+         [*signed_sources, ("Long reads, ONT (single) (unstranded)", "coverage/long-reads-ont.bw")]),
+        ("reads-one:coverage", "reads one (paired) · coverage (all reads)", "QuantitativeTrack",
+         "BigWigAdapter", [], [(None, "coverage/reads-one.bw")]),
+        ("reads-one:coverage-stranded", "reads one (paired) · stranded coverage", "MultiQuantitativeTrack",
+         "MultiWiggleAdapter", [{"type": "MultiLinearWiggleDisplay",
+                                "displayId": "reads-one:coverage-stranded-MultiLinearWiggleDisplay",
+                                "defaultRendering": "multiline", "scaleType": "linear"}], signed_sources),
+        ("long-reads-ont:coverage", "Long reads, ONT (single) · coverage (all reads)", "QuantitativeTrack",
+         "BigWigAdapter", [], [(None, "coverage/long-reads-ont.bw")]),
+    ]
+    if mode == "off":
+        expected = [entry for entry in expected if not entry[0].endswith("-stranded")]
+    actual = []
+    for track in config["tracks"]:
+        track_id = track["trackId"]
+        if track["type"] == "AlignmentsTrack" or track_id.endswith("-scaled"):
+            continue
+        adapter = track["adapter"]
+        sources = adapter.get("subadapters", [adapter])
+        assert all(source["type"] == "BigWigAdapter" for source in sources)
+        actual.append((track_id, track["name"], track["type"], adapter["type"], track.get("displays", []),
+                       [(source.get("name"), source["bigWigLocation"]["uri"]) for source in sources]))
+    assert actual == expected
+    assert config["defaultSession"]["views"][0]["init"]["tracks"] == [
+        "assembly-ReferenceSequenceTrack", "overlay:coverage", "reads-one:display-1k",
+    ]
+
+
 @pytest.mark.parametrize("mode,scale,illumina,ont", [
     ("off", "off", "U", "U"),
     ("off", "add", "Uu", "Uu"),
@@ -759,8 +807,6 @@ FORM_SEMANTICS = {
 @pytest.mark.parametrize("tech", ["illumina", "mixed", "nanopore"])
 def test_scaled_coverage_matrix(tmp_path, mode, scale, illumina, ont, tech):
     out, _ = build(tmp_path / "matrix", coverage_inputs(mode, tech, scale=scale))
-    baseline, _ = build(tmp_path / "raw", coverage_inputs(mode, tech))
-    raw_config = {t["trackId"]: t for t in config_of(baseline)["tracks"]}
     manifest = validate_bundle(out)
     config = config_of(out)
     tracks = {t["trackId"]: t for t in config["tracks"]}
@@ -795,14 +841,10 @@ def test_scaled_coverage_matrix(tmp_path, mode, scale, illumina, ont, tech):
                 assert "depth per million mapped reads" in track["name"]
                 if form == "u":
                     assert track["type"] == "QuantitativeTrack"
-            else:
-                assert track == raw_config[track["trackId"]]
     assert files == {p.relative_to(out).as_posix() for p in (out / "coverage").rglob("*.bw")}
     for form, track_id in expected.items():
         if form.endswith("_scaled"):
             assert "depth per million mapped reads" in tracks[track_id]["name"]
-        else:
-            assert tracks[track_id] == raw_config[track_id]
     if "stranded_scaled" in expected and tech == "mixed":
         sources = tracks[expected["stranded_scaled"]]["adapter"]["subadapters"]
         assert [source["bigWigLocation"]["uri"] for source in sources] == [
@@ -810,8 +852,6 @@ def test_scaled_coverage_matrix(tmp_path, mode, scale, illumina, ont, tech):
             "coverage/scaled/long-reads-ont.bw",
         ]
         assert sources[-1]["name"] == "Long reads, ONT (single) (unstranded)"
-    if scale == "off":
-        assert config == config_of(baseline)
 
 
 @pytest.mark.parametrize("mode,scale,raw,stranded", [
