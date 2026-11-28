@@ -15,7 +15,7 @@ process MOSDEPTH_STRAND_PASSES {
     def commands = passes.collect { pass ->
         def includeMask = pass.include == null ? '' : "-i ${pass.include} "
         "mosdepth ${includeMask}-F ${pass.exclude} --threads ${threads} ${pass.name} ${bam}"
-    }.join('\n')
+    }.join('\n    ')
     """
     ${commands}
 

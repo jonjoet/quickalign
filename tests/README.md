@@ -330,7 +330,8 @@ binary32 scores directly and pins rounding around 2^24 with the production conve
 The scaling chain starts cold in `scaled-cache/`. With `forward` library direction, the strand/scale
 pairs are `off/off → off/add → off/replace → add/off → add/add → replace/replace → replace/add →
 replace/off → add/replace`. The last run flips `add/replace` to `reverse`. The checker pins the
-exact product tasks, tags, cache statuses and per-reference version fragments. It also compares reused
+exact product tasks, tags, cache statuses and per-reference version fragments. The run-wide report
+must list the strand-pass process whenever it runs and contain no stray heredoc delimiter. The check also compares reused
 scaled BigWigs byte for byte, confirms the two published signs swap on reversal, and checks legacy
 mapping summaries.
 

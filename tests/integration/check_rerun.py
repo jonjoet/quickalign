@@ -66,6 +66,18 @@ def read_trace(path):
             yield name, tag.removesuffix(")"), row["status"], row["hash"]
 
 
+def check_run_wide_versions(outdir, stranded, scaled):
+    path = outdir / "pipeline_info/software_versions.yml"
+    collated = path.read_text()
+    assert "END_VERSIONS" not in collated, f"{path}: stray END_VERSIONS heredoc delimiter"
+    lines = collated.splitlines()
+    strand_pass_header = f'"{SEAM_PREFIX}MOSDEPTH_STRAND_PASSES":'
+    assert (strand_pass_header in lines) == stranded, (path, strand_pass_header)
+    if stranded:
+        assert lines[lines.index(strand_pass_header) + 1] == "    mosdepth: 0.3.14", path
+    assert ('"QUICKALIGN:DISPLAY_TRACKS:SCALE_COVERAGE":' in lines) == scaled, path
+
+
 def stranded(run):
     stages = {
         "PREPARE_REFERENCE": REFERENCES, "DISPLAY_WINDOWS": REFERENCES, "SAMTOOLS_FAIDX": REFERENCES,
@@ -101,6 +113,7 @@ def stranded(run):
                 assert (SEAM_PREFIX in versions) == (mode != "off" and tag == "mixed"), (name, tag)
         assert tasks == expected_tasks, (name, tasks.items() - expected_tasks.items(),
                                           expected_tasks.items() - tasks.items())
+        check_run_wide_versions(run / name, stranded=mode != "off", scaled=False)
         print(f"ok {name}: task names, tags, cache statuses, and per-reference versions")
 
 
@@ -152,8 +165,9 @@ def scaled(run):
             tasks[stage, tag] = status
             if stage == "JBROWSE_BUNDLE":
                 work, = (run / "scaled-cache/work").glob(hash_ + "*")
-                fragments = [file.read_text().splitlines()[0].strip()
+                fragments = [file.read_text().splitlines()[0]
                              for file in (work / "inputs/versions").glob("*.yml")]
+                assert all(header.startswith('"') and header.endswith('":') for header in fragments), (work, fragments)
                 stages = Counter(header.rstrip('":').rsplit(":", 1)[-1] for header in fragments)
                 for coverage_stage in ("SCALE_COVERAGE", "UCSC_BEDGRAPHTOBIGWIG"):
                     assert stages[coverage_stage] == versions[tag][coverage_stage], (name, tag, stages, versions)
@@ -161,8 +175,7 @@ def scaled(run):
                 assert stages["MOSDEPTH_STRAND_PASSES"] == len(SIGNED) * signed, (name, tag, stages)
                 assert stages["MERGE_STRAND_DEPTH"] == len(SIGNED) * signed, (name, tag, stages)
         assert tasks == expected, (name, tasks.items() - expected.items(), expected.items() - tasks.items())
-        collated = (run / name / "pipeline_info/software_versions.yml").read_text()
-        assert ('"QUICKALIGN:DISPLAY_TRACKS:SCALE_COVERAGE":\n' in collated) == (scale != "off"), name
+        check_run_wide_versions(run / name, stranded=strand != "off", scaled=scale != "off")
         print(f"ok {name}: task names, tags, cache statuses, and per-reference versions")
 
 
