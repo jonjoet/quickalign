@@ -21,6 +21,7 @@ workflow BUILD_BUNDLES {
     jbrowse_assets  // Path: assets/jbrowse
     bundles         // List<Map>: planRun().bundles, bmeta per reference
     track_order     // Map: track_id -> samplesheet order
+    grouped_overlays // Map: reference id -> projected overlays in groups sheet order
     display         // Map: displayPolicy() [targets: List<Long>, ceiling: Long, seed: Long, skip_display_tracks: Boolean]
     illumina_aligner // String: 'minimap2' or 'bwa-mem2' (illuminaAligner())
 
@@ -56,6 +57,7 @@ workflow BUILD_BUNDLES {
                 reference : [id: bmeta.id, display_name: bmeta.fasta_name, order: bmeta.order],
                 annotation: bmeta.has_gff ? [display_name: bmeta.gff_name] : null,
                 tracks    : orderedTracks(tmetas),
+                grouped_overlays: grouped_overlays[bmeta.id],
                 run       : run,
             ]
             [bmeta, inputs, fasta, fai, gff, tbi, contigs, bams, bais, flagstats, levels, displays, bigwigs, refVersions + trackVersions]

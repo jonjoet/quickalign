@@ -3,6 +3,7 @@ import json
 import shutil
 import stat
 import subprocess
+from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
 
@@ -11,7 +12,7 @@ import pytest
 import qa_build_bundle
 import qa_bundle_config
 from qa_bundle import (ANNOTATION_TRACK_ID, OVERLAY_TRACK_ID, STRANDED_OVERLAY_TRACK_ID, STRAND_METHODS, config_from_inputs, levels_from_dir, load_levels,
-                       make_config, parse_level, tracks_from_manifest, validate_bundle)
+                       make_config, parse_level, tracks_from_manifest, validate_bundle, _json_bytes, _localize_config)
 from qa_common import RESERVED_TRACK_IDS, ValidationError, level_tag
 
 BIN = Path(__file__).resolve().parents[2] / "bin"
@@ -35,6 +36,7 @@ INPUTS = {
     "reference": {"id": "refA", "display_name": "ref original.fa", "order": 0},
     "annotation": {"display_name": "genes original.gff3"},
     "tracks": TRACKS,
+    "grouped_overlays": [],
     "run": RUN,
 }
 UNANNOTATED = {**INPUTS, "prefix": "sample_refC", "annotation": None}
@@ -207,6 +209,7 @@ def test_builds_a_valid_schema_5_bundle(tmp_path):
     out, counts = build(tmp_path)
     manifest = validate_bundle(out)
     assert manifest["schema_version"] == 5
+    assert manifest["grouped_overlays"] == []
     config = config_of(out)
     assert [track["trackId"] for track in config["tracks"]] == [
         ANNOTATION_TRACK_ID, OVERLAY_TRACK_ID,
@@ -932,3 +935,133 @@ def test_bundle_denominator_zero_or_unused(tmp_path, scale):
         assert group["coverage_scaling"]["factor"] is None
     else:
         assert "coverage_scaling" not in group
+
+
+GROUPED = [
+    {"name": "Team!", "members": [
+        {"track_id": "long-reads-ont", "group": "Long", "color": "#959609"},
+        {"track_id": "reads-one", "group": "Short", "color": "#458bfe"},
+    ]},
+    {"name": "team?", "members": [
+        {"track_id": "long-reads-ont", "group": "Long", "color": "#959609"},
+    ]},
+]
+GROUPED_IDS = ["overlay:group:Team!", "overlay:group:team?"]
+
+
+@pytest.mark.parametrize("mode", ["off", "add", "replace"])
+@pytest.mark.parametrize("scale", ["off", "add", "replace"])
+def test_grouped_coverage_uses_member_forms(tmp_path, mode, scale):
+    inputs = {**coverage_inputs(mode, scale=scale), "annotation": INPUTS["annotation"], "grouped_overlays": GROUPED}
+    out, _ = build(tmp_path, inputs)
+    manifest = validate_bundle(out)
+    assert manifest["grouped_overlays"] == GROUPED
+    config = config_of(out)
+    assert config["defaultSession"]["views"][0]["init"] == {
+        "assembly": "assembly", "loc": "ctg:1..4",
+        "tracks": ["assembly-ReferenceSequenceTrack", "annotation", *GROUPED_IDS, "reads-one:display-1k"],
+    }
+    all_samples_ids = set(manifest["coverage_overlay_track_ids"].values())
+    first_grouped = 1 + len(all_samples_ids)
+    assert {track["trackId"] for track in config["tracks"][1:first_grouped]} == all_samples_ids
+    all_samples = config["tracks"][1:first_grouped]
+    assert all("height" not in track["displays"][0] for track in all_samples)
+    grouped = config["tracks"][first_grouped:first_grouped + 2]
+    assert [track["trackId"] for track in grouped] == GROUPED_IDS
+    directory = "coverage/" if scale == "off" else "coverage/scaled/"
+    unit = "" if scale == "off" else " · depth per million mapped reads"
+    ont_uri = directory + "long-reads-ont.bw"
+    signed = mode != "off"
+    assert [track["name"] for track in grouped] == [
+        "Team! · " + ("stranded coverage" if signed else "coverage") + unit, "team? · coverage" + unit,
+    ]
+    expected = [
+        [("± Long reads, ONT · Long" if signed else "Long reads, ONT · Long", "Long", "#959609", ont_uri)],
+        [("Long reads, ONT · Long", "Long", "#959609", ont_uri)],
+    ]
+    if signed:
+        expected[0] += [
+            ("+ reads one · Short", "Short", "#458bfe", directory + "plus/reads-one.bw"),
+            ("− reads one · Short", "Short", "#458bfe", directory + "minus/reads-one.bw"),
+        ]
+    else:
+        expected[0].append(("reads one · Short", "Short", "#458bfe", directory + "reads-one.bw"))
+    for index, (track, sources) in enumerate(zip(grouped, expected, strict=True)):
+        assert track["displays"] == [{
+            "type": "MultiLinearWiggleDisplay", "displayId": GROUPED_IDS[index] + "-MultiLinearWiggleDisplay",
+            "defaultRendering": "multiline", "height": 200, **({"scaleType": "linear"} if signed and index == 0 else {}),
+        }]
+        assert [(a["name"], a["group"], a["color"], a["bigWigLocation"]["uri"])
+                for a in track["adapter"]["subadapters"]] == [
+            (text + " " * len(text), group, color, uri) for text, group, color, uri in sources
+        ]
+
+
+@pytest.mark.parametrize("members,height", [(8, 200), (9, 224)])
+def test_grouped_legend_height(tmp_path, members, height):
+    inputs = coverage_inputs("replace", "illumina")
+    inputs["tracks"] = [{**inputs["tracks"][0], "track_id": f"rep-{n}", "label": f"Replicate {n}", "order": n}
+                        for n in range(members)]
+    inputs["grouped_overlays"] = [{"name": "Replicates", "members": [
+        {"track_id": track["track_id"], "group": "Treatment", "color": "#458bfe"} for track in inputs["tracks"]
+    ]}]
+    out, _ = build(tmp_path, inputs, densest={track["track_id"]: 10 for track in inputs["tracks"]})
+    overlay = next(track for track in config_of(out)["tracks"] if track["trackId"] == "overlay:group:Replicates")
+    assert len(overlay["adapter"]["subadapters"]) == members * 2
+    assert overlay["displays"][0]["height"] == height
+
+
+def test_grouped_default_without_alignment(tmp_path):
+    inputs = {**SKIPPED, "grouped_overlays": GROUPED}
+    out, _ = build(tmp_path, inputs)
+    assert config_of(out)["defaultSession"]["views"][0]["init"]["tracks"] == [
+        "assembly-ReferenceSequenceTrack", "annotation", *GROUPED_IDS,
+    ]
+
+
+@pytest.mark.parametrize("change", [
+    lambda record: record.pop("grouped_overlays"),
+    lambda record: record.update(grouped_overlays={}),
+    lambda record: record["grouped_overlays"][0].update(extra=True),
+    lambda record: record["grouped_overlays"][0].update(name=""),
+    lambda record: record["grouped_overlays"][0].update(members=[]),
+    lambda record: record["grouped_overlays"][1].update(name="Team!"),
+    lambda record: record["grouped_overlays"][0]["members"][0].pop("group"),
+    lambda record: record["grouped_overlays"][0]["members"][0].update(group=" "),
+    lambda record: record["grouped_overlays"][0]["members"][0].update(track_id=[]),
+    lambda record: record["grouped_overlays"][0]["members"][0].update(track_id="absent"),
+    lambda record: record["grouped_overlays"][0]["members"][0].update(track_id="reads-one"),
+    lambda record: record["grouped_overlays"][0]["members"][0].update(color="#ABCDEF"),
+])
+def test_invalid_grouped_records(tmp_path, change):
+    inputs = {**UNANNOTATED, "grouped_overlays": deepcopy(GROUPED)}
+    out, _ = build(tmp_path, inputs)
+    change(inputs)
+    with pytest.raises(ValidationError, match="grouped_overlays"):
+        qa_build_bundle.check_inputs(inputs)
+    edit_json(out / "manifest.json", change)
+    with pytest.raises(ValidationError, match="grouped_overlays"):
+        validate_bundle(out)
+
+
+@pytest.mark.parametrize("change", [
+    lambda manifest: manifest["grouped_overlays"].reverse(),
+    lambda manifest: manifest["grouped_overlays"][0]["members"].reverse(),
+    lambda manifest: manifest["grouped_overlays"][0]["members"][0].update(color="#ffffff"),
+])
+def test_grouped_manifest_rebuilds_config(tmp_path, change):
+    out, _ = build(tmp_path, {**UNANNOTATED, "grouped_overlays": GROUPED})
+    edit_json(out / "manifest.json", change)
+    with pytest.raises(ValidationError, match="config.json does not match the manifest"):
+        validate_bundle(out)
+
+
+def test_grouped_config_and_template_must_match_intact_manifest(tmp_path):
+    out, _ = build(tmp_path, {**UNANNOTATED, "grouped_overlays": GROUPED})
+    config = config_of(out)
+    defaults = config["defaultSession"]["views"][0]["init"]["tracks"]
+    defaults[1:3] = reversed(defaults[1:3])
+    (out / "config.json").write_bytes(_json_bytes(config))
+    (out / "local.template.jbrowse").write_bytes(_json_bytes(_localize_config(config)))
+    with pytest.raises(ValidationError, match="config.json does not match the manifest"):
+        validate_bundle(out)

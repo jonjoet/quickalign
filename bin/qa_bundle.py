@@ -525,14 +525,15 @@ def _legend_name(text: str) -> str:
     return text + " " * len(text)
 
 
-def series(track: BundleTrack, form: str) -> list[dict[str, Any]]:
+def series(track: BundleTrack, form: str, *, group: str | None = None) -> list[dict[str, Any]]:
+    name = track.name if group is None else f"{track.label} · {group}"
     if form.startswith("stranded"):
         if track.coverage.strand_method:
-            return [_bigwig(_legend_name(f"{sign} {track.name}"), path)
+            return [_bigwig(_legend_name(f"{sign} {name}"), path)
                     for sign, path in zip(("+", "−"), track.coverage.files_for(form), strict=True)]
         unsigned = "unstranded_scaled" if form.endswith("_scaled") else "unstranded"
-        return [_bigwig(_legend_name(f"± {track.name}"), track.coverage.files_for(unsigned)[0])]
-    return [_bigwig(track.name, track.coverage.files_for(form)[0])]
+        return [_bigwig(_legend_name(f"± {name}"), track.coverage.files_for(unsigned)[0])]
+    return [_bigwig(name if group is None else _legend_name(name), track.coverage.files_for(form)[0])]
 
 
 def _coverage_overlay(track_id: str, name: str, category: list[str], series: list[dict[str, Any]],
@@ -544,6 +545,24 @@ def _coverage_overlay(track_id: str, name: str, category: list[str], series: lis
     return {"type": "MultiQuantitativeTrack", "trackId": track_id, "name": name, "assemblyNames": [ASSEMBLY],
             "category": category, "adapter": {"type": "MultiWiggleAdapter", "subadapters": series},
             "displays": [display]}
+
+
+def _grouped_overlay(overlay: dict[str, Any], by_id: dict[str, BundleTrack]) -> dict[str, Any]:
+    members = overlay["members"]
+    tracks = tuple(by_id[member["track_id"]] for member in members)
+    form = list(_overlay_ids(tracks))[-1]
+    signed = form.startswith("stranded")
+    name = overlay["name"] + (" · stranded coverage" if signed else " · coverage")
+    if form.endswith("_scaled"):
+        name += f" · {SCALING_UNIT}"
+    sources = [
+        {**source, "group": member["group"], "color": member["color"]}
+        for track, member in zip(tracks, members, strict=True)
+        for source in series(track, form, group=member["group"])
+    ]
+    config = _coverage_overlay(f"overlay:group:{overlay['name']}", name, ["Coverage"], sources, signed=signed)
+    config["displays"][0]["height"] = max(200, 12 * len(sources) + 8)
+    return config
 
 
 def _check_config_track_ids(config: dict[str, Any]) -> None:
@@ -559,7 +578,8 @@ def _check_config_track_ids(config: dict[str, Any]) -> None:
 
 
 def make_config(contigs: dict[str, int], annotation_display: str | None,
-                tracks: tuple[BundleTrack, ...]) -> dict[str, Any]:
+                tracks: tuple[BundleTrack, ...],
+                grouped_overlays: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Portable config.json (before JBROWSE_TEXT_INDEX adds text search for annotated bundles)."""
     if not contigs:
         raise ValidationError("The reference has no contigs")
@@ -586,6 +606,9 @@ def make_config(contigs: dict[str, int], annotation_display: str | None,
         jbrowse_tracks.append(_coverage_overlay(
             track_id, name, ["Coverage"], [source for track in tracks for source in series(track, form)],
             signed=signed))
+    tracks_by_id = {track.track_id: track for track in tracks}
+    grouped = [_grouped_overlay(overlay, tracks_by_id) for overlay in (grouped_overlays or [])]
+    jbrowse_tracks.extend(grouped)
     for track in tracks:
         category = ["Alignments", track.technology.title(), track.label]
         metadata = {"technology": track.technology, "layout": track.layout, "read1": track.read1,
@@ -616,8 +639,8 @@ def make_config(contigs: dict[str, int], annotation_display: str | None,
                 })
     first_contig, first_length = next(iter(contigs.items()))
     default = tracks[0].default_track_id
-    overlay = next(iter(overlays.values()))
-    visible = [REFERENCE_TRACK_ID, *([ANNOTATION_TRACK_ID] if annotated else []), overlay,
+    open_overlays = [overlay["trackId"] for overlay in grouped] or [next(iter(overlays.values()))]
+    visible = [REFERENCE_TRACK_ID, *([ANNOTATION_TRACK_ID] if annotated else []), *open_overlays,
                *([default] if default else [])]
     config = {
         "assemblies": [{
@@ -726,6 +749,7 @@ def _check_run(run: Any, tracks: tuple[BundleTrack, ...], policy: tuple[list[int
 def make_manifest(
     root: Path, *, sample_name: str, reference_id: str, reference_display: str, annotation_display: str | None,
     contigs: dict[str, int], tracks: tuple[BundleTrack, ...], tool_versions: dict[str, str], run: dict[str, Any],
+    grouped_overlays: list[dict[str, Any]],
 ) -> dict[str, Any]:
     annotated = annotation_display is not None
     return {
@@ -739,6 +763,7 @@ def make_manifest(
                        "files": list(ANNOTATION_FILES)} if annotated else None,
         "display_policy": _policy_record(*_shared_policy(tracks)),
         "coverage_overlay_track_ids": _overlay_ids(tracks),
+        "grouped_overlays": grouped_overlays,
         "read_groups": [_read_group_record(track) for track in tracks],
         "warnings": [],
         "tool_versions": dict(sorted(tool_versions.items())),
@@ -934,6 +959,33 @@ def coverage_paths(root: Path) -> set[str]:
             if path.is_symlink() or not path.is_dir()}
 
 
+def _check_grouped_overlays(overlays: Any, track_ids: set[str]) -> None:
+    if not isinstance(overlays, list):
+        raise ValidationError("grouped_overlays must be a list")
+    names: set[str] = set()
+    for overlay in overlays:
+        if not isinstance(overlay, dict) or set(overlay) != {"name", "members"}:
+            raise ValidationError("grouped_overlays entries must have name and members")
+        name, members = overlay["name"], overlay["members"]
+        if not isinstance(name, str) or not name.strip() or name in names:
+            raise ValidationError("grouped_overlays names must be nonempty and unique")
+        names.add(name)
+        if not isinstance(members, list) or not members:
+            raise ValidationError(f"grouped_overlays {name!r} needs a nonempty members list")
+        seen: set[str] = set()
+        for member in members:
+            if not isinstance(member, dict) or set(member) != {"track_id", "group", "color"}:
+                raise ValidationError(f"grouped_overlays {name!r} members must have track_id, group and color")
+            track_id, group, color = member["track_id"], member["group"], member["color"]
+            if not isinstance(track_id, str) or track_id not in track_ids or track_id in seen:
+                raise ValidationError(f"grouped_overlays {name!r} has an unknown or repeated track_id: {track_id!r}")
+            seen.add(track_id)
+            if not isinstance(group, str) or not group.strip():
+                raise ValidationError(f"grouped_overlays {name!r} member {track_id!r} needs a nonempty group")
+            if not isinstance(color, str) or not re.fullmatch(r"#[0-9a-f]{6}", color):
+                raise ValidationError(f"grouped_overlays {name!r} member {track_id!r} has an invalid color")
+
+
 def validate_bundle(path: Path) -> dict[str, Any]:
     """Check a finished bundle: inventory safety and sizes, the schema-5 manifest, and that config.json and
     local.template.jbrowse are exactly what the manifest implies. Hashes record creation provenance.
@@ -974,6 +1026,8 @@ def validate_bundle(path: Path) -> dict[str, Any]:
                               for name, length in contigs.items()):
         raise ValidationError("Manifest reference contigs are invalid")
     tracks = tracks_from_manifest(manifest)
+    grouped_overlays = manifest.get("grouped_overlays")
+    _check_grouped_overlays(grouped_overlays, {track.track_id for track in tracks})
     for group, track in zip(manifest["read_groups"], tracks, strict=True):
         if not set(track.files) <= seen:
             raise ValidationError(f"Track files missing from manifest: {track.track_id}")
@@ -1009,7 +1063,7 @@ def validate_bundle(path: Path) -> dict[str, Any]:
     _check_config_track_ids(config)
     portable = dict(config)
     search = portable.pop("aggregateTextSearchAdapters", None)
-    if portable != make_config(contigs, annotation_display, tracks):
+    if portable != make_config(contigs, annotation_display, tracks, grouped_overlays):
         raise ValidationError("config.json does not match the manifest")
     if annotated:
         _check_trix(search)
@@ -1042,6 +1096,7 @@ def check_inputs(inputs: dict) -> None:
     reserved = RESERVED_TRACK_IDS.intersection(ids)
     if reserved:
         raise ValidationError(f"Bundle inputs contain reserved track IDs in bundle inputs: {sorted(reserved)}")
+    _check_grouped_overlays(inputs.get("grouped_overlays"), set(ids))
     if orders != sorted(set(orders)):
         raise ValidationError("Tracks must arrive sorted by samplesheet order")
     run = inputs["run"]
@@ -1079,4 +1134,5 @@ def tracks_from_inputs(inputs: dict, levels: dict[str, tuple[DisplayLevel, ...]]
 def config_from_inputs(inputs: dict, contigs: dict[str, int], levels: dict[str, tuple[DisplayLevel, ...]]) -> dict[str, Any]:
     """The portable config (without text search) implied by one bundle's inputs and display levels."""
     annotation = inputs["annotation"]
-    return make_config(contigs, annotation["display_name"] if annotation else None, tracks_from_inputs(inputs, levels))
+    return make_config(contigs, annotation["display_name"] if annotation else None, tracks_from_inputs(inputs, levels),
+                       inputs["grouped_overlays"])

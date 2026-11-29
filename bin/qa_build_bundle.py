@@ -110,6 +110,7 @@ def build(inputs: dict, staged: Path, outdir: Path) -> dict:
         reference_display=inputs["reference"]["display_name"],
         annotation_display=annotation["display_name"] if annotated else None,
         contigs=contigs, tracks=final_tracks, tool_versions=versions, run=inputs["run"],
+        grouped_overlays=inputs["grouped_overlays"],
     ))
     validate_bundle(outdir)
     return {
