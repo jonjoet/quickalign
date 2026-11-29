@@ -44,7 +44,7 @@ def check_bundle(bundle: Path, prefix: str, reference_id: str, tracks: list[str]
                  targets: list[int], intermediates: Path | None = None) -> dict:
     manifest = validate_bundle(bundle)
     assert manifest["sample_name"] == prefix and manifest["reference"]["id"] == reference_id
-    assert manifest["schema_version"] == 3 and manifest["display_policy"]["targets"] == targets, bundle
+    assert manifest["schema_version"] == 5 and manifest["display_policy"]["targets"] == targets, bundle
     assert manifest["display_policy"]["skip_display_tracks"] is False, bundle
     groups = manifest["read_groups"]
     assert [g["track_id"] for g in groups] == tracks, bundle
@@ -67,7 +67,7 @@ def check_bundle(bundle: Path, prefix: str, reference_id: str, tracks: list[str]
         assert [level["status"] for level in g["display_levels"]] == [
             "built" if densest > target else "not_needed" for target in targets], (bundle, track)
         assert (g["counts"]["mapped"] == 0) == (track in zero) and (densest == 0) == (track in zero), (bundle, track)
-        assert (bundle / g["coverage"]["file"]).read_bytes()[:4] == BIGWIG_MAGIC, (bundle, track)
+        assert (bundle / g["coverage"]["unstranded"]["file"]).read_bytes()[:4] == BIGWIG_MAGIC, (bundle, track)
         bams = [bundle / "alignments" / f"{track}.bam"] + [
             bundle / level["files"][0] for level in g["display_levels"] if level["status"] == "built"]
         for bam in bams:
@@ -90,7 +90,7 @@ def check_zip(bundle: Path) -> None:
     assert names == expected, names ^ expected
 
 
-def check_relocation(bundle: Path, scratch: Path) -> None:
+def check_relocation(bundle: Path, scratch: Path) -> dict:
     """Review Focus 5: every location, including the overlay's nested BigWig subadapters, resolves after a move."""
     moved = scratch / "moved dir $'\"&" / bundle.name
     shutil.copytree(bundle, moved)
@@ -102,6 +102,8 @@ def check_relocation(bundle: Path, scratch: Path) -> None:
     collect(json.loads((bundle / "config.json").read_text()), "uri", uris)
     assert paths and len(paths) == len(uris), (len(paths), len(uris))
     assert all(Path(p).is_file() and Path(p).is_relative_to(moved) for p in paths), paths
+    assert [Path(path).relative_to(moved).as_posix() for path in paths] == uris
+    return local
 
 
 def main(run_dir):
@@ -113,6 +115,7 @@ def main(run_dir):
         bundle = jb / f"fixture_{ref}.jbrowse"
         manifest = check_bundle(bundle, f"fixture_{ref}", ref, tracks, ref in ANNOTATED, ZERO_MAPPED[ref], [1, 2],
                                 run / "multi" / "intermediates")
+        assert manifest["application"]["version"] == manifest["run"]["pipeline_version"] == "0.5.0"
         tools = set(manifest["tool_versions"])
         assert MUST_LIST[ref] <= tools and not (MUST_NOT_LIST[ref] & tools), (ref, sorted(tools))
         # MINIMAP2_ALIGN's mulled image has samtools 1.23.1; every other samtools step is 1.22.1.

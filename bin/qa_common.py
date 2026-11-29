@@ -9,12 +9,13 @@ import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from typing import BinaryIO
 
 MAX_CONTIG_LENGTH = 1 << 29
+BGZF_EOF = bytes.fromhex("1f8b08040000000000ff0600424302001b0003000000000000000000")
 SAFE_TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
-# The bundle's built-in annotation track (qa_bundle.ANNOTATION_TRACK_ID). quickalign 0.1.0 did not
-# reserve it, so a label such as "Annotation" produced a duplicate trackId that its own validator rejects.
-RESERVED_TRACK_IDS = frozenset({"annotation"})
+# The built-in annotation ID and the prefix of the all-samples coverage IDs.
+RESERVED_TRACK_IDS = frozenset({"annotation", "overlay"})
 # Density windows for display sampling (bin/qa_windows.py, bin/qa_bundle.py): a contig of at most WINDOW_BP is
 # one window; longer contigs get WINDOW_BP + WINDOW_STEP_BP windows every WINDOW_STEP_BP, so every WINDOW_BP view
 # lies inside one window. WINDOW_BP is also the default view's maximum span.
@@ -64,6 +65,20 @@ def open_text(path: Path):
     if path.name.lower().endswith(".gz"):
         return gzip.open(path, "rt", encoding="utf-8", newline="")
     return path.open("rt", encoding="utf-8", newline="")
+
+
+def gzip_writer(path: Path, *, compresslevel: int) -> gzip.GzipFile:
+    return gzip.GzipFile(path, "wb", compresslevel=compresslevel, mtime=0)
+
+
+def check_bgzf_eof(raw: BinaryIO, label: str) -> None:
+    """Require the terminal BGZF block and rewind for decompression."""
+    if raw.seek(0, 2) < len(BGZF_EOF):
+        raise ValidationError(f"{label}: missing BGZF EOF marker")
+    raw.seek(-len(BGZF_EOF), 2)
+    if raw.read() != BGZF_EOF:
+        raise ValidationError(f"{label}: missing BGZF EOF marker")
+    raw.seek(0)
 
 
 def validate_gff_fields(fields: list[str], line_number: int) -> None:

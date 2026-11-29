@@ -14,10 +14,11 @@ from pathlib import Path, PurePosixPath
 
 from qa_bundle import (
     ANNOTATION_FILES, RESOLVERS, TRIX_FILES, _json_bytes, _localize_config, _write_json, check_inputs,
-    config_from_inputs, levels_from_dir, load_contigs, make_manifest, parse_flagstat, tracks_from_inputs,
+    config_from_inputs, coverage_paths, levels_from_dir, load_contigs, make_manifest, parse_flagstat, tracks_from_inputs,
     validate_bundle, write_readmes,
 )
 from qa_common import ValidationError, run_cli
+from qa_scale_coverage import qualifying_reads
 from qa_versions import merge_versions, tool_versions
 
 REFERENCE_COPIES = ("reference/assembly.fasta", "reference/assembly.fasta.fai")
@@ -47,9 +48,10 @@ def build(inputs: dict, staged: Path, outdir: Path) -> dict:
     staged_display = {path.name for path in display_dir.iterdir()} if display_dir.is_dir() else set()
     if staged_display != built:
         raise ValidationError(f"Staged display files {sorted(staged_display)} do not match built levels {sorted(built)}")
-    staged_coverage = sorted(path.name for path in (staged / "coverage").glob("*.bw"))
-    if staged_coverage != sorted(f"{track_id}.bw" for track_id in ids):
-        raise ValidationError(f"Staged coverage {staged_coverage} does not match tracks {sorted(ids)}")
+    staged_coverage = coverage_paths(staged)
+    expected_coverage = {path for track in tracks for path in track.coverage.files}
+    if staged_coverage != expected_coverage:
+        raise ValidationError(f"Staged coverage {sorted(staged_coverage)} does not match {sorted(expected_coverage)}")
     annotation = inputs["annotation"]
     annotated = annotation is not None
     has_annotation = [(staged / name).is_file() for name in ANNOTATION_FILES]
@@ -85,12 +87,15 @@ def build(inputs: dict, staged: Path, outdir: Path) -> dict:
     for track in tracks:
         for name in track.full_files:
             _copy(staged / "alignments" / PurePosixPath(name).name, outdir / name)
-        _copy(staged / "coverage" / f"{track.track_id}.bw", outdir / track.coverage_file)
+        for name in track.coverage.files:
+            _copy(staged / name, outdir / name)
         for level in track.built:
             for name in level.files:
                 _copy(staged / "display" / PurePosixPath(name).name, outdir / name)
-        mapped, total = parse_flagstat((outdir / track.full_files[2]).read_text(encoding="utf-8"))
-        final.append(replace(track, mapped=mapped, total=total))
+        report = (outdir / track.full_files[2]).read_text(encoding="utf-8")
+        mapped, total = parse_flagstat(report)
+        n = qualifying_reads(report, track.track_id) if inputs["run"]["scaled_coverage"] != "off" else None
+        final.append(replace(track, mapped=mapped, total=total, n=n))
     final_tracks = tuple(final)
 
     _write_json(outdir / "config.json", config)
@@ -98,13 +103,15 @@ def build(inputs: dict, staged: Path, outdir: Path) -> dict:
     for name in RESOLVERS:
         shutil.copyfile(staged / "jbrowse_assets" / name, outdir / name)
     os.chmod(outdir / "resolve-local.sh", 0o755)
-    write_readmes(outdir, inputs["prefix"], annotated=annotated, tracks=final_tracks)
+    write_readmes(outdir, inputs["prefix"], annotated=annotated, tracks=final_tracks,
+                  grouped_overlays=inputs["grouped_overlays"])
     versions = tool_versions(merge_versions(path.read_text(encoding="utf-8") for path in version_files))
     _write_json(outdir / "manifest.json", make_manifest(
         outdir, sample_name=inputs["prefix"], reference_id=inputs["reference"]["id"],
         reference_display=inputs["reference"]["display_name"],
         annotation_display=annotation["display_name"] if annotated else None,
         contigs=contigs, tracks=final_tracks, tool_versions=versions, run=inputs["run"],
+        grouped_overlays=inputs["grouped_overlays"],
     ))
     validate_bundle(outdir)
     return {

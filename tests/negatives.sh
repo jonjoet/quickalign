@@ -42,11 +42,59 @@ expect_fail aligner_value   "ERROR: --illumina_aligner must be minimap2 or bwa-m
 expect_fail skip_value      "ERROR: --skip_display_tracks must be true or false" --input "$FIX/read-groups.tsv" "${REF[@]}" --skip_display_tracks yes
 printf 'skip_display_tracks: maybe\n' > "$RUN/bad-skip.yaml"
 expect_fail skip_yaml       "ERROR: --skip_display_tracks must be true or false" --input "$FIX/read-groups.tsv" "${REF[@]}" -params-file "$RUN/bad-skip.yaml"
+COVERAGE_INPUT=(--input "$FIX/read-groups.tsv" "${REF[@]}")
+expect_fail coverage_direction "requires --strandedness forward or reverse" "${COVERAGE_INPUT[@]}" --stranded_coverage add
+expect_fail coverage_bare "--stranded_coverage must be off, add, replace" "${COVERAGE_INPUT[@]}" --stranded_coverage
+expect_fail scale_bare "--scaled_coverage must be off, add, replace" "${COVERAGE_INPUT[@]}" --scaled_coverage
+expect_fail scale_invalid "--scaled_coverage must be off, add, replace" "${COVERAGE_INPUT[@]}" --scaled_coverage yes
+expect_fail direction_bare "--strandedness must be none, forward, reverse" "${COVERAGE_INPUT[@]}" --strandedness
+expect_fail direction_invalid "--strandedness must be none, forward, reverse" "${COVERAGE_INPUT[@]}" --strandedness sense
+expect_fail preset_invalid "--rnaseq must be true or false" "${COVERAGE_INPUT[@]}" --rnaseq yes
+for item in 'null:null' "empty:''" 'number:1' 'list:[true]' 'map:{enabled: true}' 'text:maybe'; do
+    kind=${item%%:*}
+    printf 'rnaseq: %s\n' "${item#*:}" > "$RUN/bad-preset-$kind.yaml"
+    expect_fail "preset_yaml_$kind" "--rnaseq must be true or false" "${COVERAGE_INPUT[@]}" \
+        -params-file "$RUN/bad-preset-$kind.yaml"
+done
+sheet ontonly "Long reads,nanopore,single,$FIX/nanopore.fastq,\n"
+expect_fail preset_missing "--rnaseq requires explicit --strandedness" --input "$RUN/in/ontonly/reads.csv" "${REF[@]}" --rnaseq
+expect_fail preset_none_add "requires --strandedness forward or reverse" "${COVERAGE_INPUT[@]}" \
+    --rnaseq true --strandedness none --stranded_coverage add
+printf 'stranded_coverage: off\n' > "$RUN/bad-coverage.yaml"
+expect_fail coverage_yaml_boolean "quote YAML enum values, for example 'off'" "${COVERAGE_INPUT[@]}" -params-file "$RUN/bad-coverage.yaml"
+for item in 'numeric:1' 'list:["add"]' "empty:''"; do
+    kind=${item%%:*}
+    value=${item#*:}
+    printf 'stranded_coverage: %s\n' "$value" > "$RUN/bad-coverage.yaml"
+    expect_fail "coverage_yaml_$kind" "--stranded_coverage must be off, add, replace" "${COVERAGE_INPUT[@]}" -params-file "$RUN/bad-coverage.yaml"
+done
+for item in 'boolean:off' 'numeric:1' 'list:["add"]'; do
+    kind=${item%%:*}
+    value=${item#*:}
+    printf 'scaled_coverage: %s\n' "$value" > "$RUN/bad-scale.yaml"
+    expect_fail "scale_yaml_$kind" "--scaled_coverage must be off, add, replace" "${COVERAGE_INPUT[@]}" \
+        -params-file "$RUN/bad-scale.yaml"
+done
 # Skipping does not relax the display policy: the targets are still recorded, so they are still required.
 for skip in false true; do
     printf 'display_targets: []\nskip_display_tracks: %s\n' "$skip" > "$RUN/empty-targets-$skip.yaml"
     expect_fail "empty_targets_skip_$skip" "ERROR: --display_targets must be one or more positive integers" \
         --input "$FIX/read-groups.tsv" "${REF[@]}" -params-file "$RUN/empty-targets-$skip.yaml"
+done
+
+# Group validation goes through main.nf before any process can launch.
+printf 'overlay,group,label\nA,group,absent\n' > "$RUN/bad-groups.csv"
+expect_fail groups_main "bad-groups.csv row 1: unknown read-group label 'absent'" "${COVERAGE_INPUT[@]}" \
+    --groups "$RUN/bad-groups.csv" --trace_report_suffix groups_main
+printf 'overlay,group,label\nA,\xc2\xa0,Short reads\n' > "$RUN/groups-nbsp.csv"
+expect_fail groups_main_nbsp "groups-nbsp.csv row 1: group must not be empty" "${COVERAGE_INPUT[@]}" \
+    --groups "$RUN/groups-nbsp.csv" --trace_report_suffix groups_main_nbsp
+for name in groups_main groups_main_nbsp; do
+    trace="$RUN/$name-out/pipeline_info/execution_trace_$name.txt"
+    if [[ ! -f "$trace" || $(wc -l < "$trace") != 1 ]] || grep -Eq 'Submitted process|Cached process|executor >' "$RUN/$name.log"; then
+        echo "FAIL $name: tasks started before groups validation" >&2
+        exit 1
+    fi
 done
 
 # ---- content validation inside tasks ----
@@ -87,7 +135,6 @@ mkdir -p "$RUN/foreign_outdir-out/jbrowse/other.jbrowse"
 expect_fail foreign_outdir "already holds outputs this run would not produce: other.jbrowse" --input "$FIX/read-groups.tsv" "${REF[@]}"
 
 # ---- edge positive: a Nanopore-only run must not build a BWA index, even with --illumina_aligner bwa-mem2 ----
-sheet ontonly "Long reads,nanopore,single,$FIX/nanopore.fastq,\n"
 run_nf ontonly --input "$RUN/in/ontonly/reads.csv" "${REF[@]}" --illumina_aligner bwa-mem2 \
     || { echo "FAIL ontonly (see $RUN/ontonly.log)" >&2; exit 1; }
 if grep -q 'BWAMEM2' "$RUN"/ontonly-out/pipeline_info/execution_trace_*.txt; then
@@ -120,7 +167,7 @@ echo "ok   colon_contig"
 sheet tagcoll "rep,nanopore,single,$FIX/nanopore.fastq,\nrep.1,nanopore,single,$FIX/nanopore.fastq,\n"
 run_nf tag_collision --input "$RUN/in/tagcoll/reads.csv" "${REF[@]}" --display_targets 1200000,2000000 \
     --save_intermediates true || { echo "FAIL tag_collision (see $RUN/tag_collision.log)" >&2; exit 1; }
-levels="$(cd "$RUN/tag_collision-out/intermediates/display/refa" && ls -1 -- *.level.tsv | sort | tr '\n' ' ')"
+levels="$(cd "$RUN/tag_collision-out/intermediates/display/refa" && ls -1 -- *.level.tsv | LC_ALL=C sort | tr '\n' ' ')"
 [[ "$levels" == "rep.1.1200k.level.tsv rep.1.2M.level.tsv rep.1200k.level.tsv rep.2M.level.tsv " ]] \
     || { echo "FAIL tag_collision: level records are '$levels'" >&2; exit 1; }
 [[ -d "$RUN/tag_collision-out/jbrowse/refa.jbrowse" ]] || { echo "FAIL tag_collision: no bundle" >&2; exit 1; }
@@ -133,14 +180,18 @@ run_nf cli_flags --input "$RUN/in/ontonly/reads.csv" "${REF[@]}" --zip --save_in
     || { echo "FAIL cli_flags: --zip must zip and --save_intermediates false must not publish" >&2; exit 1; }
 echo "ok   cli_flags"
 
-# ---- edge positive: labels that slug to the reserved annotation track ID ----
-sheet reserved "Annotation,nanopore,single,$FIX/nanopore.fastq,\nAnnotation-2,nanopore,single,$FIX/nanopore.fastq,\n"
-run_nf reserved --input "$RUN/in/reserved/reads.csv" "${REF[@]}" || { echo "FAIL reserved (see $RUN/reserved.log)" >&2; exit 1; }
+# ---- edge positive: labels that normalize to the reserved annotation and overlay IDs ----
+sheet reserved "Annotation,nanopore,single,$FIX/nanopore.fastq,\nAnnotation-2,nanopore,single,$FIX/nanopore.fastq,\nOverlay!,illumina,single,$FIX/nanopore.fastq,\nOverlay-2,illumina,single,$FIX/nanopore.fastq,\n"
+run_nf reserved --input "$RUN/in/reserved/reads.csv" "${REF[@]}" --strandedness forward --stranded_coverage add || { echo "FAIL reserved (see $RUN/reserved.log)" >&2; exit 1; }
 qa_in_utils "$REPO" "$RUN" python3 -c '
 import json, sys
 tracks = json.load(open(sys.argv[1]))["tracks"]
 ids = [t["trackId"] for t in tracks if t["type"] == "FeatureTrack" or (t["type"] == "AlignmentsTrack" and ":" not in t["trackId"])]
-assert ids == ["annotation", "annotation-2", "annotation-2-2"], ids
+assert ids == ["annotation", "annotation-2", "annotation-2-2", "overlay-2", "overlay-2-2"], ids
+all_ids = [t["trackId"] for t in tracks]
+assert len(all_ids) == len(set(all_ids)), all_ids
+assert {"overlay:coverage", "overlay:coverage-stranded", "overlay-2:coverage-stranded",
+        "overlay-2-2:coverage-stranded"} <= set(all_ids), all_ids
 ' "$RUN/reserved-out/jbrowse/refa.jbrowse/config.json" || { echo "FAIL reserved: track IDs" >&2; exit 1; }
 echo "ok   reserved"
 

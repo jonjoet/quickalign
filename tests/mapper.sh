@@ -14,21 +14,58 @@ qa_snapshot_source "$RUN"
 cd "$RUN"
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/lib/make_mapper_panel.py" "$RUN/input" | tee make_panel.log
 
-# MINIMAP2_ALIGN's paired-BAM guard, with the filter and image read from the module: of records flagged 0, 1
-# (paired, neither mate), 65, 129, 193 (both mates), 99, 147, 77 and 141, it must select exactly 0, 1 and 193.
-MODULE="$REPO/modules/local/minimap2/align/main.nf"
-GUARD=$(sed -n "s/.*samtools view -c -e '\([^']*\)'.*/\1/p" "$MODULE")
-IMAGE=$(sed -n "s/^ *container '\([^']*\)'.*/\1/p" "$MODULE")
-[[ -n "$GUARD" && -n "$IMAGE" ]] || { echo "FAIL guard: no filter or image found in $MODULE" >&2; exit 1; }
+# Exercise the filters and samtools versions the two alignment modules actually use.
 mkdir -p "$RUN/guard"
-{ printf '@HD\tVN:1.6\tSO:unsorted\n@SQ\tSN:c\tLN:100\n'
-  for flag in 0 1 65 129 193 99 147 77 141; do printf 'f%s\t%s\tc\t1\t60\t4M\t*\t0\t0\tACGT\tFFFF\n' "$flag" "$flag"; done
+{
+    printf '@HD\tVN:1.6\tSO:unsorted\n@SQ\tSN:c\tLN:100\n@SQ\tSN:single\tLN:80\n'
+    for flag in 0 1 65 129 193 99 147 77 141; do
+        printf 'f%s\t%s\tc\t1\t60\t4M\t*\t0\t0\tACGT\tFFFF\n' "$flag" "$flag"
+    done
+    awk '$1 == "singleR"' "$REPO/tests/lib/strand-fixtures/single.sam"
 } > "$RUN/guard/flags.sam"
-printf '%s\n' "$GUARD" > "$RUN/guard/filter.txt"
-qa_in_image "$IMAGE" "$REPO" "$RUN" sh -c "samtools view -e '$GUARD' '$RUN/guard/flags.sam' | cut -f1 | tr '\n' ' '" > "$RUN/guard/selected.txt"
-[[ "$(cat "$RUN/guard/selected.txt")" == "f0 f1 f193 " ]] \
-    || { echo "FAIL guard: '$GUARD' selected '$(cat "$RUN/guard/selected.txt")'" >&2; exit 1; }
-echo "ok   guard: $GUARD"
+for route in minimap2/align bwamem2/mem; do
+    MODULE="$REPO/modules/local/$route/main.nf"
+    GUARD=$(sed -n "s/.*samtools view -c -e '\([^']*\)'.*/\1/p" "$MODULE")
+    IMAGE=$(sed -n "s/^ *container '\([^']*\)'.*/\1/p" "$MODULE")
+    [[ -n "$GUARD" && -n "$IMAGE" ]] || { echo "FAIL guard: no filter or image found in $MODULE" >&2; exit 1; }
+    printf '%s\n' "$GUARD" > "$RUN/guard/${route%%/*}.filter.txt"
+    qa_in_image "$IMAGE" "$REPO" "$RUN" bash -euc '
+        set -o pipefail
+        samtools view -e "$1" guard/flags.sam | cut -f1 | tr "\n" " "
+    ' _ "$GUARD" > "$RUN/guard/${route%%/*}.selected.txt"
+    [[ "$(cat "$RUN/guard/${route%%/*}.selected.txt")" == "f0 f1 f193 singleR " ]] \
+        || { echo "FAIL guard $route: see $RUN/guard/${route%%/*}.selected.txt" >&2; exit 1; }
+    echo "ok   guard $route: $GUARD"
+done
+
+# Run the rendered post-sort guard itself on the exact flag-16 record for both paired layouts.
+check_mixed_layout() {
+    local aligner=$1 trace=$2 route stage image hash layout dest
+    if [[ "$aligner" == minimap2 ]]; then
+        route=minimap2/align; stage=MINIMAP2_ALIGN
+    else
+        route=bwamem2/mem; stage=BWAMEM2_MEM
+    fi
+    image=$(sed -n "s/^ *container '\([^']*\)'.*/\1/p" "$REPO/modules/local/$route/main.nf")
+    for layout in paired interleaved; do
+        dest="$RUN/guard/$aligner-$layout"
+        mkdir "$dest"
+        hash=$(awk -F'\t' -v suffix=":$stage (plasmid.$layout)" 'index($4, suffix) {print $2}' "$trace")
+        [[ -n "$hash" ]]
+        sed -n '/^unpaired=/,+1p' "$RUN"/work/"$hash"*/.command.sh > "$dest/check.sh"
+        [[ $(wc -l < "$dest/check.sh") == 2 ]]
+        if qa_in_image "$image" "$REPO" "$RUN" bash -euc '
+            cd "$1"
+            awk "/^@/ || \$1 == \"singleR\"" "$2" > invalid.sam
+            samtools view -b -o "$3.bam" invalid.sam
+            bash -e check.sh
+        ' _ "$dest" "$REPO/tests/lib/strand-fixtures/single.sam" "$layout" > "$dest/check.log" 2>&1; then
+            echo "FAIL $aligner $layout: guard accepted flag 16" >&2
+            return 1
+        fi
+        grep -qF "did not pair 1 records of $layout.bam" "$dest/check.log"
+    done
+}
 
 run_case() {  # run_case NAME [nextflow args] -> pipeline run, SAM text of every full BAM, then the checks
     local name=$1 bam track
@@ -46,6 +83,7 @@ run_case() {  # run_case NAME [nextflow args] -> pipeline run, SAM text of every
             samtools view -c '$bam' plasmid:1-200 > '$RUN/sam/$name/$track.region_count'"
     done
     qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_mapper.py" "$RUN" "$name" | tee "$RUN/check_$name.log"
+    check_mixed_layout "$name" "$RUN/$name/pipeline_info/execution_trace_$name.txt"
     qa_in_browser "$RUN/$name/jbrowse/plasmid.jbrowse" "$RUN/browser/$name" | tee -a "$RUN/browser.log"
 }
 

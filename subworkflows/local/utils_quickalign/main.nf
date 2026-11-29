@@ -52,6 +52,7 @@ def validateParams() {
     if (!(params.display_seed.toString() ==~ /^[0-9]{1,9}$/)) {
         error("ERROR: --display_seed must be a non-negative integer")
     }
+    strandedCoveragePolicy()
     def targets = displayTargets()
     if (!targets || targets.any { target -> !(target ==~ /^[1-9][0-9]{0,11}$/) }) {
         error("ERROR: --display_targets must be one or more positive integers, comma-separated (e.g. 1000000 or 500000,1000000)")
@@ -84,6 +85,39 @@ def displayPolicy() {
     ]
 }
 
+def coverageEnum(value, String name, List allowed) {
+    if (!(value instanceof CharSequence) || !(value.toString() in allowed)) {
+        def yamlHint = value instanceof Boolean ? " (quote YAML enum values, for example '${allowed[0]}')" : ''
+        error("ERROR: --${name} must be ${allowed.join(', ')}${yamlHint}")
+    }
+    return value.toString()
+}
+
+def strandedCoveragePolicy() {
+    def preset = params.rnaseq.toString()
+    if (!(preset in ['true', 'false'])) {
+        error("ERROR: --rnaseq must be true or false")
+    }
+    def rnaseq = preset == 'true'
+    if (rnaseq && params.strandedness == null) {
+        error("ERROR: --rnaseq requires explicit --strandedness none, forward or reverse")
+    }
+    def direction = params.strandedness == null ? 'none'
+        : coverageEnum(params.strandedness, 'strandedness', ['none', 'forward', 'reverse'])
+    def mode = params.stranded_coverage == null ? (rnaseq && direction != 'none' ? 'replace' : 'off')
+        : coverageEnum(params.stranded_coverage, 'stranded_coverage', ['off', 'add', 'replace'])
+    if (direction == 'none' && mode != 'off') {
+        error("ERROR: --stranded_coverage add or replace requires --strandedness forward or reverse")
+    }
+    def scale = params.scaled_coverage == null ? (rnaseq ? 'replace' : 'off')
+        : coverageEnum(params.scaled_coverage, 'scaled_coverage', ['off', 'add', 'replace'])
+    return [strandedness: direction, stranded_coverage: mode, scaled_coverage: scale]
+}
+
+def strandEligible(meta, policy) {
+    return meta.technology == 'illumina' && policy.stranded_coverage != 'off'
+}
+
 // The validated --illumina_aligner: 'minimap2' or 'bwa-mem2'. Routing and bundle provenance only, never meta.
 def illuminaAligner() {
     return params.illumina_aligner.toString()
@@ -110,8 +144,8 @@ def safeId(String value, String fallback) {
 }
 
 def trackIds(List labels) {
-    // 'annotation' is the bundle's built-in annotation track (qa_common.RESERVED_TRACK_IDS).
-    def used = ['annotation'] as Set
+    // Keep in step with qa_common.RESERVED_TRACK_IDS.
+    def used = ['annotation', 'overlay'] as Set
     return labels.collect { label ->
         def base = safeId(label.toString(), 'track')
         // At most used.size() earlier IDs can collide, so a free suffix exists in this range.
@@ -289,6 +323,77 @@ def parseReadGroups(String location, List referenceIds) {
     }
 }
 
+def parseGroupedOverlays(List readGroups, List referenceIds) {
+    if (params.groups == null) {
+        return referenceIds.collectEntries { id -> [id, []] }
+    }
+    if (!(params.groups instanceof CharSequence) || !params.groups.toString().trim()) {
+        error("ERROR: --groups must be a nonblank samplesheet path")
+    }
+    def parsed = readSheet(params.groups.toString(), [['overlay', 'group', 'label']])
+    def palette = [
+        ['#458bfe', '#003482', '#236ade', '#024cb7'],
+        ['#959609', '#3d3d01', '#767700', '#595901'],
+        ['#06625f', '#02a49e', '#05837e', '#014441'],
+        ['#7525a1', '#b267e4', '#9347c2', '#56017c'],
+        ['#7e4503', '#d07502', '#a65c03', '#592e00'],
+        ['#d757b3', '#680052', '#b43694', '#930975'],
+        ['#06a96f', '#02472c', '#028758', '#056641'],
+        ['#c82d40', '#720119', '#ec515d', '#a10128'],
+    ]
+    def byLabel = readGroups.collectEntries { entry -> [entry[0].label, entry[0]] }
+    def overlays = [:]
+    def groups = [:]
+    def labels = [] as Set
+    def legends = [] as Set
+    // Colours depend on run-wide first appearances, before any reference filters out members.
+    parsed[1].eachWithIndex { row, index ->
+        def where = "${parsed[0].name} row ${index + 1}"
+        // Python str.strip() also treats U+001C through U+001F as whitespace.
+        def stripped = row.collectEntries { field, value ->
+            [field, value.replaceAll(/\A[\p{IsWhite_Space}\x{1C}-\x{1F}]+|[\p{IsWhite_Space}\x{1C}-\x{1F}]+\z/, '')]
+        }
+        def empty = ['overlay', 'group', 'label'].find { field -> !stripped[field] }
+        if (empty != null) {
+            error("ERROR: ${where}: ${empty} must not be empty")
+        }
+        def overlay = stripped.overlay
+        def group = stripped.group
+        def label = row.label
+        def meta = byLabel[label]
+        if (meta == null) {
+            error("ERROR: ${where}: unknown read-group label '${label}'")
+        }
+        if ([overlay, label] in labels) {
+            error("ERROR: ${where}: repeated label '${label}' in overlay '${overlay}'")
+        }
+        def legend = "${label} · ${group}".toString()
+        if ([overlay, legend] in legends) {
+            error("ERROR: ${where}: ambiguous legend '${legend}' in overlay '${overlay}'")
+        }
+        labels << [overlay, label]
+        legends << [overlay, legend]
+        if (!groups.containsKey(group)) {
+            groups[group] = [row: groups.size(), columns: [:]]
+        }
+        def hue = groups[group]
+        if (!hue.columns.containsKey(label)) {
+            hue.columns[label] = hue.columns.size()
+        }
+        def color = palette[hue.row % 8][hue.columns[label] % 4]
+        if (!overlays.containsKey(overlay)) {
+            overlays[overlay] = []
+        }
+        overlays[overlay] << [meta.references, [track_id: meta.track_id, group: group, color: color]]
+    }
+    return referenceIds.collectEntries { id ->
+        def projection = overlays.collect { name, entries ->
+            [name: name, members: entries.findAll { entry -> id in entry[0] }.collect { entry -> entry[1] }]
+        }.findAll { overlay -> overlay.members }
+        [id, projection]
+    }
+}
+
 /*
  * Nextflow hashes every val() input, so a meta map handed to a process must hold only what
  * determines that task's result. Anything that depends on the assignment as a whole (track
@@ -304,10 +409,13 @@ def parseReadGroups(String location, List referenceIds) {
  *
  * needs_bwa: the reference receives Illumina reads and --illumina_aligner is bwa-mem2.
  *   track_order [track_id: samplesheet order]                                           bundle stage
+ *   grouped_overlays [reference id: projected overlays in sheet order]                 bundle stage
  */
 def planRun() {
     def references = parseReferences()
-    def parsed = parseReadGroups(params.input.toString(), references.collect { ref -> ref[0].id })
+    def referenceIds = references.collect { ref -> ref[0].id }
+    def parsed = parseReadGroups(params.input.toString(), referenceIds)
+    def groupedOverlays = parseGroupedOverlays(parsed, referenceIds)
     def groups = parsed.collect { group ->
         [group[0].subMap(['id', 'track_id', 'label', 'technology', 'layout', 'read_names']), group[1]]
     }
@@ -320,13 +428,14 @@ def planRun() {
                   n_tracks: mine.size(), needs_bwa: bwa && mine.any { group -> group[0].technology == 'illumina' }]
     }
     def trackOrder = parsed.collectEntries { group -> [group[0].track_id, group[0].order] }
-    return [references: references, groups: groups, assignments: assignments, bundles: bundles, track_order: trackOrder]
+    return [references: references, groups: groups, assignments: assignments, bundles: bundles, track_order: trackOrder,
+            grouped_overlays: groupedOverlays]
 }
 
 def orderedTracks(List metas) {
     return metas.sort(false) { meta -> meta.order }.collect { meta ->
         [track_id: meta.track_id, label: meta.label, technology: meta.technology,
-         layout: meta.layout, read_names: meta.read_names, order: meta.order]
+         layout: meta.layout, read_names: meta.read_names, order: meta.order, strand_method: meta.strand_method]
     }
 }
 

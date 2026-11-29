@@ -8,7 +8,7 @@ directory: each one locates the repository itself.
 - Nextflow `>= 26.04` on `PATH` (or set `NEXTFLOW_BIN`), and Docker.
 - The utility image: `docker build -t localhost/quickalign-utils:0.1.0 containers/quickalign-utils`. The unit
   tests and every `check_*.py` script run in it.
-- The browser test image, for `tests/pipeline.sh`, `tests/mapper.sh` and `tests/extreme.sh`:
+- The browser test image, for `tests/pipeline.sh`, `tests/mapper.sh`, `tests/extreme.sh` and `tests/stranded_coverage.sh`:
   `docker build -t localhost/quickalign-browser-test:4.3.0 containers/quickalign-browser-test` (JBrowse Web 4.3.0
   and Playwright 1.55; tests only, never used by the pipeline).
 
@@ -60,7 +60,8 @@ The full verification runs these in order:
 ```bash
 bash tests/lint.sh && bash tests/unit/run_unit.sh && bash tests/functions.sh && bash tests/sampling.sh && \
 bash tests/window_counts.sh && bash tests/mapper.sh && bash tests/pipeline.sh && bash tests/negatives.sh && \
-bash tests/extreme.sh && bash tests/extreme.sh --skip_display_tracks true
+bash tests/extreme.sh && bash tests/extreme.sh --skip_display_tracks true && \
+bash tests/strand_depth.sh && bash tests/strand_depth.sh --benchmark && bash tests/stranded_coverage.sh
 ```
 
 ### `tests/lint.sh`
@@ -70,18 +71,21 @@ Runs `nextflow lint .` from the repository root. **Proves** every `.nf` and `.co
 
 ### `tests/unit/run_unit.sh [pytest targets]`
 
-Runs pytest (default target `tests/unit`, 222 tests) in `localhost/quickalign-utils:0.1.0` as the calling user.
+Runs pytest (default target `tests/unit`) in `localhost/quickalign-utils:0.1.0` as the calling user.
 **Proves** the `bin/` scripts: shared helpers, the track-ID rule and display level tags (`test_common.py`), density
 windows at the 100 kb boundaries (`test_windows.py`), the one-pass window counter against a brute-force count
 (window edges, every flag, reference spans, the long-CIGAR placeholder), its fail-closed BAM reading and the
 display level record and ceiling message (`test_window_counts.py`), reference preparation (`test_prepare_reference.py`), the
 fail-closed FASTQ and mate-pairing check, including consecutive pairs that share a read name
-(`test_check_reads.py`), the skipped level records (`test_display_skipped.py`), the schema-3 bundle builder, level
+(`test_check_reads.py`), the skipped level records (`test_display_skipped.py`), the schema-5 bundle builder, level
 records, config and manifest shape, the aligner presets, the default-track and too-dense naming rules, bundles
 built with `--skip_display_tracks` (no display files, the default-view rule, the README), unsafe or incomplete
 bundle inputs, and validator tamper detection, including a `run` record that contradicts the presets or the
-display policy and duplicate JSON fields (`test_build_bundle.py`), ZIP and
-mapping summary
+display policy and duplicate JSON fields (`test_build_bundle.py`). Bundle tests also cover 256- and
+416-group cohorts, the 16 MiB manifest bound, numeric factor spellings, flagstat rederivation,
+and the raw and scaled precision statements in the manifest and generated README. Scaler tests
+cover the terminal BGZF marker, newline-terminated depth rows and plain gzip signed inputs
+(`test_scale_coverage.py`). Other checks cover ZIP and mapping summary
 (`test_zip_and_summary.py`), versions merging (`test_versions.py`), the committed fixture (`test_fixtures.py`), and
 that the utility image is Python 3.12.12 with no bioinformatics tools (`test_image.py`).
 **Artifacts:** `<stamp>-unit-<pid>/` with `RUN.txt`, `pytest.log` and `pytest/` (pytest's `--basetemp` trees).
@@ -101,14 +105,21 @@ process or container runs, apart from the check script in the utility image.
   trailing blank line) sheets; the Groovy `levelTag` equals the Python `qa_common.level_tag`; `displayPolicy()`
   parses `--display_targets` from a comma-separated string and from a `-params-file` YAML list; and
   `skip_display_tracks` is read correctly from a YAML boolean, a bare flag and the string `false`.
-- 17 fail-closed cases, each of which must fail with its specific console message: bad header, duplicate
+- Nine preset cases cover explicit directions, preset false, independent strand and scale overrides,
+  quoted YAML `'off'`, CLI-over-file precedence and values supplied through a profile and config.
+- The quoted BOM/CRLF palette fixture pins the ordered 32 colours, contrast of at least 3:1 on white,
+  both palette wrap points, singleton overlays, different colours for a shared label in two groups
+  and colour stability across references with different members.
+- 31 fail-closed cases, each of which must fail with its specific console message: bad header, duplicate
   assignment, a relabelled read group, missing `read2`, unsupported technology, a missing file (with the
   relative-path hint), identical mates, a bad FASTQ suffix, the legacy sheet with several references, blank and
   unknown references, an unassigned reference, a compressed FASTA, a duplicate or invalid reference id, a bad GFF
-  suffix, and an output directory holding a foreign bundle.
+  suffix, and an output directory holding a foreign bundle. The 14 groups cases cover a blank path, a
+  missing file, wrong header, excess fields, zero data rows, each field empty or containing solely a
+  no-break space, an unknown label, a repeated overlay/label, and an ambiguous composed legend.
 
 **Artifacts:** `<stamp>-functions-<pid>/` with `RUN.txt`, one `<case>.json` and `<case>.log` per case, and
-`RESULTS.txt`.
+`RESULTS.txt`. The palette inputs are `palette-reads.csv` and `palette.tsv`, with the projections in `palette.json`.
 
 ### `tests/run_stage.sh references check_references.py`
 
@@ -169,7 +180,8 @@ The capstone. In one run directory it runs:
 
 **Proves:**
 
-- `check_bundles.py`: the published bundle and ZIP names; each bundle passes the schema-3 validator; track lists
+- `check_bundles.py`: the published bundle and ZIP names; each bundle passes the schema-5 validator; both version
+  fields are `0.5.0`; track lists
   (annotation, overlay, then each read group's full, built display and coverage tracks) and default views; which
   levels are built; every read group's aligner preset (`minimap2 sr -B4` or `minimap2 map-ont`); BigWig files;
   executable resolver, no symlinks, no host paths in BAM headers; each bundle's
@@ -191,7 +203,7 @@ The capstone. In one run directory it runs:
   run's; and a read group's full BAM is the default track only when its densest window is at or below the target.
 - `check_display.py`: the window BEDs, window counts, level records (status, probability, ceiling, seed) and
   display BAMs in `multi/intermediates/display/`, including a built level that kept zero records.
-- `check_coverage.py`: every BigWig (read back with `bigWigToBedGraph`) equals `samtools depth -aa -s` of its BAM.
+- `check_coverage.py`: the fixture’s unstranded BigWigs match `samtools depth -aa -s` of the corresponding BAMs.
 - The browser step: each bundle's default view renders every track without error in pinned JBrowse Web 4.3.0
   (`tests/browser/render_bundle.mjs`).
 
@@ -203,16 +215,21 @@ and `RESULTS.txt`. The re-runs' traces are `rerun/pipeline_info/execution_trace_
 
 ### `tests/negatives.sh`
 
-Runs `main.nf -profile docker` on invalid inputs. **Proves** 34 cases:
+Runs `main.nf -profile docker` on invalid inputs. **Proves** 58 cases:
 
-- 28 must fail with their specific console message: missing `--input`; `--references` with `--fasta`; `--gff`
+- 52 must fail with their specific console message: missing `--input`; `--references` with `--fasta`; `--gff`
   alone; bad `--sample_name`, `--sort_memory` and `--max_cpus`; `--zip yes`; `--publish_dir_mode symlink`; a
   non-integer, repeated, too-high or empty `--display_targets`; `--display_ceiling 0`; `--display_seed x`;
   `--illumina_aligner bwa`; `--skip_display_tracks yes` and a non-boolean YAML value for it; an empty
   `display_targets` list with skipping off and on; a GFF seqid missing from the FASTA; a duplicate FASTA contig;
   paired files with unequal record counts; incompatible mate names; paired and interleaved input in which
   consecutive pairs share a read name; conflicting mate designators in a single-end header; a truncated
-  `.fastq.gz`; and an outdir holding a foreign bundle.
+  `.fastq.gz`; and an outdir holding a foreign bundle. The eight stranded-coverage checks cover a missing
+  library direction, a bare flag for either enum, an unknown direction, and YAML boolean, numeric, list
+  and empty coverage modes. Scaling rejects a bare flag, an unknown value and non-string YAML enums. The
+  preset rejects invalid text, null, an empty string, a number, a list, a mapping, missing direction
+  in a Nanopore-only run, and `none` with signed coverage. The two groups cases check an unknown label
+  and a no-break-space group name, each with zero task rows in the trace.
 - 6 edge positives must succeed: a Nanopore-only run builds no BWA index even with `--illumina_aligner bwa-mem2`
   (`ontonly`); an Illumina run with the default aligner runs `MINIMAP2_ALIGN` and no BWA-MEM2 task
   (`default_aligner`); a contig named
@@ -220,7 +237,8 @@ Runs `main.nf -profile docker` on invalid inputs. **Proves** 34 cases:
   `rep` and `rep.1` with `--display_targets 1200000,2000000` get four distinct level records (`rep.1200k`,
   `rep.2M`, `rep.1.1200k`, `rep.1.2M`) and a bundle, because level tags never contain a dot (`tag_collision`);
   `--zip` with `--save_intermediates false` zips and publishes no intermediates (`cli_flags`); labels `Annotation`
-  and `Annotation-2` get the track IDs `annotation-2` and `annotation-2-2` (`reserved`).
+  and `Annotation-2` get `annotation-2` and `annotation-2-2`. In the same sheet, `Overlay!` and
+  `Overlay-2` get `overlay-2` and `overlay-2-2` and keep both all-samples coverage IDs unique (`reserved`).
 
 **Artifacts:** `<stamp>-negatives-<pid>/` with `RUN.txt`, one `<case>.log` and `<case>-out/` per case, the
 generated inputs under `in/`, `work/` and `RESULTS.txt`.
@@ -276,10 +294,81 @@ directory:
    at its true position. This is a sensitivity check. If it fails because nothing is misplaced, the BWA-MEM2
    build changed and the README's caveat needs revisiting.
 
-**Artifacts:** `<stamp>-mapper-<pid>/` with `RUN.txt`, the source snapshot, `guard/` (`flags.sam`, `filter.txt`,
-`selected.txt`), `input/` (FASTA, FASTQs, `reads.csv`, `truth.json`), `minimap2/` and `bwa-mem2/` (each a full `--outdir` with intermediates), `minimap2.log`,
+**Artifacts:** `<stamp>-mapper-<pid>/` with `RUN.txt`, the source snapshot, `guard/` (`flags.sam`, `minimap2.filter.txt`,
+`minimap2.selected.txt`, `bwamem2.filter.txt`, `bwamem2.selected.txt`, and the rendered guard checks under
+`minimap2-{paired,interleaved}/` and `bwa-mem2-{paired,interleaved}/`), `input/` (FASTA, FASTQs, `reads.csv`, `truth.json`), `minimap2/` and `bwa-mem2/` (each a full `--outdir` with intermediates), `minimap2.log`,
 `bwa-mem2.log`, `sam/<run>/<track>.sam` and `.region_count`, `check_minimap2.log`, `check_bwa-mem2.log`,
 `browser/<run>/`, `browser.log`, `work/` and `RESULTS.txt`.
+
+### `tests/strand_depth.sh`
+
+Runs the actual `MOSDEPTH` and `STRAND_DEPTH` modules in Docker. Tests compare each signed bedGraph and
+the total with the pinned split-BAM mosdepth oracle on both library directions. The panel covers layout,
+orientation, CIGAR, overlapping and contained mates, the zero-mapped case, half-mapped production flags
+and equal starts. It records the expected reused-QNAME and contradictory-mate discrepancies.
+
+**Artifacts.** The `strand-depth` run contains `RUN.txt`, the inputs and split oracle BAMs, Nextflow traces
+and task scripts under `work/`, `panel/align/bams.tsv`, and `check.log`.
+
+### `tests/strand_depth.sh --benchmark` and `--benchmark-full`
+
+The routine benchmark measures the warm U and five-pass scan wall times, absolute RSS and overlapping-pair
+retention candidates on two four-million-pair BAMs. It also measures the 25-million-input-row merge pilot.
+Use `--benchmark-full` once at acceptance to measure 500 million input rows over a 3.1 Gb dictionary. The
+scan gates are 5.5× the U scan time and peak or projected RSS below 80% of the effective allocation.
+The full merge gate is two hours and the same RSS limit on a 6 GiB task.
+
+**Artifacts.** The `strand-benchmark` run contains `RUN.txt`, `RESULTS.txt`, `scan.log` and `merge.log`
+as applicable. It retains the production scan commands and per-pass timings, scan BAM checksums, and
+merge input and output products. `merge.log` records throughput and projections, row and byte counts,
+peak RSS and output checksums. The merge outputs are checked against independent piecewise truth.
+
+The README quotes the phase 1 baseline pilot at `e2929e8` with evidence under
+`~/qbk-code/tmp/quickalign/20261128T062853Z-strand-benchmark-470147/`. The separate 500-million-row
+baseline at the same commit is under `~/qbk-code/tmp/quickalign/20261128T061903Z-strand-benchmark-318984/`.
+Its wrapper was interrupted during the final output check, whose replay is recorded in
+`verification-recovery.log`.
+
+### `tests/stranded_coverage.sh`
+
+Runs the option transitions `none/off → forward/off → forward/add → reverse/add → reverse/replace → reverse/off`
+under `-resume`. It checks the exact scientific tasks and cached statuses, directory and ZIP product removal,
+nested resolver paths and signed intermediate overwrites. A mixed reference and a Nanopore-only reference
+exercise both default overlays. The independent oracle compares the published signed BigWigs with split mosdepth
+from the published full BAMs, in both library directions and on a BWA-MEM2 run. It checks the stored
+binary32 scores directly and pins rounding around 2^24 with the production converter image.
+
+The scaling chain starts cold in `scaled-cache/`. With `forward` library direction, the strand/scale
+pairs are `off/off → off/add → off/replace → add/off → add/add → replace/replace → replace/add →
+replace/off → add/replace`. The last run flips `add/replace` to `reverse`. The checker pins the
+exact product tasks, tags, cache statuses and per-reference version fragments. The run-wide report
+must list the strand-pass process whenever it runs and contain no stray heredoc delimiter. The check also compares reused
+scaled BigWigs byte for byte, confirms the two published signs swap on reversal, and checks legacy
+mapping summaries.
+
+The add/add checks use the pinned samtools BAM count to verify every denominator for both Illumina
+aligners and Nanopore. The ONT reads include a chimera with a supplementary alignment and one unmapped
+read. The scaler oracle compares every stored interval to the binary32 result from the corresponding
+raw score. A separate `plus` and `minus` run checks for truncated staged inputs. The `reads.csv` run
+checks the different denominators on refA and refC for `interleaved-reads`, including zero scores and
+a null factor on refC.
+
+The grouped chain runs seven states in `grouped-launch/`. It changes explicit settings to the equivalent
+preset, adds the sheet, switches back to explicit settings, adds one member, keeps only Illumina members,
+and removes the sheet. The checker pins task tags, hashes and cache statuses, compares BigWig bytes and
+checks republished bundle and ZIP contents.
+Bundle unit tests cover all nine form combinations, the 8- and 9-member height boundary, manifest validation,
+and sampled and skipped bundle READMEs with and without groups.
+
+**Artifacts.** The `stranded-coverage` run contains `RUN.txt`, published directories and ZIPs, their traces,
+`readback/`, `coverage-precision/`, `precision.log`, `bundle.log`, `rerun.log`, `rerun-grouped.log` and `oracle.log`.
+`browser/stranded.json` records both raw signed displays' domains, source names and loaded values.
+`browser-scaled/scaled.json` records the scaled titles and plateau scores for the signed track, mixed
+overlay and individual quantitative track. The corresponding PNGs show the same locus.
+`browser-long-labels-1366/` and `browser-long-labels-1600/` record the existing signed displays at two viewport
+widths. `browser-grouped-mixed/` and `browser-grouped-ont-only/` record the actual default IDs, SVG text
+bounds, swatches and the loaded scores after changing only the locus. `browser-grouped-wide/` verifies all
+18 visible lines for a nine-member overlay.
 
 ## Fixtures
 

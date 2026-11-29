@@ -3,7 +3,7 @@
  * references, align each read group to its assigned references, and build one
  * bundle per reference.
  */
-include { planRun; checkOutdir; displayPolicy; illuminaAligner } from '../subworkflows/local/utils_quickalign'
+include { planRun; checkOutdir; displayPolicy; illuminaAligner; strandedCoveragePolicy } from '../subworkflows/local/utils_quickalign'
 include { PREPARE_REFERENCES     } from '../subworkflows/local/prepare_references'
 include { ALIGN_READS            } from '../subworkflows/local/align_reads'
 include { DISPLAY_TRACKS         } from '../subworkflows/local/display_tracks'
@@ -29,7 +29,9 @@ workflow QUICKALIGN {
     )
 
     def display = displayPolicy()
-    DISPLAY_TRACKS(ALIGN_READS.out.tracks, PREPARE_REFERENCES.out.windows, PREPARE_REFERENCES.out.fai, display)
+    def coverage = strandedCoveragePolicy()
+    DISPLAY_TRACKS(ALIGN_READS.out.tracks, PREPARE_REFERENCES.out.windows, PREPARE_REFERENCES.out.fai,
+                   display, coverage, file("${projectDir}/bin/qa_strand_methods.json"))
 
     BUILD_BUNDLES(
         PREPARE_REFERENCES.out.assets,
@@ -37,8 +39,10 @@ workflow QUICKALIGN {
         file("${projectDir}/assets/jbrowse", glob: false),
         plan.bundles,
         plan.track_order,
+        plan.grouped_overlays,
         display,
-        illuminaAligner()
+        illuminaAligner(),
+        coverage
     )
 
     MAPPING_SUMMARY(BUILD_BUNDLES.out.counts.map { _bmeta, counts -> counts }.collect())

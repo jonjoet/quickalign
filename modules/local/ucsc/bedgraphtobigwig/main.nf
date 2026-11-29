@@ -1,14 +1,14 @@
 process UCSC_BEDGRAPHTOBIGWIG {
-    tag "${meta.id}"
+    tag "${product == '' ? meta.id : meta.id + ':' + product}"
     label 'process_single'
     container 'quay.io/biocontainers/ucsc-bedgraphtobigwig:482--hdc0a859_0@sha256:40ace9b457123ecd48fc58497b3bf1a1e7c39938f36752bcc8d4bf7a488ec31a'
 
     input:
-    tuple val(meta), path(bedgraph), path(fai, stageAs: 'input/assembly.fasta.fai')
+    tuple val(meta), val(product), path(bedgraph), path(fai, stageAs: 'input/assembly.fasta.fai')
 
     output:
-    tuple val(meta), path("${meta.track_id}.bw"), emit: bigwig
-    tuple val(meta), path('versions.yml'),        emit: versions
+    tuple val(meta), val(product), path("${meta.track_id}.bw"), emit: bigwig
+    tuple val(meta), val(product), path('versions.yml'),        emit: versions
 
     script:
     """

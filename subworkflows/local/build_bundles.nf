@@ -8,7 +8,7 @@
  * stages the versions of the tasks that produced its own reference and tracks (#1 M1) and waits only
  * for them (#1 M2).
  */
-include { orderedTracks      } from './utils_quickalign'
+include { orderedTracks } from './utils_quickalign'
 include { JBROWSE_CONFIG     } from '../../modules/local/jbrowse_config/main'
 include { JBROWSE_TEXT_INDEX } from '../../modules/local/jbrowse/text_index/main'
 include { JBROWSE_BUNDLE     } from '../../modules/local/jbrowse_bundle/main'
@@ -17,12 +17,15 @@ include { ZIP_BUNDLE         } from '../../modules/local/zip_bundle/main'
 workflow BUILD_BUNDLES {
     take:
     ch_assets       // [rmeta, fasta, fai, gff.gz|[], tbi|[], contigs.json, [versions.yml]]
-    ch_tracks       // [tmeta, bam, bai, flagstat, [level.tsv], [display bam/bai], bigwig, [versions.yml]]
+    ch_tracks       // [tmeta, bam, bai, flagstat, [level.tsv], [display bam/bai], bigwigs by product, method, [versions.yml]]
     jbrowse_assets  // Path: assets/jbrowse
     bundles         // List<Map>: planRun().bundles, bmeta per reference
     track_order     // Map: track_id -> samplesheet order
+    grouped_overlays // Map: reference id -> projected overlays in groups sheet order
     display         // Map: displayPolicy() [targets: List<Long>, ceiling: Long, seed: Long, skip_display_tracks: Boolean]
     illumina_aligner // String: 'minimap2' or 'bwa-mem2' (illuminaAligner())
+
+    coverage        // Validated coverage policy for run provenance
 
     main:
     def bundleMeta = bundles.collectEntries { bmeta -> [bmeta.id, bmeta] }
@@ -30,12 +33,12 @@ workflow BUILD_BUNDLES {
                nextflow_version: workflow.nextflow.version.toString(),
                sort_memory_per_worker: params.sort_memory.toString(), illumina_aligner: illumina_aligner,
                display_targets: display.targets, display_ceiling: display.ceiling, display_seed: display.seed,
-               skip_display_tracks: display.skip_display_tracks]
+               skip_display_tracks: display.skip_display_tracks] + coverage
 
     ch_grouped = ch_tracks
-        .map { tmeta, bam, bai, flagstat, levels, displays, bigwig, versions ->
+        .map { tmeta, bam, bai, flagstat, levels, displays, bigwigs, method, versions ->
             [groupKey(tmeta.reference, bundleMeta[tmeta.reference].n_tracks),
-             tmeta + [order: track_order[tmeta.track_id]], bam, bai, flagstat, levels, displays, bigwig, versions]
+             tmeta + [order: track_order[tmeta.track_id], strand_method: method], bam, bai, flagstat, levels, displays, bigwigs, versions]
         }
         .groupTuple()
         .map { key, tmetas, bams, bais, flagstats, levels, displays, bigwigs, versions ->
@@ -54,6 +57,7 @@ workflow BUILD_BUNDLES {
                 reference : [id: bmeta.id, display_name: bmeta.fasta_name, order: bmeta.order],
                 annotation: bmeta.has_gff ? [display_name: bmeta.gff_name] : null,
                 tracks    : orderedTracks(tmetas),
+                grouped_overlays: grouped_overlays[bmeta.id],
                 run       : run,
             ]
             [bmeta, inputs, fasta, fai, gff, tbi, contigs, bams, bais, flagstats, levels, displays, bigwigs, refVersions + trackVersions]
@@ -84,8 +88,11 @@ workflow BUILD_BUNDLES {
             .join(ch_indexed, failOnMismatch: true, failOnDuplicate: true)
             .join(ch_index_versions, failOnMismatch: true, failOnDuplicate: true)
             .map { bmeta, inputs, fasta, fai, gff, tbi, contigs, bams, bais, flagstats, levels, displays, bigwigs, versions, config, trix, indexVersions ->
-                [bmeta, inputs, fasta, fai, gff, tbi, contigs, config, trix, bams, bais, flagstats, levels, displays, bigwigs,
-                 versions + indexVersions]
+                def coverageFiles = ['', 'plus', 'minus', 'scaled', 'scaled/plus', 'scaled/minus'].collect { product ->
+                    bigwigs.collectMany { files -> files.containsKey(product) ? [files[product]] : [] }
+                }
+                [bmeta, inputs, fasta, fai, gff, tbi, contigs, config, trix, bams, bais, flagstats, levels, displays] +
+                    coverageFiles + [versions + indexVersions]
             },
         jbrowse_assets
     )

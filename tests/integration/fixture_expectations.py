@@ -16,7 +16,7 @@ REPO = Path(__file__).resolve().parents[2]
 FIXTURES = REPO / "tests" / "fixtures"
 REFERENCES = {"refA": FIXTURES / "refA.fasta", "refB": FIXTURES / "refB" / "assembly.fasta",
               "refC": FIXTURES / "refC.fasta"}
-ANNOTATED = {"refA", "refB"}          # refC has no GFF -> schema_version 2 bundle
+ANNOTATED = {"refA", "refB"}          # refC has no GFF
 ILLUMINA_REFS = {"refA", "refC"}      # refB only receives Nanopore reads
 TRACKS = ["short-reads", "paired-lane-1-o-brien", "interleaved-reads", "long-reads-ont"]
 REF_TRACKS = {"refA": TRACKS, "refB": ["long-reads-ont"], "refC": TRACKS[:3]}          # reads.csv

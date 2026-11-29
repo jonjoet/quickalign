@@ -1,4 +1,4 @@
-include { planRun; trackIds; orderedTracks; checkOutdir; displayPolicy; levelTag } from '../../subworkflows/local/utils_quickalign'
+include { planRun; trackIds; orderedTracks; checkOutdir; displayPolicy; strandedCoveragePolicy; levelTag } from '../../subworkflows/local/utils_quickalign'
 
 workflow {
     main:
@@ -12,6 +12,7 @@ workflow {
         report.assignments = plan.assignments
         report.bundles = plan.bundles
         report.track_order = plan.track_order
+        report.grouped_overlays = plan.grouped_overlays
         def metas = plan.groups.collect { group -> group[0] + [order: plan.track_order[group[0].track_id]] }
         report.ordered = orderedTracks(params.shuffle ? metas.reverse() : metas).collect { track -> track.track_id }
         checkOutdir(plan.bundles.collect { bmeta -> bmeta.prefix })
@@ -23,5 +24,6 @@ workflow {
         report.level_tags = params.tag_targets.toString().split(',').collect { target -> levelTag(target.trim() as Long) }
     }
     report.display = displayPolicy()
+    report.coverage = strandedCoveragePolicy()
     file(params.out.toString()).setText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(report)))
 }
