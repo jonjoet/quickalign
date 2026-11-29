@@ -80,6 +80,14 @@ for skip in false true; do
         --input "$FIX/read-groups.tsv" "${REF[@]}" -params-file "$RUN/empty-targets-$skip.yaml"
 done
 
+# Group validation goes through main.nf before any process can launch.
+printf 'overlay,group,label\nA,group,absent\n' > "$RUN/bad-groups.csv"
+expect_fail groups_main "bad-groups.csv row 1: unknown read-group label 'absent'" "${COVERAGE_INPUT[@]}" --groups "$RUN/bad-groups.csv"
+if grep -Eq 'Submitted process|Cached process|executor >' "$RUN/groups_main.log" || [[ -e "$RUN/groups_main-out" ]]; then
+    echo "FAIL groups_main: tasks started before groups validation" >&2
+    exit 1
+fi
+
 # ---- content validation inside tasks ----
 mkdir -p "$RUN/in/seqid" && printf 'chrX\tt\tgene\t1\t10\t.\t+\t.\tID=x\n' > "$RUN/in/seqid/bad.gff3"
 expect_fail unknown_seqid "unknown reference sequence 'chrX'" --input "$FIX/read-groups.tsv" --fasta "$FIX/refA.fasta" --gff "$RUN/in/seqid/bad.gff3"

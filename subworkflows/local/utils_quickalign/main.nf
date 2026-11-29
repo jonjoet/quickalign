@@ -323,6 +323,73 @@ def parseReadGroups(String location, List referenceIds) {
     }
 }
 
+def parseGroupedOverlays(List readGroups, List referenceIds) {
+    if (params.groups == null) {
+        return referenceIds.collectEntries { id -> [id, []] }
+    }
+    if (!(params.groups instanceof CharSequence) || !params.groups.toString().trim()) {
+        error("ERROR: --groups must be a nonblank samplesheet path")
+    }
+    def parsed = readSheet(params.groups.toString(), [['overlay', 'group', 'label']])
+    def palette = [
+        ['#458bfe', '#003482', '#236ade', '#024cb7'],
+        ['#959609', '#3d3d01', '#767700', '#595901'],
+        ['#06625f', '#02a49e', '#05837e', '#014441'],
+        ['#7525a1', '#b267e4', '#9347c2', '#56017c'],
+        ['#7e4503', '#d07502', '#a65c03', '#592e00'],
+        ['#d757b3', '#680052', '#b43694', '#930975'],
+        ['#06a96f', '#02472c', '#028758', '#056641'],
+        ['#c82d40', '#720119', '#ec515d', '#a10128'],
+    ]
+    def byLabel = readGroups.collectEntries { entry -> [entry[0].label, entry[0]] }
+    def overlays = [:]
+    def groups = [:]
+    def labels = [] as Set
+    def legends = [] as Set
+    // Colours depend on run-wide first appearances, before any reference filters out members.
+    parsed[1].eachWithIndex { row, index ->
+        def where = "${parsed[0].name} row ${index + 1}"
+        def empty = ['overlay', 'group', 'label'].find { field -> !row[field].trim() }
+        if (empty != null) {
+            error("ERROR: ${where}: ${empty} must not be empty")
+        }
+        def overlay = row.overlay.trim()
+        def group = row.group.trim()
+        def label = row.label
+        def meta = byLabel[label]
+        if (meta == null) {
+            error("ERROR: ${where}: unknown read-group label '${label}'")
+        }
+        if ([overlay, label] in labels) {
+            error("ERROR: ${where}: repeated label '${label}' in overlay '${overlay}'")
+        }
+        def legend = "${label} · ${group}".toString()
+        if ([overlay, legend] in legends) {
+            error("ERROR: ${where}: ambiguous legend '${legend}' in overlay '${overlay}'")
+        }
+        labels << [overlay, label]
+        legends << [overlay, legend]
+        if (!groups.containsKey(group)) {
+            groups[group] = [row: groups.size(), columns: [:]]
+        }
+        def hue = groups[group]
+        if (!hue.columns.containsKey(label)) {
+            hue.columns[label] = hue.columns.size()
+        }
+        def color = palette[hue.row % 8][hue.columns[label] % 4]
+        if (!overlays.containsKey(overlay)) {
+            overlays[overlay] = []
+        }
+        overlays[overlay] << [meta.references, [track_id: meta.track_id, group: group, color: color]]
+    }
+    return referenceIds.collectEntries { id ->
+        def projection = overlays.collect { name, entries ->
+            [name: name, members: entries.findAll { entry -> id in entry[0] }.collect { entry -> entry[1] }]
+        }.findAll { overlay -> overlay.members }
+        [id, projection]
+    }
+}
+
 /*
  * Nextflow hashes every val() input, so a meta map handed to a process must hold only what
  * determines that task's result. Anything that depends on the assignment as a whole (track
@@ -338,10 +405,13 @@ def parseReadGroups(String location, List referenceIds) {
  *
  * needs_bwa: the reference receives Illumina reads and --illumina_aligner is bwa-mem2.
  *   track_order [track_id: samplesheet order]                                           bundle stage
+ *   grouped_overlays [reference id: projected overlays in sheet order]                 bundle stage
  */
 def planRun() {
     def references = parseReferences()
-    def parsed = parseReadGroups(params.input.toString(), references.collect { ref -> ref[0].id })
+    def referenceIds = references.collect { ref -> ref[0].id }
+    def parsed = parseReadGroups(params.input.toString(), referenceIds)
+    def groupedOverlays = parseGroupedOverlays(parsed, referenceIds)
     def groups = parsed.collect { group ->
         [group[0].subMap(['id', 'track_id', 'label', 'technology', 'layout', 'read_names']), group[1]]
     }
@@ -354,7 +424,8 @@ def planRun() {
                   n_tracks: mine.size(), needs_bwa: bwa && mine.any { group -> group[0].technology == 'illumina' }]
     }
     def trackOrder = parsed.collectEntries { group -> [group[0].track_id, group[0].order] }
-    return [references: references, groups: groups, assignments: assignments, bundles: bundles, track_order: trackOrder]
+    return [references: references, groups: groups, assignments: assignments, bundles: bundles, track_order: trackOrder,
+            grouped_overlays: groupedOverlays]
 }
 
 def orderedTracks(List metas) {

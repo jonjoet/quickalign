@@ -12,10 +12,53 @@ FIX = REPO / "tests" / "fixtures"
 IDS = ["short-reads", "paired-lane-1-o-brien", "interleaved-reads", "long-reads-ont"]
 GROUP_KEYS = {"id", "track_id", "label", "technology", "layout", "read_names", "reads"}
 REFERENCE_KEYS = {"id", "fasta_name", "gff_name", "has_gff", "fasta", "gff"}
+PALETTE = [
+    ["#458bfe", "#003482", "#236ade", "#024cb7"],
+    ["#959609", "#3d3d01", "#767700", "#595901"],
+    ["#06625f", "#02a49e", "#05837e", "#014441"],
+    ["#7525a1", "#b267e4", "#9347c2", "#56017c"],
+    ["#7e4503", "#d07502", "#a65c03", "#592e00"],
+    ["#d757b3", "#680052", "#b43694", "#930975"],
+    ["#06a96f", "#02472c", "#028758", "#056641"],
+    ["#c82d40", "#720119", "#ec515d", "#a10128"],
+]
 
 
 def load(run, name):
     return json.loads((run / f"{name}.json").read_text())
+
+
+def check_grouped_overlays(plan):
+    assert all(set(group) == GROUP_KEYS for group in plan["groups"])
+    assert all(set(ref) == REFERENCE_KEYS for ref in plan["references"])
+    assert plan["groups"][0]["label"] == " Member, 1 1 "
+    projection = plan["grouped_overlays"]
+    assert list(projection) == ["refA", "refB", "refC"]
+    members = [
+        {"track_id": f"member-{row + 1}-{column + 1}", "group": f"Group  {row + 1}",
+         "color": PALETTE[row % 8][column % 4]}
+        for column in range(5) for row in range(9) if (row, column) != (0, 4)
+    ]
+    assert projection["refA"] == [
+        {"name": "Zulu, all", "members": members},
+        {"name": "Alpha", "members": [members[1]]},
+        {"name": "Narrow", "members": [members[18]]},
+    ]
+    assert projection["refB"] == [
+        {"name": "Zulu, all", "members": [member for member in members if member["track_id"].endswith("-5")]},
+    ]
+    assert projection["refC"] == [
+        {"name": "Zulu, all", "members": [member for member in members
+                                         if member["track_id"].endswith(("-3", "-5"))]},
+        {"name": "Narrow", "members": [members[18]]},
+    ]
+    colors = {member["color"] for member in projection["refA"][0]["members"]}
+    assert len(colors) == 32
+    for color in colors:
+        rgb = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        linear = [value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4 for value in rgb]
+        luminance = sum(weight * value for weight, value in zip((0.2126, 0.7152, 0.0722), linear))
+        assert 1.05 / (luminance + 0.05) >= 3, color
 
 
 def main(run_dir):
@@ -25,6 +68,8 @@ def main(run_dir):
     assert parity["track_ids"] == track_ids(labels), (parity["track_ids"], track_ids(labels))
 
     multi = load(run, "multi")
+    assert multi["grouped_overlays"] == {"refA": [], "refB": [], "refC": []}
+    check_grouped_overlays(load(run, "palette"))
     assert multi["coverage"] == {"strandedness": "none", "stranded_coverage": "off", "scaled_coverage": "off"}
     for direction in ("forward", "reverse"):
         for mode in ("off", "add", "replace"):
