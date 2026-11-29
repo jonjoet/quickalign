@@ -92,6 +92,50 @@ qa_in_image "$QA_BIGWIGTOBEDGRAPH_IMAGE" "$REPO" "$RUN" bash -euc '
     done
 '
 
+mkdir grouped-launch wide-launch
+(
+    cd grouped-launch
+    previous=
+    run_grouped() {
+        local name=$1
+        shift
+        local resume=()
+        if [[ -n "$previous" ]]; then
+            cp -a "$RUN/$previous" "$RUN/$name"
+            resume=(-resume)
+        fi
+        "$NF" run "$REPO/main.nf" -profile docker --max_cpus 4 --max_memory 6.GB --max_time 2.h \
+            --input "$RUN/input/reads.csv" --references "$RUN/input/references.csv" --outdir "$RUN/$name" \
+            --zip true --trace_report_suffix "$name" "${resume[@]}" "$@" > "$RUN/$name.log" 2>&1 \
+            || { cat "$RUN/$name.log" >&2; return 1; }
+        previous=$name
+    }
+    explicit=(--strandedness forward --stranded_coverage replace --scaled_coverage replace)
+    preset=(--rnaseq true --strandedness forward)
+    group='Biological replicates under the same experimental treatment'
+    sheet="$RUN/input/groups.csv"
+    printf 'overlay,group,label\nReplicates,%s,rep\nReplicates,%s,rep.plus\nComparison,%s,rep\nComparison,Nanopore,ont\n' \
+        "$group" "$group" "$group" > "$sheet"
+    cp "$sheet" "$RUN/input/groups-initial.csv"
+    run_grouped group-explicit "${explicit[@]}"
+    run_grouped group-preset "${preset[@]}"
+    run_grouped group-sheet "${preset[@]}" --groups "$sheet"
+    run_grouped group-sheet-explicit "${explicit[@]}" --groups "$sheet"
+    printf 'Replicates,%s,interleaved\n' "$group" >> "$sheet"
+    cp "$sheet" "$RUN/input/groups-added.csv"
+    run_grouped group-edit "${preset[@]}" --groups "$sheet"
+    sed '/,ont$/d' "$RUN/input/groups-added.csv" > "$sheet"
+    run_grouped group-illumina "${preset[@]}" --groups "$sheet"
+    run_grouped group-removed "${preset[@]}"
+)
+(
+    cd wide-launch
+    "$NF" run "$REPO/main.nf" -profile docker --max_cpus 4 --max_memory 6.GB \
+        --input "$RUN/input/wide-reads.csv" --fasta "$RUN/input/plasmid.fasta" --outdir "$RUN/group-wide" \
+        --rnaseq true --strandedness forward --groups "$RUN/input/wide-groups.csv" --zip true \
+        > "$RUN/group-wide.log" 2>&1 || { cat "$RUN/group-wide.log" >&2; exit 1; }
+)
+
 for name in forward-add reverse-add reverse-replace bwa-forward-add scaled-forward-add-add bwa-forward-add-add; do
     bundle="$RUN/$name/jbrowse/mixed.jbrowse"
     display="$RUN/$name/intermediates/display/mixed"
@@ -124,6 +168,7 @@ for name in scaled-forward-add-add bwa-forward-add-add; do
 done
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_stranded_coverage.py" "$RUN" | tee bundle.log
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_rerun.py" --stranded "$RUN" | tee rerun.log
+qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_rerun.py" --grouped "$RUN" | tee rerun-grouped.log
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_strand_depth.py" --published "$RUN" | tee oracle.log
 qa_in_browser "$RUN/forward-add/jbrowse/mixed.jbrowse" "$RUN/browser" --stranded | tee browser.log
 qa_in_browser "$RUN/scaled-forward-add-add/jbrowse/mixed.jbrowse" "$RUN/browser-scaled" --scaled | tee browser-scaled.log
@@ -131,6 +176,12 @@ for width in 1366 1600; do
     qa_in_browser "$RUN/long-labels/jbrowse/plasmid.jbrowse" "$RUN/browser-long-labels-$width" \
         --long-labels --width "$width" | tee "browser-long-labels-$width.log"
 done
+for ref in mixed ont-only; do
+    qa_in_browser "$RUN/group-edit/jbrowse/$ref.jbrowse" "$RUN/browser-grouped-$ref" \
+        --grouped --width 1366 | tee "browser-grouped-$ref.log"
+done
+qa_in_browser "$RUN/group-wide/jbrowse/plasmid.jbrowse" "$RUN/browser-grouped-wide" \
+    --grouped --width 1366 | tee browser-grouped-wide.log
 qa_check_source "$RUN"
 printf 'PASS %s\n' "$(date -Iseconds)" > RESULTS.txt
 echo "Artifacts: $RUN"

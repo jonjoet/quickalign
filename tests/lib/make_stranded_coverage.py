@@ -48,3 +48,12 @@ with (root / "reads.csv").open("w", newline="") as stream:
         ("ont", "nanopore", "single", "ont.fastq", "", "ont-only"),
     ])
 (root / "references.csv").write_text("id,fasta,gff\nmixed,plasmid.fasta,\nont-only,plasmid.fasta,\n")
+with (root / "wide-reads.csv").open("w", newline="") as reads, (root / "wide-groups.csv").open("w", newline="") as groups:
+    read_writer = csv.writer(reads)
+    group_writer = csv.writer(groups)
+    read_writer.writerow(("label", "technology", "layout", "read1", "read2"))
+    group_writer.writerow(("overlay", "group", "label"))
+    for index in range(1, 10):
+        label = f"replicate-{index}"
+        read_writer.writerow((label, "illumina", "single", "single.fastq", ""))
+        group_writer.writerow(("Replicates", "Biological replicates under the same experimental treatment", label))

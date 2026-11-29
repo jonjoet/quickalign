@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Render a quickalign bundle in pinned JBrowse Web 4.3.0 (tests only).
- *   node render_bundle.mjs --bundle DIR --artifacts DIR [--densest] [--expect-full-failure] [--stranded] [--scaled]
+ *   node render_bundle.mjs --bundle DIR --artifacts DIR [--densest] [--expect-full-failure]
+ *     [--stranded] [--scaled] [--long-labels] [--grouped] [--width PX]
  * Always: the default view must render every track (reference excepted) with no error.
  * --densest: the default view moved to the first read group's densest window must render.
  * --expect-full-failure: that read group's full BAM alone at that window must fail (track error, page crash or
@@ -9,6 +10,7 @@
  * --stranded: open the signed track and mixed overlay from the tests/stranded_coverage.sh fixture, and
  *   read the signed scores JBrowse used to render the plot at plasmid base 430.
  * --scaled: inspect both scaled signed displays and the individual scaled quantitative track at the same locus.
+ * --grouped: check the loaded default IDs, legend lines and colours, then the scores at that locus.
  * Writes <case>.json and <case>.png per case to --artifacts; exits 1 on any unmet expectation.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -53,6 +55,28 @@ const SCALED_QUANTITATIVE = 'rep:coverage-scaled';
 const SCALED_UNIT = 'depth per million mapped reads';
 const TIMEOUT_MS = Number(process.env.RENDER_TIMEOUT_MS || 300000);
 
+function groupedExpectations(reference) {
+  const group = 'Biological replicates under the same experimental treatment';
+  const signed = (label, color, plus, minus, n) => ['+', '−'].map((sign, i) => ({
+    name: padded(`${sign} ${label} · ${group}`), color, score: Math.fround((i === 0 ? plus : minus) * 1e6 / n),
+  }));
+  const ont = { name: padded('ont · Nanopore'), color: '#959609', score: 500000 };
+  const rep = signed('rep', '#458bfe', 2, -1, 3);
+  const replicates = 'overlay:group:Replicates';
+  const comparison = 'overlay:group:Comparison';
+  if (reference === 'ont-only') return { alignment: 'ont', overlays: { [comparison]: [ont] }};
+  if (reference === 'mixed') return { alignment: 'rep', overlays: {
+    [replicates]: [...rep, ...signed('rep.plus', '#003482', 3, -2, 10), ...signed('interleaved', '#236ade', 4, -3, 14)],
+    [comparison]: [...rep, { ...ont, name: padded('± ont · Nanopore') }],
+  }};
+  if (reference === 'plasmid') {
+    const colors = ['#458bfe', '#003482', '#236ade', '#024cb7'];
+    const sources = Array.from({ length: 9 }, (_, i) => signed(`replicate-${i + 1}`, colors[i % 4], 2, -1, 3)).flat();
+    return { alignment: 'replicate-1', overlays: { [replicates]: sources }};
+  }
+  throw new Error(`no grouped browser fixture for ${reference}`);
+}
+
 function parseArgs(argv) {
   const args = { densest: false, expectFullFailure: false, stranded: false, scaled: false, width: 1600 };
   for (let i = 0; i < argv.length; i += 1) {
@@ -61,6 +85,7 @@ function parseArgs(argv) {
     else if (key === '--stranded') args.stranded = true;
     else if (key === '--scaled') args.scaled = true;
     else if (key === '--long-labels') args.longLabels = true;
+    else if (key === '--grouped') args.grouped = true;
     else if (key === '--width') args.width = Number(argv[++i]);
     else if (key === '--expect-full-failure') args.expectFullFailure = true;
     else if (key === '--bundle' || key === '--artifacts') args[key.slice(2)] = argv[++i];
@@ -95,14 +120,19 @@ async function legendLines(page, names) {
     if (!names.includes(name)) return [];
     const bounds = text.getBoundingClientRect();
     const svg = text.ownerSVGElement.getBoundingClientRect();
+    const row = [...text.parentElement.querySelectorAll(':scope > text')].indexOf(text);
+    const swatch = text.parentElement.querySelectorAll(':scope > rect')[row + 1];
+    const container = text.closest('[data-testid^="trackRenderingContainer-"]');
     return [{
-      name, width: bounds.width,
-      inside: bounds.width > 0 && bounds.left >= svg.left && bounds.right <= svg.right,
+      name, width: bounds.width, color: swatch?.getAttribute('fill'),
+      trackId: container?.getAttribute('data-testid').replace('trackRenderingContainer-linearGenomeView-', ''),
+      inside: bounds.width > 0 && bounds.height > 0 && bounds.left >= svg.left && bounds.right <= svg.right
+        && bounds.top >= svg.top && bounds.bottom <= svg.bottom + 1,
     }];
   }), names);
 }
 
-async function render(browser, url, name, artifacts, width) {
+async function render(browser, url, name, artifacts, width, grouped) {
   const page = await browser.newPage({ viewport: { width, height: 1000 } });
   const pageErrors = [];
   let crashed = false;
@@ -110,9 +140,13 @@ async function render(browser, url, name, artifacts, width) {
   page.on('pageerror', error => pageErrors.push(error.message.slice(0, 200)));
   const started = Date.now();
   const result = { case: name, outcome: 'timeout', forceLoad: false, hangs: 0 };
-  const plateauCase = ['stranded', 'scaled', 'long-labels'].includes(name);
+  const plateauCase = ['stranded', 'scaled', 'long-labels', 'grouped-locus'].includes(name);
+  const longNames = name === 'long-labels' && Object.values(LONG_LABEL_EXPECTED).flatMap(Object.keys);
+  const legendIds = Object.keys(grouped?.overlays ?? (longNames ? LONG_LABEL_EXPECTED : {}));
+  const legendNames = (grouped ? Object.values(grouped.overlays).flat().map(source => source.name) : longNames)
+    || [];
   await page.goto(`${url}/?config=/cfg/${name}.json`);
-  const probe = () => page.evaluate(({ reference, plateau }) => {
+  const probe = () => page.evaluate(({ reference, plateau, showSources }) => {
     const view = window.JBrowseSession?.views?.[0];
     if (!view || !view.tracks.length) return null;
     const parts = [];
@@ -132,7 +166,7 @@ async function render(browser, url, name, artifacts, width) {
           error: part.error ? String(part.error).slice(0, 200) : null,
           blockError: blocks.map(block => block.error && String(block.error).slice(0, 200)).find(Boolean) || null,
           filled: blocks.length > 0 && blocks.every(block => block.filled && !block.isRenderingPending),
-          ...(plateau != null && wiggle ? {
+          ...(wiggle && (showSources || plateau != null) ? {
             title: track.configuration.name.value,
             domain: part.domain,
             scaleType: part.scaleType,
@@ -143,8 +177,8 @@ async function render(browser, url, name, artifacts, width) {
         });
       }
     }
-    return parts;
-  }, { reference: REFERENCE_TRACK, plateau: plateauCase ? PLATEAU_BASE : null });
+    return { parts, trackIds: view.tracks.map(track => track.configuration.trackId) };
+  }, { reference: REFERENCE_TRACK, plateau: plateauCase ? PLATEAU_BASE : null, showSources: Boolean(grouped) });
   while (Date.now() - started < TIMEOUT_MS) {
     await page.waitForTimeout(2000);
     if (crashed) { result.outcome = 'page-crash'; break; }
@@ -163,6 +197,8 @@ async function render(browser, url, name, artifacts, width) {
       continue;
     }
     if (!state) continue;
+    result.trackIds = state.trackIds;
+    state = state.parts;
     result.state = state;
     if (state.some(part => part.tooLarge)) {
       // JBrowse's byte-size guard: click through, as a user would, and record that it appeared.
@@ -173,12 +209,20 @@ async function render(browser, url, name, artifacts, width) {
     const failed = state.filter(part => part.error || part.blockError);
     if (failed.length) { result.outcome = 'error'; result.errors = failed; break; }
     // [].every() is true: a view with no track besides the reference has rendered nothing to judge.
-    if (state.length > 0 && state.every(part => part.filled)) { result.outcome = 'rendered'; break; }
+    if (state.length > 0 && state.every(part => part.filled)) {
+      if (legendIds.length) {
+        result.legend = await legendLines(page, legendNames.map(name => name.trimEnd()));
+        // JBrowse can mark a block filled before mounting its SVG.
+        const mounted = legendIds.every(id => result.legend.some(line => line.trackId === id && line.width > 0));
+        if (!mounted && Date.now() - started < 15000) continue;
+      }
+      result.outcome = 'rendered';
+      break;
+    }
   }
   if (name === 'stranded') result.signed = verifyStranded(result.state);
   if (name === 'long-labels' && result.outcome === 'rendered') {
-    const names = Object.values(LONG_LABEL_EXPECTED).flatMap(Object.keys).map(name => name.trimEnd());
-    result.legend = await legendLines(page, names);
+    const names = longNames.map(name => name.trimEnd());
     result.signed = verifyStranded(result.state, LONG_LABEL_EXPECTED)
       && result.legend.every(line => line.inside)
       && JSON.stringify(result.legend.map(line => line.name).sort()) === JSON.stringify(names.sort());
@@ -193,6 +237,9 @@ async function render(browser, url, name, artifacts, width) {
       && single?.type === 'LinearWiggleDisplay' && single.scaleType === 'linear'
       && single.domain?.[0] === 0 && single.domain?.[1] >= 1000000
       && single.plateau.length === 1 && single.plateau[0] === 1000000;
+  }
+  if (grouped && result.outcome === 'rendered') {
+    result.grouped = verifyGrouped(result, grouped, plateauCase);
   }
   result.seconds = Math.round((Date.now() - started) / 1000);
   result.pageErrors = pageErrors.slice(0, 10);
@@ -224,6 +271,21 @@ function verifyStranded(state, scores = STRANDED_EXPECTED) {
   });
 }
 
+function verifyGrouped(result, { alignment, overlays }, includeScores) {
+  const trackIds = [REFERENCE_TRACK, ...Object.keys(overlays), alignment];
+  if (JSON.stringify(result.trackIds) !== JSON.stringify(trackIds)) return false;
+  return Object.entries(overlays).every(([id, sources]) => {
+    const part = result.state.find(item => item.id === id);
+    const legend = result.legend.filter(line => line.trackId === id);
+    return part?.type === 'MultiLinearWiggleDisplay' && part.sources?.length === sources.length
+      && legend.length === sources.length
+      && (!includeScores || Object.keys(part.plateau).length === sources.length)
+      && sources.every(({ name, color, score }, index) => part.sources[index].name === name
+        && part.sources[index].color === color && legend[index].name === name.trimEnd()
+        && legend[index].color === color && legend[index].inside && (!includeScores || part.plateau[name] === score));
+  });
+}
+
 const args = parseArgs(process.argv.slice(2));
 const manifest = JSON.parse(readFileSync(`${args.bundle}/manifest.json`, 'utf8'));
 const config = served(JSON.parse(readFileSync(`${args.bundle}/config.json`, 'utf8')));
@@ -232,6 +294,8 @@ const densestWindow = first.full.densest_window;
 const densestLoc = `${densestWindow.contig}:${densestWindow.start + 1}..${Math.min(densestWindow.end, densestWindow.start + 100000)}`;
 // The failure case goes last: a crashed renderer must not affect the cases that have to render.
 const cases = [['default', config, 'rendered']];
+const grouped = args.grouped ? groupedExpectations(manifest.reference.id) : null;
+if (grouped) cases.push(['grouped-locus', withView(config, STRANDED_LOC), 'rendered']);
 if (args.stranded) cases.push(['stranded', withView(config, STRANDED_LOC,
   [REFERENCE_TRACK, ...Object.keys(STRANDED_EXPECTED)]), 'rendered']);
 if (args.longLabels) cases.push(['long-labels', withView(config, STRANDED_LOC,
@@ -245,10 +309,11 @@ const server = await serve(args.bundle, new Map(cases.map(([name, cfg]) => [`/cf
 const browser = await chromium.launch();
 let ok = true;
 for (const [name, , expected] of cases) {
-  const result = await render(browser, server.url, name, args.artifacts, args.width);
+  const result = await render(browser, server.url, name, args.artifacts, args.width, grouped);
   const met = expected === 'rendered'
     ? result.outcome === 'rendered' && (!['stranded', 'long-labels'].includes(name) || result.signed)
       && (name !== 'scaled' || result.scaled)
+      && (!grouped || result.grouped)
     : ['error', 'page-crash', 'hang'].includes(result.outcome);
   ok = ok && met;
   console.log(`${met ? 'ok  ' : 'FAIL'} ${name}: ${result.outcome} (expected ${expected}; ${result.seconds}s${result.forceLoad ? ', force-load clicked' : ''})`);
