@@ -27,6 +27,8 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
   measured worked example and the decision history.
 - `docs/superpowers/plans/2026-11-28-rnaseq-phase2-scaled-coverage.md` and its header amendments define scale
   modes, per-reference denominators, product routing and the acceptance gates. Preserve the plan.
+- `docs/superpowers/plans/2026-11-29-rnaseq-phase3-groups-and-preset.md` and its binding header amendments define
+  groups-sheet projection, the RNA-seq preset, grouped legends and the 0.5.0 acceptance gates. Preserve the plan.
 
 ## Conventions (nf-core shape, as in cc_gcev)
 - One process per `modules/local/<tool>/main.nf` (UPPER_SNAKE_CASE). `subworkflows/local/{prepare_references,
@@ -100,8 +102,16 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
   `JBROWSE_BUNDLE` writes the scaling record from the same report. The validator rederives it from the
   inventoried flagstat.
 - Coverage conversion uses one `UCSC_BEDGRAPHTOBIGWIG` process keyed by track and product directory.
-  The default is the first available overlay in order, raw unstranded, raw signed, scaled unstranded,
-  scaled signed. Each Nanopore line in a signed overlay uses that overlay's unit.
+  The all-samples fallback opens the first available form in order, raw unstranded, raw signed, scaled
+  unstranded, scaled signed. Each Nanopore line in a signed overlay uses that overlay's unit.
+- Schema 5 requires `grouped_overlays`. It stores ordered overlay names and members with `track_id`, `group`
+  and `color`. Each projected overlay uses the last available form for its own members from the same form
+  order. It opens in place of the all-samples fallback. The config retains the all-samples selector entries
+  and applies the same default alignment and locus rules.
+- Grouped track IDs are `overlay:group:<name>`. The display height fits 12 px per subadapter plus padding,
+  with a 200 px minimum. Signed legends prefix `+`, `−` or fallback `±`. The shared name helper pads text
+  measured by JBrowse 4.3.0. Grouped legends use original labels and group names, and both signs share the
+  member's colour.
 - `_read_json` rejects duplicate fields in the manifest, config and local template. Generated IDs use `:`.
   `annotation` and `overlay` stay reserved in both allocators.
 - Display thresholds are evidence-based (plan `2026-09-25-display-density.md`, Evidence). BAM, not CRAM: CRAM
@@ -123,7 +133,7 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
 
 ## Samplesheet errors
 - Raised only from the eager functions in `subworkflows/local/utils_quickalign/main.nf` (`validateParams`,
-  `parseReferences`, `parseReadGroups`, `planRun`, `checkOutdir`), which run before any channel exists — never
+  `parseReferences`, `parseReadGroups`, `parseGroupedOverlays`, `planRun`, `checkOutdir`), which run before any channel exists — never
   from inside a channel-operator closure, where `error()` can be swallowed. Collection closures inside those
   functions are fine.
 - Content errors (FASTA, GFF, FASTQ) come from the `bin/` scripts inside `PREPARE_REFERENCE` and `CHECK_READS`.
@@ -141,15 +151,20 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
 - Assignment-wide data (track counts, samplesheet order, bundle prefix, a read group's other references, the BWA
   decision) lives in `planRun()`'s `assignments` / `bundles` / `track_order`. Only routing and the bundle stage
   (`JBROWSE_CONFIG` onward, meta = bmeta) read it.
+- `parseGroupedOverlays` uses the literal eight-hue, four-shade palette. First appearances of groups and their
+  labels across the whole sheet set the row and column before reference filtering. `planRun()` carries only
+  projected groups for each reference to `BUILD_BUNDLES`, which stages that list from `JBROWSE_CONFIG` onward.
 - `tests/integration/check_functions.py` pins the key sets; `tests/integration/check_rerun.py` asserts `CACHED`
   statuses after an assignment edit under `-resume`.
 
 ## Boolean params
 - Command-line values are strings in Nextflow 26.04: `--zip` arrives as `'true'`, and `--zip false` as the
-  string `'false'`, which Groovy treats as true. Test flags with `params.<name>.toString() == 'true'`, never
-  with Groovy truth or `instanceof Boolean`. `validateParams()` accepts only `true`/`false`.
-- Coverage options are string enums. `validateParams()` rejects bare flags and non-string YAML values.
-  Quote `'off'` in YAML.
+  string `'false'`, which Groovy treats as true. Compare the flag's text to `'true'` to handle both CLI and
+  YAML values. `validateParams()` accepts only `true`/`false`.
+- `strandedCoveragePolicy()` is the sole reader of `rnaseq` and the three coverage enums. Null enums resolve to
+  the ordinary or preset defaults. An explicit string enum wins. With the preset on, the library direction is
+  required. The resolved fields alone reach routing and `run`, so equivalent settings share cache hashes.
+  `validateParams()` rejects bare enum flags and non-string YAML values. Quote `'off'` in YAML.
 - Params set in a profile's `params {}` block are not visible to `process.resourceLimits`, so `conf/test*.config`
   also set `process.resourceLimits` directly.
 

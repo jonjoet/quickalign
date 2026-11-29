@@ -790,7 +790,7 @@ Opening the bundle
 
 """
 
-README_SAMPLED = """The initial view shows the reference{annotation}, the coverage overlay and the first read group's default
+README_SAMPLED = """The initial view shows the reference{annotation}, {coverage_view} and the first read group's default
 alignment track at the first contig (up to 100,000 bases). Every other track is in the track selector.
 
 The tracks
@@ -805,7 +805,7 @@ The tracks
 """
 
 README_SKIPPED = """Sampled display tracks were disabled for this run (--skip_display_tracks). The initial view shows the
-reference{annotation} and the coverage overlay at the first contig (up to 100,000 bases), {first}.
+reference{annotation} and {coverage_view} at the first contig (up to 100,000 bases), {first}.
 Every other track is in the track selector.
 
 The tracks
@@ -825,12 +825,23 @@ Mark-of-the-Web; unblock the archive or scripts in Windows Properties if necessa
 """
 
 
-def _coverage_readme(tracks: tuple[BundleTrack, ...]) -> str:
+def _coverage_readme(tracks: tuple[BundleTrack, ...], grouped_overlays: list[dict[str, Any]]) -> str:
     overlays = _overlay_ids(tracks)
-    default = next(iter(overlays))
-    unit = "scaled" if default.endswith("_scaled") else "raw"
-    layout = "stranded" if default.startswith("stranded") else "unstranded"
-    lines = [f"- The initial view opens the {unit} {layout} overlay for all read groups.", f"- {COVERAGE_SEMANTICS}"]
+    if grouped_overlays:
+        tracks_by_id = {track.track_id: track for track in tracks}
+        lines = ["- The initial view opens these groups overlays."]
+        lines.extend(f"  - {_grouped_overlay(overlay, tracks_by_id)['name']}" for overlay in grouped_overlays)
+        lines.extend([
+            "- All-samples overlays are available in the track selector.",
+            "- Each group has one hue and each member one shade. After eight hues or four shades, colours repeat. "
+            "The legend names every line.",
+        ])
+    else:
+        default = next(iter(overlays))
+        unit = "scaled" if default.endswith("_scaled") else "raw"
+        layout = "stranded" if default.startswith("stranded") else "unstranded"
+        lines = [f"- The initial view opens the {unit} {layout} overlay for all read groups."]
+    lines.append(f"- {COVERAGE_SEMANTICS}")
     if any("unstranded" in track.coverage.forms for track in tracks):
         lines.append('- Unstranded coverage for one group is in coverage/<track>.bw. For raw depth, the track menu\n'
                      '  offers Score > Scale type > Log scale.')
@@ -858,15 +869,17 @@ def _coverage_readme(tracks: tuple[BundleTrack, ...]) -> str:
     return "\n".join(lines)
 
 
-def write_readmes(root: Path, sample: str, *, annotated: bool, tracks: tuple[BundleTrack, ...]) -> None:
+def write_readmes(root: Path, sample: str, *, annotated: bool, tracks: tuple[BundleTrack, ...],
+                  grouped_overlays: list[dict[str, Any]]) -> None:
     annotation = ", the annotation" if annotated else ""
-    coverage = _coverage_readme(tracks)
+    coverage_view = "the groups overlays" if grouped_overlays else "the coverage overlay"
+    coverage = _coverage_readme(tracks, grouped_overlays)
     if tracks[0].skipped:
         first = ("with the first read group's full alignments" if tracks[0].default_track_id
                  else "without an alignment track: the first read group's full alignments are too dense to open by default")
-        body = README_SKIPPED.format(annotation=annotation, first=first, coverage=coverage)
+        body = README_SKIPPED.format(annotation=annotation, first=first, coverage=coverage, coverage_view=coverage_view)
     else:
-        body = README_SAMPLED.format(annotation=annotation, coverage=coverage)
+        body = README_SAMPLED.format(annotation=annotation, coverage=coverage, coverage_view=coverage_view)
     text = README_OPENING.format(sample=sample) + body + README_CLOSING
     (root / "README.txt").write_text(text, encoding="utf-8", newline="\n")
     escaped = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")

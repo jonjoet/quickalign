@@ -115,6 +115,7 @@ def main(run_dir):
         bundle = jb / f"fixture_{ref}.jbrowse"
         manifest = check_bundle(bundle, f"fixture_{ref}", ref, tracks, ref in ANNOTATED, ZERO_MAPPED[ref], [1, 2],
                                 run / "multi" / "intermediates")
+        assert manifest["application"]["version"] == manifest["run"]["pipeline_version"] == "0.5.0"
         tools = set(manifest["tool_versions"])
         assert MUST_LIST[ref] <= tools and not (MUST_NOT_LIST[ref] & tools), (ref, sorted(tools))
         # MINIMAP2_ALIGN's mulled image has samtools 1.23.1; every other samtools step is 1.22.1.

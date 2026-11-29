@@ -103,7 +103,8 @@ def build(inputs: dict, staged: Path, outdir: Path) -> dict:
     for name in RESOLVERS:
         shutil.copyfile(staged / "jbrowse_assets" / name, outdir / name)
     os.chmod(outdir / "resolve-local.sh", 0o755)
-    write_readmes(outdir, inputs["prefix"], annotated=annotated, tracks=final_tracks)
+    write_readmes(outdir, inputs["prefix"], annotated=annotated, tracks=final_tracks,
+                  grouped_overlays=inputs["grouped_overlays"])
     versions = tool_versions(merge_versions(path.read_text(encoding="utf-8") for path in version_files))
     _write_json(outdir / "manifest.json", make_manifest(
         outdir, sample_name=inputs["prefix"], reference_id=inputs["reference"]["id"],

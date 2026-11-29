@@ -27,7 +27,7 @@ TRACKS = [
 ]
 FLAGSTAT = ("4 + 0 in total (QC-passed reads + QC-failed reads)\n0 + 0 primary duplicates\n"
             "2 + 0 primary mapped (66.67% : N/A)\n3 + 0 mapped (75.00% : N/A)\n")
-RUN = {"engine": "nextflow", "pipeline_version": "0.4.0", "nextflow_version": "26.04.6",
+RUN = {"engine": "nextflow", "pipeline_version": "0.5.0", "nextflow_version": "26.04.6",
        "sort_memory_per_worker": "256M", "illumina_aligner": "minimap2", "display_targets": [1000, 5000],
        "display_ceiling": 2_500_000, "display_seed": 42, "skip_display_tracks": False,
        "strandedness": "none", "stranded_coverage": "off", "scaled_coverage": "off"}
@@ -1065,3 +1065,25 @@ def test_grouped_config_and_template_must_match_intact_manifest(tmp_path):
     (out / "local.template.jbrowse").write_bytes(_json_bytes(_localize_config(config)))
     with pytest.raises(ValidationError, match="config.json does not match the manifest"):
         validate_bundle(out)
+
+
+@pytest.mark.parametrize("skipped", [False, True])
+def test_grouped_readme_names_the_opened_overlays(tmp_path, skipped):
+    inputs = coverage_inputs("add", scale="add")
+    inputs["run"]["skip_display_tracks"] = skipped
+    statement = ("Each group has one hue and each member one shade. After eight hues or four shades, colours repeat. "
+                 "The legend names every line.")
+    for projection, mode in ((GROUPED, "grouped"), ([], "empty")):
+        out, _ = build(tmp_path / mode, {**inputs, "grouped_overlays": projection})
+        for relative in ("README.txt", "README.html"):
+            readme = (out / relative).read_text()
+            if projection:
+                assert "the groups overlays" in readme
+                assert "Team! · stranded coverage · depth per million mapped reads" in readme
+                assert "team? · coverage · depth per million mapped reads" in readme
+                assert "All-samples overlays are available in the track selector." in readme
+                assert statement in readme
+                assert "plus (+)" in readme and "minus (−)" in readme and "unstranded line (±)" in readme
+            else:
+                assert "The initial view opens the raw unstranded overlay for all read groups." in readme
+                assert statement not in readme

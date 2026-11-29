@@ -1,0 +1,5 @@
+overlay,group,label
+Replicates,Illumina,group1
+Replicates,Illumina,group2
+Comparison,Illumina,group1
+Comparison,Nanopore,ont
