@@ -94,12 +94,23 @@ def coverageEnum(value, String name, List allowed) {
 }
 
 def strandedCoveragePolicy() {
-    def direction = coverageEnum(params.strandedness, 'strandedness', ['none', 'forward', 'reverse'])
-    def mode = coverageEnum(params.stranded_coverage, 'stranded_coverage', ['off', 'add', 'replace'])
+    def preset = params.rnaseq
+    if (!(preset instanceof Boolean || preset instanceof CharSequence) || !(preset.toString() in ['true', 'false'])) {
+        error("ERROR: --rnaseq must be true or false")
+    }
+    def rnaseq = preset.toString() == 'true'
+    if (rnaseq && params.strandedness == null) {
+        error("ERROR: --rnaseq requires explicit --strandedness none, forward or reverse")
+    }
+    def direction = params.strandedness == null ? 'none'
+        : coverageEnum(params.strandedness, 'strandedness', ['none', 'forward', 'reverse'])
+    def mode = params.stranded_coverage == null ? (rnaseq && direction != 'none' ? 'replace' : 'off')
+        : coverageEnum(params.stranded_coverage, 'stranded_coverage', ['off', 'add', 'replace'])
     if (direction == 'none' && mode != 'off') {
         error("ERROR: --stranded_coverage add or replace requires --strandedness forward or reverse")
     }
-    def scale = coverageEnum(params.scaled_coverage, 'scaled_coverage', ['off', 'add', 'replace'])
+    def scale = params.scaled_coverage == null ? (rnaseq ? 'replace' : 'off')
+        : coverageEnum(params.scaled_coverage, 'scaled_coverage', ['off', 'add', 'replace'])
     return [strandedness: direction, stranded_coverage: mode, scaled_coverage: scale]
 }
 

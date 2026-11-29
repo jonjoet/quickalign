@@ -49,6 +49,15 @@ expect_fail scale_bare "--scaled_coverage must be off, add, replace" "${COVERAGE
 expect_fail scale_invalid "--scaled_coverage must be off, add, replace" "${COVERAGE_INPUT[@]}" --scaled_coverage yes
 expect_fail direction_bare "--strandedness must be none, forward, reverse" "${COVERAGE_INPUT[@]}" --strandedness
 expect_fail direction_invalid "--strandedness must be none, forward, reverse" "${COVERAGE_INPUT[@]}" --strandedness sense
+expect_fail preset_invalid "--rnaseq must be true or false" "${COVERAGE_INPUT[@]}" --rnaseq yes
+for value in null "''"; do
+    printf 'rnaseq: %s\n' "$value" > "$RUN/bad-preset.yaml"
+    expect_fail "preset_yaml_$value" "--rnaseq must be true or false" "${COVERAGE_INPUT[@]}" -params-file "$RUN/bad-preset.yaml"
+done
+sheet ontonly "Long reads,nanopore,single,$FIX/nanopore.fastq,\n"
+expect_fail preset_missing "--rnaseq requires explicit --strandedness" --input "$RUN/in/ontonly/reads.csv" "${REF[@]}" --rnaseq
+expect_fail preset_none_add "requires --strandedness forward or reverse" "${COVERAGE_INPUT[@]}" \
+    --rnaseq true --strandedness none --stranded_coverage add
 printf 'stranded_coverage: off\n' > "$RUN/bad-coverage.yaml"
 expect_fail coverage_yaml_boolean "quote YAML enum values, for example 'off'" "${COVERAGE_INPUT[@]}" -params-file "$RUN/bad-coverage.yaml"
 for item in 'numeric:1' 'list:["add"]' "empty:''"; do
@@ -109,7 +118,6 @@ mkdir -p "$RUN/foreign_outdir-out/jbrowse/other.jbrowse"
 expect_fail foreign_outdir "already holds outputs this run would not produce: other.jbrowse" --input "$FIX/read-groups.tsv" "${REF[@]}"
 
 # ---- edge positive: a Nanopore-only run must not build a BWA index, even with --illumina_aligner bwa-mem2 ----
-sheet ontonly "Long reads,nanopore,single,$FIX/nanopore.fastq,\n"
 run_nf ontonly --input "$RUN/in/ontonly/reads.csv" "${REF[@]}" --illumina_aligner bwa-mem2 \
     || { echo "FAIL ontonly (see $RUN/ontonly.log)" >&2; exit 1; }
 if grep -q 'BWAMEM2' "$RUN"/ontonly-out/pipeline_info/execution_trace_*.txt; then

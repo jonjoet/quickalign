@@ -29,6 +29,25 @@ for mode in off add replace; do
 done
 fn --input "$FIX/reads.csv" --references "$FIX/references.csv" --sample_name fixture --scaled_coverage replace \
    --outdir "$RUN/fresh" --out scaled-cli.json > scaled-cli.log 2>&1
+for direction in none forward reverse; do
+    fn --rnaseq true --strandedness "$direction" --out "preset-$direction.json" > "preset-$direction.log" 2>&1
+done
+fn --rnaseq false --out preset-false.json > preset-false.log 2>&1
+printf "rnaseq: true\nstrandedness: 'reverse'\nstranded_coverage: 'off'\nscaled_coverage: 'off'\n" > preset.yaml
+fn -params-file preset.yaml --out preset-file.json > preset-file.log 2>&1
+fn -params-file preset.yaml --strandedness forward --stranded_coverage add --scaled_coverage replace \
+   --skip_display_tracks true --out preset-cli.json > preset-cli.log 2>&1
+cat > preset.config <<'EOF'
+profiles {
+    library {
+        params.rnaseq = true
+        params.strandedness = 'reverse'
+        params.scaled_coverage = 'add'
+    }
+}
+params.stranded_coverage = 'off'
+EOF
+fn -c preset.config -profile library --out preset-profile.json > preset-profile.log 2>&1
 fn --input "$FIX/read-groups.tsv" --fasta "$FIX/refA.fasta" --gff "$FIX/refA.gff3" --out single.json > single.log 2>&1
 fn --input "$FIX/read-groups.tsv" --fasta "$FIX/refC.fasta" --out nogff.json > nogff.log 2>&1
 TAGS=1,40,999,1000,1500,500000,1000000,1100000,2500000,12300000,1250000,999999999999

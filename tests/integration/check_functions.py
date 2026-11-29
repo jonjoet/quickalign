@@ -34,6 +34,19 @@ def main(run_dir):
             }
             assert coverage_run == {key: value for key, value in multi.items() if key != "coverage"}
     assert load(run, "scaled-cli") == {**multi, "coverage": {**multi["coverage"], "scaled_coverage": "replace"}}
+    for name, direction, strand, scale in (
+        ("preset-none", "none", "off", "replace"),
+        ("preset-forward", "forward", "replace", "replace"),
+        ("preset-reverse", "reverse", "replace", "replace"),
+        ("preset-false", "none", "off", "off"),
+        ("preset-file", "reverse", "off", "off"),
+        ("preset-cli", "forward", "add", "replace"),
+        ("preset-profile", "reverse", "off", "add"),
+    ):
+        assert load(run, name)["coverage"] == {
+            "strandedness": direction, "stranded_coverage": strand, "scaled_coverage": scale,
+        }, name
+    assert load(run, "preset-cli")["display"]["skip_display_tracks"] is True
     assert [g["track_id"] for g in multi["groups"]] == IDS
     # Process inputs carry only per-task facts, so assignment changes do not invalidate cached tasks.
     assert all(set(g) == GROUP_KEYS for g in multi["groups"]), [sorted(g) for g in multi["groups"]]
