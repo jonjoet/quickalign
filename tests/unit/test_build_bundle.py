@@ -885,12 +885,17 @@ def test_scaled_coverage_matrix(tmp_path, mode, scale, illumina, ont, tech, supp
             assert record["semantics"] == semantics
             assert ([record["plus_file"], record["minus_file"]] if len(dirs) == 2 else [record["file"]]) == paths
             track = tracks[record["track_id"]]
+            if supplied and form.islower():
+                assert track["metadata"] == {"scaleFactor": factors[track_id]}
+            else:
+                assert "metadata" not in track
             if form.islower():
                 assert unit in track["name"]
                 if form == "u":
                     assert track["type"] == "QuantitativeTrack"
     assert files == {p.relative_to(out).as_posix() for p in (out / "coverage").rglob("*.bw")}
     for form, track_id in expected.items():
+        assert "metadata" not in tracks[track_id]
         if form.endswith("_scaled"):
             assert unit in tracks[track_id]["name"]
     if "stranded_scaled" in expected and tech == "mixed":
@@ -1010,7 +1015,9 @@ def test_supplied_factors_build_with_primary_duplicates(tmp_path):
     qa_build_bundle.build(inputs, staged, out)
     manifest = validate_bundle(out)
     assert all(track.n is None for track in tracks_from_manifest(manifest))
-    titles = {track["trackId"]: track["name"] for track in config_of(out)["tracks"]}
+    config_tracks = config_of(out)["tracks"]
+    assert all("metadata" not in track for track in config_tracks if track["trackId"] in GROUPED_IDS)
+    titles = {track["trackId"]: track["name"] for track in config_tracks}
     assert titles[GROUPED_IDS[0]] == f"Team! · stranded coverage · {SUPPLIED_UNIT}"
     assert titles[GROUPED_IDS[1]] == f"team? · coverage · {SUPPLIED_UNIT}"
     assert titles["overlay:coverage-scaled"].endswith(SUPPLIED_UNIT)
@@ -1059,6 +1066,13 @@ def test_supplied_factor_manifest_tampering(tmp_path, change):
     out, _ = build(tmp_path, supplied_inputs())
     edit_json(out / "manifest.json", lambda m: change(m["read_groups"][0]))
     with pytest.raises(ValidationError, match="scale_factor|coverage_scaling|read group.*inconsistent"):
+        validate_bundle(out)
+
+
+def test_supplied_factor_value_tampering(tmp_path):
+    out, _ = build(tmp_path, supplied_inputs())
+    edit_json(out / "manifest.json", lambda m: m["read_groups"][0]["coverage_scaling"].update(factor=0.875))
+    with pytest.raises(ValidationError, match=r"config\.json does not match the manifest"):
         validate_bundle(out)
 
 

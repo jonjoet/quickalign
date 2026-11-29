@@ -76,17 +76,26 @@ def test_supplied_factor(tmp_path, factor):
     )
 
 
-@pytest.mark.parametrize("options", [
-    (), ("--flagstat", "missing", "--factor", "1"),
-    *(("--factor", bad) for bad in ("", "NA", "inf", "NaN", "0", "-1", "0x10", "1d", "1e400", "1e-400",
-                                    "9e-13", "2e12", "1_000", "true")),
+@pytest.mark.parametrize("options,message", [
+    pytest.param((), "one of the arguments --flagstat --factor is required", id="neither"),
+    pytest.param(("--flagstat", "missing", "--factor", "1"),
+                 "argument --factor: not allowed with argument --flagstat", id="both"),
 ])
-def test_invalid_scaling_options(tmp_path, options):
+def test_scaling_option_group(tmp_path, options, message):
     output = tmp_path / "scaled.gz"
     result = run_scaler(tmp_path / "input.gz", output, *options)
+    assert result.returncode == 2, result.stderr
+    assert message in result.stderr
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("bad", ["", "NA", "inf", "NaN", "0", "-1", "0x10", "1d", "1e400", "1e-400",
+                                 "9e-13", "2e12", "1_000", "true"])
+def test_invalid_scaling_factor(tmp_path, bad):
+    output = tmp_path / "scaled.gz"
+    result = run_scaler(tmp_path / "input.gz", output, "--factor", bad)
     assert result.returncode != 0
-    if options[:1] == ("--factor",):
-        assert "must be a number from 1e-12 to 1e12" in result.stderr
+    assert "must be a number from 1e-12 to 1e12" in result.stderr
     assert not output.exists()
 
 

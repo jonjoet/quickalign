@@ -219,7 +219,7 @@ and `RESULTS.txt`. The re-runs' traces are `rerun/pipeline_info/execution_trace_
 
 ### `tests/negatives.sh`
 
-Runs `main.nf -profile docker` on invalid inputs. **Proves** 58 cases:
+Runs `main.nf -profile docker` on invalid inputs. **Proves** 60 cases:
 
 - 54 must fail with their specific console message: missing `--input`; `--references` with `--fasta`; `--gff`
   alone; bad `--sample_name`, `--sort_memory` and `--max_cpus`; `--zip yes`; `--publish_dir_mode symlink`; a

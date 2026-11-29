@@ -101,8 +101,9 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
 - `SCALE_COVERAGE` streams one selected integer bedGraph at a time and stages its scripts for cache invalidation.
   It uses a supplied factor when present and the shared flagstat denominator parser otherwise. BedGraph and
   flagstat inputs stage under `input/` so a group named `plus` or `minus` can write its output in the work root.
-  `JBROWSE_BUNDLE` records supplied factors with `source: "supplied"`. The validator rederives denominator-based
-  records from the inventoried flagstat.
+  `JBROWSE_BUNDLE` records supplied factors with `source: "supplied"`. The config repeats each supplied factor
+  as `metadata.scaleFactor` on individual scaled tracks. The validator rederives denominator-based records
+  from the inventoried flagstat.
 - Coverage conversion uses one `UCSC_BEDGRAPHTOBIGWIG` process keyed by track and product directory.
   The all-samples fallback opens the first available form in order, raw unstranded, raw signed, scaled
   unstranded, scaled signed. Each Nanopore line in a signed overlay uses that overlay's unit.
@@ -136,7 +137,8 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
 ## Samplesheet errors
 - Raised only from the eager functions in `subworkflows/local/utils_quickalign/main.nf` (`validateParams`,
   `parseReferences`, `parseReadGroups`, `parseGroupedOverlays`, `parseScaleFactors`, `planRun`, `checkOutdir`).
-  These run before any channel exists. Collection closures inside those functions are fine.
+  These run before any channel exists. Never raise samplesheet errors from inside a channel-operator closure,
+  where `error()` can be swallowed. Collection closures inside those functions are fine.
 - Content errors (FASTA, GFF, FASTQ) come from the `bin/` scripts inside `PREPARE_REFERENCE` and `CHECK_READS`.
 
 ## Cache-stable meta maps

@@ -660,17 +660,21 @@ def make_config(contigs: dict[str, int], annotation_display: str | None,
         for form in track.coverage.forms:
             track_id = f"{track.track_id}:{COVERAGE_FORMS[form]}"
             signed = form.startswith("stranded")
+            scaled = form.endswith("_scaled")
             name = f"{track.name} · " + ("stranded coverage" if signed else "coverage (all reads)")
-            if form.endswith("_scaled"):
+            if scaled:
                 name += f" · {track.coverage.scaling_unit}"
             sources = series(track, form)
             if signed:
-                jbrowse_tracks.append(_coverage_overlay(track_id, name, category, sources, signed=True))
+                coverage_track = _coverage_overlay(track_id, name, category, sources, signed=True)
             else:
-                jbrowse_tracks.append({
+                coverage_track = {
                     "type": "QuantitativeTrack", "trackId": track_id, "name": name, "assemblyNames": [ASSEMBLY],
                     "category": category, "adapter": {"type": "BigWigAdapter", "bigWigLocation": sources[0]["bigWigLocation"]},
-                })
+                }
+            if scaled and track.coverage.scale_factor is not None:
+                coverage_track["metadata"] = {"scaleFactor": track.coverage.scale_factor}
+            jbrowse_tracks.append(coverage_track)
     first_contig, first_length = next(iter(contigs.items()))
     default = tracks[0].default_track_id
     open_overlays = [overlay["trackId"] for overlay in grouped] or [next(iter(overlays.values()))]

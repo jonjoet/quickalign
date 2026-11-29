@@ -310,9 +310,9 @@ ont,nanopore,single,ont.fastq.gz,,strainA
   `experiment1_plasmid.jbrowse`. In single-reference mode the id is the lowercased FASTA stem, so
   `--fasta refA.fasta` without `--sample_name` gives `refa.jbrowse`, the name quickalign 0.1.0 produced by default.
 - **Optional GFF.** A reference with a GFF gets the annotation track and feature-name search. The annotation track shows
-  plus-strand features in red, minus-strand features in blue and unstranded features in grey. A reference with
-  a blank `gff` (`plasmid` above) gets a bundle without them: no `annotation/` files, no `annotation` track, no
-  Trix index, and `"annotation": null` in the manifest.
+  plus-strand features in red, minus-strand features in blue and unstranded features in grey, with JBrowse's default
+  colour for UTRs. A reference with a blank `gff` (`plasmid` above) gets a bundle without them: no
+  `annotation/` files, no `annotation` track, no Trix index, and `"annotation": null` in the manifest.
 - **Groups across references.** The groups sheet refers to labels from the read sheet. An overlay includes the
   members assigned to the bundle's reference, using their colours from the full groups sheet.
 - **Mapping summary.** `<outdir>/summary/mapping_summary.tsv` has one row per (reference, assigned read group),
@@ -525,9 +525,10 @@ Only the ratios between factors matter when comparing samples. Multiplying all t
 same number changes the axis scale.
 
 Use a CSV or TSV with the header `label,scale_factor` or `reference,label,scale_factor`. A label-only
-factor applies wherever that label is assigned. Match read-group labels exactly and use the reference IDs from
-the run. Every assignment needs a factor, including Nanopore groups. Each factor is a plain or scientific
-decimal from `1e-12` to `1e12` inclusive. Unused rows must also be well formed and unique.
+factor applies wherever that label is assigned. Match read-group labels and reference IDs exactly.
+The run stops if any assignment, including a Nanopore group, is missing its factor. Rows for labels or
+references outside the run are ignored. Every row must be well formed and unique, and each factor must be
+a plain or scientific decimal from `1e-12` to `1e12` inclusive.
 See the [example table](assets/samplesheets/scale_factors.csv).
 
 For edgeR TMM, supply `1e6 / (lib.size * norm.factors)` per sample. For DESeq2, supply
@@ -585,7 +586,8 @@ Each bundle (manifest schema 5):
 - the available `coverage_overlay_track_ids`, along with each read group's selected
   `coverage.unstranded`, `coverage.stranded`, `coverage.unstranded_scaled` and `coverage.stranded_scaled`
   records, and a `coverage_scaling` record when scaling is on. The record has `n`, `factor`, `unit`
-  and `method` by default. With a factor table it has `source: "supplied"`, `factor`, `unit` and `method`;
+  and `method` by default. With a factor table it has `source: "supplied"`, `factor`, `unit` and `method`.
+  Individual scaled tracks show supplied factors in JBrowse track details via `metadata.scaleFactor`.
 - `grouped_overlays`, the overlays for this reference in sheet order, with each member's track ID, group
   and colour. An empty list means the all-samples default opens;
 - the versions of the tools that touched this reference;
