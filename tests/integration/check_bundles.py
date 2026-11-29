@@ -90,7 +90,7 @@ def check_zip(bundle: Path) -> None:
     assert names == expected, names ^ expected
 
 
-def check_relocation(bundle: Path, scratch: Path) -> None:
+def check_relocation(bundle: Path, scratch: Path) -> dict:
     """Review Focus 5: every location, including the overlay's nested BigWig subadapters, resolves after a move."""
     moved = scratch / "moved dir $'\"&" / bundle.name
     shutil.copytree(bundle, moved)
@@ -102,6 +102,8 @@ def check_relocation(bundle: Path, scratch: Path) -> None:
     collect(json.loads((bundle / "config.json").read_text()), "uri", uris)
     assert paths and len(paths) == len(uris), (len(paths), len(uris))
     assert all(Path(p).is_file() and Path(p).is_relative_to(moved) for p in paths), paths
+    assert [Path(path).relative_to(moved).as_posix() for path in paths] == uris
+    return local
 
 
 def main(run_dir):
@@ -113,6 +115,7 @@ def main(run_dir):
         bundle = jb / f"fixture_{ref}.jbrowse"
         manifest = check_bundle(bundle, f"fixture_{ref}", ref, tracks, ref in ANNOTATED, ZERO_MAPPED[ref], [1, 2],
                                 run / "multi" / "intermediates")
+        assert manifest["application"]["version"] == manifest["run"]["pipeline_version"] == "0.5.0"
         tools = set(manifest["tool_versions"])
         assert MUST_LIST[ref] <= tools and not (MUST_NOT_LIST[ref] & tools), (ref, sorted(tools))
         # MINIMAP2_ALIGN's mulled image has samtools 1.23.1; every other samtools step is 1.22.1.

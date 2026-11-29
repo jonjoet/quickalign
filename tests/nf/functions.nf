@@ -12,6 +12,7 @@ workflow {
         report.assignments = plan.assignments
         report.bundles = plan.bundles
         report.track_order = plan.track_order
+        report.grouped_overlays = plan.grouped_overlays
         def metas = plan.groups.collect { group -> group[0] + [order: plan.track_order[group[0].track_id]] }
         report.ordered = orderedTracks(params.shuffle ? metas.reverse() : metas).collect { track -> track.track_id }
         checkOutdir(plan.bundles.collect { bmeta -> bmeta.prefix })

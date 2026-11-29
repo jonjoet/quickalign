@@ -29,6 +29,30 @@ for mode in off add replace; do
 done
 fn --input "$FIX/reads.csv" --references "$FIX/references.csv" --sample_name fixture --scaled_coverage replace \
    --outdir "$RUN/fresh" --out scaled-cli.json > scaled-cli.log 2>&1
+for direction in none forward reverse; do
+    fn --rnaseq true --strandedness "$direction" --out "preset-$direction.json" > "preset-$direction.log" 2>&1
+done
+fn --rnaseq false --out preset-false.json > preset-false.log 2>&1
+printf "rnaseq: true\nstrandedness: 'reverse'\nstranded_coverage: 'off'\nscaled_coverage: 'off'\n" > preset.yaml
+fn -params-file preset.yaml --out preset-file.json > preset-file.log 2>&1
+fn -params-file preset.yaml --strandedness forward --stranded_coverage add --scaled_coverage replace \
+   --skip_display_tracks true --out preset-cli.json > preset-cli.log 2>&1
+fn --rnaseq true --strandedness forward --stranded_coverage add \
+   --out preset-strand-only.json > preset-strand-only.log 2>&1
+printf "scaled_coverage: 'off'\n" > preset-scale-only.yaml
+fn --rnaseq true --strandedness forward -params-file preset-scale-only.yaml \
+   --out preset-scale-only.json > preset-scale-only.log 2>&1
+cat > preset.config <<'EOF'
+profiles {
+    library {
+        params.rnaseq = true
+        params.strandedness = 'reverse'
+        params.scaled_coverage = 'add'
+    }
+}
+params.stranded_coverage = 'off'
+EOF
+fn -c preset.config -profile library --out preset-profile.json > preset-profile.log 2>&1
 fn --input "$FIX/read-groups.tsv" --fasta "$FIX/refA.fasta" --gff "$FIX/refA.gff3" --out single.json > single.log 2>&1
 fn --input "$FIX/read-groups.tsv" --fasta "$FIX/refC.fasta" --out nogff.json > nogff.log 2>&1
 TAGS=1,40,999,1000,1500,500000,1000000,1100000,2500000,12300000,1250000,999999999999
@@ -44,6 +68,35 @@ fn --skip_display_tracks false --out skip_false.json > skip_false.log 2>&1
 mkdir -p crlf && cp "$FIX/nanopore.fastq" "crlf/r[1].fastq"
 printf '\xef\xbb\xbflabel,technology,layout,read1,read2\r\nShort reads,illumina,single,r[1].fastq,\r\nLong reads,nanopore,single,r[1].fastq,\r\n\r\n' > crlf/reads.csv
 fn --input crlf/reads.csv "${SINGLE[@]}" --out crlf.json > crlf.log 2>&1
+
+cat > make_palette.py <<'PY'
+import csv
+import sys
+from pathlib import Path
+
+members = [(row, column, " \u00a0Member, 1 1\u202f " if (row, column) == (0, 0) else f"Member {row + 1} {column + 1}")
+           for column in range(5) for row in range(9) if (row, column) != (0, 4)]
+read = Path(sys.argv[1]) / "nanopore.fastq"
+with open("palette-reads.csv", "w", newline="") as stream:
+    writer = csv.writer(stream)
+    writer.writerow(("label", "technology", "layout", "read1", "read2", "reference"))
+    for row, column, label in members:
+        refs = ["refA"] + (["refB"] if column == 4 else []) + (["refC"] if column in (2, 4) else [])
+        for ref in refs:
+            writer.writerow((label, "nanopore", "single", read, "", ref))
+with open("palette.tsv", "w", encoding="utf-8-sig", newline="") as stream:
+    writer = csv.writer(stream, delimiter="\t", quoting=csv.QUOTE_ALL)
+    writer.writerow(("overlay", "group", "label"))
+    for row, column, label in members:
+        writer.writerow((" \u00a0Zulu, all\u202f ", f"\u2003 Group  {row + 1} \u00a0", label))
+        if (row, column) == (1, 0):
+            writer.writerow(("", "", ""))
+            writer.writerow(("Alpha", "Group  2", label))
+    writer.writerow(("Narrow", "Group  2", "Member 1 3"))
+PY
+qa_in_utils "$REPO" "$RUN" python3 make_palette.py "$FIX"
+fn --input palette-reads.csv --references "$FIX/references.csv" --groups palette.tsv \
+   --out palette.json > palette.log 2>&1
 
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_functions.py" "$RUN"
 
@@ -108,6 +161,41 @@ expect_fail badid "reference id 'ref A' must start with" -- --input "$FIX/read-g
 cp "$FIX/refA.gff3" refs/genes.txt
 printf 'id,fasta,gff\nrefA,%s,genes.txt\n' "$FIX/refA.fasta" > refs/badgff.csv
 expect_fail badgff "annotation must end in .gff" -- --input "$FIX/read-groups.tsv" --references refs/badgff.csv
+
+# ---- groups samplesheet ----
+GROUP_INPUT=(--input "$FIX/read-groups.tsv" "${SINGLE[@]}")
+expect_fail groups_blank "--groups must be a nonblank samplesheet path" -- "${GROUP_INPUT[@]}" --groups ' '
+expect_fail groups_missing "samplesheet not found or not a file: absent.csv" -- "${GROUP_INPUT[@]}" --groups absent.csv
+printf 'overlay,group,sample\nA,B,Short reads\n' > bad-groups.csv
+expect_fail groups_header "header must be exactly: overlay,group,label" -- "${GROUP_INPUT[@]}" --groups bad-groups.csv
+printf 'overlay,group,label\nA,B,Short reads,extra\n' > bad-groups.csv
+expect_fail groups_fields "bad-groups.csv row 1 has 4 fields; expected 3" -- "${GROUP_INPUT[@]}" --groups bad-groups.csv
+printf 'overlay,group,label\n,,\n\n' > bad-groups.csv
+expect_fail groups_no_rows "bad-groups.csv has a header but no rows" -- "${GROUP_INPUT[@]}" --groups bad-groups.csv
+for test in 'overlay:,B,Short reads' 'group:A,,Short reads' 'label:A,B'; do
+    field=${test%%:*}
+    printf 'overlay,group,label\n,,\n%s\n' "${test#*:}" > bad-groups.csv
+    expect_fail "groups_empty_$field" "bad-groups.csv row 1: $field must not be empty" -- \
+        "${GROUP_INPUT[@]}" --groups bad-groups.csv
+done
+nbsp=$'\xc2\xa0'
+for test in "overlay:$nbsp,B,Short reads" "group:A,$nbsp,Short reads" "label:A,B,$nbsp"; do
+    field=${test%%:*}
+    groups_file="groups-nbsp-$field.csv"
+    printf 'overlay,group,label\n%s\n' "${test#*:}" > "$groups_file"
+    expect_fail "groups_nbsp_$field" "$groups_file row 1: $field must not be empty" -- \
+        "${GROUP_INPUT[@]}" --groups "$groups_file"
+done
+printf 'overlay,group,label\nA,B, Short reads\n' > bad-groups.csv
+expect_fail groups_label "bad-groups.csv row 1: unknown read-group label ' Short reads'" -- \
+    "${GROUP_INPUT[@]}" --groups bad-groups.csv
+printf 'overlay,group,label\nA,B,Short reads\n A ,C,Short reads\n' > bad-groups.csv
+expect_fail groups_duplicate "bad-groups.csv row 2: repeated label 'Short reads' in overlay 'A'" -- \
+    "${GROUP_INPUT[@]}" --groups bad-groups.csv
+sheet ambiguous 'x,nanopore,single,n.fastq,\nx · y,nanopore,single,n.fastq,\n'
+printf 'overlay,group,label\nA,y · z,x\nA,z,x · y\n' > bad-groups.csv
+expect_fail groups_legend "bad-groups.csv row 2: ambiguous legend 'x · y · z' in overlay 'A'" -- \
+    --input ambiguous/reads.csv "${SINGLE[@]}" --groups bad-groups.csv
 
 # ---- output directory guard ----
 mkdir -p foreign/jbrowse/other.jbrowse

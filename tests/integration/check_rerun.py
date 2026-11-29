@@ -2,11 +2,13 @@
 """After a -resume re-run that unassigns (Long reads, refA) into the same outdir: nothing stale may
 remain, every task whose own inputs did not change must be CACHED, and only refA's bundle is rebuilt."""
 import csv
+import json
 import sys
 import zipfile
 from collections import Counter
 from pathlib import Path
 
+from check_bundles import check_relocation, check_zip
 from fixture_expectations import REDUCED_REF_TRACKS, REPO
 
 sys.path.insert(0, str(REPO / "bin"))
@@ -179,9 +181,91 @@ def scaled(run):
         print(f"ok {name}: task names, tags, cache statuses, and per-reference versions")
 
 
+def grouped(run):
+    group = "Biological replicates under the same experimental treatment"
+    members = {
+        "rep": {"track_id": "rep", "group": group, "color": "#458bfe"},
+        "rep.plus": {"track_id": "rep.plus", "group": group, "color": "#003482"},
+        "interleaved": {"track_id": "interleaved", "group": group, "color": "#236ade"},
+        "ont": {"track_id": "ont", "group": "Nanopore", "color": "#959609"},
+    }
+    alone = {"mixed": [], "ont-only": []}
+    initial = {"mixed": [("Replicates", ("rep", "rep.plus")), ("Comparison", ("rep", "ont"))],
+               "ont-only": [("Comparison", ("ont",))]}
+    edited = {**initial, "mixed": [("Replicates", ("rep", "rep.plus", "interleaved")), initial["mixed"][1]]}
+    illumina = {**alone, "mixed": [edited["mixed"][0], ("Comparison", ("rep",))]}
+    states = [
+        ("group-explicit", alone), ("group-preset", alone), ("group-sheet", initial), ("group-sheet-explicit", initial),
+        ("group-edit", edited), ("group-illumina", illumina), ("group-removed", alone),
+    ]
+    bundle_stages = {"JBROWSE_CONFIG", "JBROWSE_BUNDLE", "ZIP_BUNDLE"}
+    excluded = {"MAPPING_SUMMARY", "DUMP_SOFTWARE_VERSIONS"}
+    matrix = "scaled-forward-replace-replace"
+    expected_tasks = {(name, tag) for name, tag, _, _ in read_trace(
+        run / matrix / "pipeline_info" / f"execution_trace_{matrix}.txt"
+    ) if name.rsplit(":", 1)[-1] not in excluded}
+    hashes = {}
+    for name, by_ref in states:
+        actual_tasks = set()
+        trace = run / name / "pipeline_info" / f"execution_trace_{name}.txt"
+        for qualified, tag, status, hash_ in read_trace(trace):
+            stage = qualified.rsplit(":", 1)[-1]
+            if stage in excluded:
+                continue
+            task = qualified, tag
+            assert task not in actual_tasks, (name, task)
+            actual_tasks.add(task)
+            cache_key = (*task, tuple(by_ref[tag]) if stage in bundle_stages else ())
+            expected = ("CACHED", hashes[cache_key]) if cache_key in hashes else ("COMPLETED", hash_)
+            assert (status, hash_) == expected, (name, task, (status, hash_), expected)
+            if cache_key not in hashes:
+                assert all(key[:2] != task or prior != hash_ for key, prior in hashes.items()), (name, task, hash_)
+            hashes[cache_key] = hash_
+        assert actual_tasks == expected_tasks, (name, actual_tasks ^ expected_tasks)
+
+        for ref, overlays in by_ref.items():
+            bundle = run / name / "jbrowse" / f"{ref}.jbrowse"
+            manifest = validate_bundle(bundle)
+            assert manifest["grouped_overlays"] == [
+                {"name": overlay, "members": [members[tid] for tid in tids]} for overlay, tids in overlays
+            ], (name, ref)
+            assert "rnaseq" not in manifest["run"], (name, ref)
+            assert tuple(manifest["run"][key] for key in ("strandedness", "stranded_coverage", "scaled_coverage")) == (
+                "forward", "replace", "replace",
+            ), (name, ref)
+            config = json.loads((bundle / "config.json").read_text())
+            overlay_ids = [f"overlay:group:{overlay}" for overlay, _ in overlays]
+            fallback = ["overlay:coverage-stranded-scaled" if ref == "mixed" else "overlay:coverage-scaled"]
+            initial_ids = ["assembly-ReferenceSequenceTrack", *(overlay_ids or fallback), "rep" if ref == "mixed" else "ont"]
+            assert config["defaultSession"]["views"][0]["init"]["tracks"] == initial_ids, (name, ref)
+            assert [track["trackId"] for track in config["tracks"] if track["trackId"].startswith("overlay:group:")] == overlay_ids
+            cold = run / "group-explicit" / "jbrowse" / bundle.name
+            assert {path.relative_to(bundle): path.read_bytes() for path in (bundle / "coverage").rglob("*.bw")} == {
+                path.relative_to(cold): path.read_bytes() for path in (cold / "coverage").rglob("*.bw")
+            }, (name, ref)
+            check_zip(bundle)
+            with zipfile.ZipFile(bundle.with_name(bundle.name + ".zip")) as zipped:
+                for relative in ("config.json", "manifest.json", "local.template.jbrowse", "README.txt", "README.html"):
+                    assert zipped.read(f"{bundle.name}/{relative}") == (bundle / relative).read_bytes(), (name, ref, relative)
+            if name == "group-edit":
+                local = check_relocation(bundle, run / "relocated" / name)
+                assert local["defaultSession"] == config["defaultSession"]
+                for portable, relocated in zip(config["tracks"], local["tracks"], strict=True):
+                    assert relocated["trackId"] == portable["trackId"]
+                    if portable["trackId"] in overlay_ids:
+                        for source, resolved in zip(portable["adapter"]["subadapters"],
+                                                    relocated["adapter"]["subadapters"], strict=True):
+                            assert (resolved["name"], resolved["group"], resolved["color"]) == (
+                                source["name"], source["group"], source["color"],
+                            )
+        print(f"ok {name}: exact task hashes and statuses, BigWig bytes, default overlays and ZIP contents")
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "--stranded":
         stranded(Path(sys.argv[2]))
         scaled(Path(sys.argv[2]))
+    elif sys.argv[1] == "--grouped":
+        grouped(Path(sys.argv[2]))
     else:
         main(sys.argv[1])

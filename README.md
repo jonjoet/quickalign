@@ -9,6 +9,8 @@ assigned references and publishes **one portable JBrowse 2 Desktop bundle per re
   reference, and a read group can be assigned to several references.
 - A reference samplesheet (`--references`) lists the references, each with an optional GFF. The single-reference
   shortcut `--fasta` (with an optional `--gff`) replaces it.
+- An optional [groups samplesheet](#groups-samplesheet) arranges coverage lines into named overlays so you can
+  compare samples across conditions or within a group.
 - Illumina read groups are aligned with minimap2 (`-x sr -B4`) and Nanopore read groups with minimap2
   (`-x map-ont`). BWA-MEM2 remains available for Illumina with `--illumina_aligner bwa-mem2`; see
   [Illumina aligner](#illumina-aligner). Every BAM is coordinate-sorted and indexed with samtools. Each read
@@ -17,15 +19,15 @@ assigned references and publishes **one portable JBrowse 2 Desktop bundle per re
   - the reference and its annotation (when a GFF was given);
   - per assigned read group: the full BAM, full-data coverage BigWigs, and sampled **display** BAMs that
     JBrowse can draw however deep the data is;
-  - an all-read-groups overlay for each available coverage form;
+  - an all-read-groups overlay for each available coverage form and any groups overlays for that reference;
   - resolver scripts for JBrowse Desktop.
 - Every FASTQ, FASTA and GFF is validated before it is aligned or bundled, and any invalid, truncated or corrupt
   input fails the run.
 
 It replaces the quickalign 0.1.0 CLI and Streamlit tool (`jt-dockerfiles/CLI_tools/quickalign` at `d9cea0f`).
-It has no UI. The current portable bundle contract is manifest schema 5; see
-[Differences from quickalign 0.1.0](#differences-from-quickalign-010). Version 0.4.0 changed the default Illumina
-aligner from BWA-MEM2 to minimap2 and added `--skip_display_tracks`.
+It has no UI. Version 0.5.0 adds stranded and scaled coverage, grouped overlays and RNA-seq defaults.
+The portable bundle uses manifest schema 5. Version 0.4.0 changed the default Illumina aligner from BWA-MEM2
+to minimap2 and added `--skip_display_tracks`. See [Differences from quickalign 0.1.0](#differences-from-quickalign-010).
 
 ## Requirements
 
@@ -105,7 +107,7 @@ nextflow run /path/to/quickalign/main.nf -profile docker \
     --input reads.tsv --fasta genome.fasta --gff genome.gff3 --outdir results
 ```
 
-Paths given as parameters (`--input`, `--references`, `--fasta`, `--gff`, `--outdir`) resolve against the launch
+Paths given as parameters (`--input`, `--references`, `--fasta`, `--gff`, `--groups`, `--outdir`) resolve against the launch
 directory. Paths inside a samplesheet resolve against that samplesheet's directory.
 
 The built-in test data runs with `-profile test,docker` (three references) or `-profile test_single_reference,docker`.
@@ -116,6 +118,8 @@ up. Under `-resume`, reference preparation, any BWA indexing, read checks and ev
 change stay cached, even when read-group assignments change. They also stay cached when `--sample_name` changes,
 but only with a new `--outdir`: a new prefix renames every bundle, and in the same outdir the old bundles count as
 outputs this run would not produce, so the run stops (see [Existing output directories](#outputs)).
+Equivalent explicit coverage settings and the RNA-seq preset share cached tasks. A groups edit rebuilds only
+the bundles whose overlay definitions change, reusing alignments and coverage.
 
 **Boolean parameters.** On the command line, Nextflow 26 passes values as strings. quickalign compares `--zip` and
 `--save_intermediates` with the text `true`, so all of these work as expected:
@@ -127,6 +131,32 @@ outputs this run would not produce, so the run stops (see [Existing output direc
 | `--zip yes` | error: `--zip must be true or false` |
 
 In a parameters file, use YAML booleans (`zip: true`, `save_intermediates: false`).
+
+### RNA-seq coverage with groups
+
+This workflow assumes unspliced transcripts. All alignment is unspliced.
+
+List both references in `references.csv` and use their IDs in `reads.csv` to assign the Illumina and Nanopore
+read groups. If your labels are `group1`, `group2` and `ont`, copy [the example groups sheet](assets/samplesheets/groups.csv)
+to `groups.csv` in the launch directory. For a forward-stranded Illumina library, run this command.
+
+```bash
+nextflow run /path/to/quickalign/main.nf -profile docker \
+    --input reads.csv --references references.csv --groups groups.csv \
+    --rnaseq true --strandedness forward --zip true --outdir results/rnaseq
+```
+
+Or save the same settings in `rnaseq.yaml` and run `/path/to/quickalign/run.sh rnaseq.yaml` from that directory.
+
+```yaml
+input: reads.csv
+references: references.csv
+groups: groups.csv
+rnaseq: true
+strandedness: 'forward'
+zip: true
+outdir: results/rnaseq
+```
 
 ## Inputs
 
@@ -188,6 +218,29 @@ Long reads,nanopore,single,nanopore.fastq.gz,,refB
 - Each read group's FASTQ is checked once (`CHECK_READS`), however many references it goes to.
 - FASTQ suffixes are `.fastq`, `.fq`, `.fastq.gz` or `.fq.gz`. The two mates must not be the same file.
 - A UTF-8 BOM, CRLF line endings and blank lines are tolerated.
+
+### Groups samplesheet
+
+`--groups` takes an optional CSV or TSV with the header `overlay,group,label`. Fill in all three fields on each row. The shipped example uses these rows.
+
+```text
+overlay,group,label
+Replicates,Illumina,group1
+Replicates,Illumina,group2
+Comparison,Illumina,group1
+Comparison,Nanopore,ont
+```
+
+- `overlay` names a coverage track. Overlay order and member order follow first appearance in the sheet.
+- `group` sets the hue. Each member gets a shade of that hue. Colours stay the same across overlays and
+  references and repeat after eight hues or four shades.
+- `label` must match a read-group label from `--input`, including case and surrounding spaces. Quickalign trims
+  surrounding spaces from overlay and group names and keeps their case and internal text.
+- List a label once per overlay. It can appear in another overlay with the same or a different group. The
+  legend uses `label · group`, which must be unique within the overlay.
+
+Each bundle opens the overlays that have members assigned to its reference. Overlays with one member still appear.
+When none apply, the bundle opens its all-read-groups overlay.
 
 ### Paths and quoting
 
@@ -256,6 +309,8 @@ ont,nanopore,single,ont.fastq.gz,,strainA
 - **Optional GFF.** A reference with a GFF gets the annotation track and feature-name search. A reference with
   a blank `gff` (`plasmid` above) gets a bundle without them: no `annotation/` files, no `annotation` track, no
   Trix index, and `"annotation": null` in the manifest.
+- **Groups across references.** The groups sheet refers to labels from the read sheet. An overlay includes the
+  members assigned to the bundle's reference, using their colours from the full groups sheet.
 - **Mapping summary.** `<outdir>/summary/mapping_summary.tsv` has one row per (reference, assigned read group),
   references in reference-sheet order and read groups in samplesheet order. Its columns are `reference`, `bundle`,
   `track_id`, `label`, `technology`, `layout`, `mapped`, `total` and `mapped_percent` (two decimals, or `NA` when
@@ -336,10 +391,19 @@ at about 3.2–4 million records in view, whatever the zoom. So each read group 
 linear scale that rescales to the view. Use **Score → Scale type → Log scale** for raw unstranded depth when
 very deep and ordinary contigs share the view.
 
-**Default view:** the reference, the annotation, the coverage overlay, and the first read group's default
-alignment track, at the first contig (up to 100 kb). The default track is the first `--display_targets`
-level if it was built, otherwise the full BAM, which is then already below that target. "Max layout height
-reached" on a deep alignment track is normal: JBrowse draws the rows that fit.
+**Default view.** The first contig opens at up to 100 kb, with the reference, optional annotation, coverage
+overlays and the first read group's default alignment track. With a groups sheet, its overlays open in
+place of the all-samples overlay. The all-samples overlays stay in the track selector. When the groups
+sheet lists no members for a reference or you omit the sheet, that reference opens the first available
+all-samples form in this order (raw unstranded, raw stranded, scaled unstranded, scaled stranded).
+
+Each groups overlay prefers scaled coverage when available and uses the stranded form when any of its
+members have it. With both modes set to `add`, the no-sheet default opens raw unstranded coverage, while the
+groups overlays open scaled coverage, signed where available. A signed overlay labels Illumina lines
+with `+` and `−` and same-unit unstranded Nanopore lines with `±`.
+
+The alignment default is the first `--display_targets` level if it was built, or the full BAM when that
+BAM is already at or below the target. "Max layout height reached" means JBrowse draws the rows that fit.
 
 | Param | Default | Meaning |
 |---|---|---|
@@ -355,7 +419,7 @@ Alignments, window counts and coverage are reused.
 
 `--skip_display_tracks true` builds no sampled display BAMs. `SAMTOOLS_DISPLAY` and `DISPLAY_LEVEL` do not run;
 `DISPLAY_SKIPPED` records each `--display_targets` level as `skipped` instead. Everything else is unchanged: the
-full BAM of every read group, the window counts, the coverage BigWigs and the coverage overlay are all produced.
+full BAM of every read group, the window counts, the coverage BigWigs and the coverage overlays are all produced.
 Use it when coverage is enough and the sampling time or the extra BAMs are not wanted.
 
 - The bundle has no `alignments/display/` directory, and each read group has only its full and coverage tracks.
@@ -363,18 +427,28 @@ Use it when coverage is enough and the sampling time or the extra BAMs are not w
   coverage". JBrowse still cannot draw it in those regions.
 - **Default view.** The first read group's full BAM opens only when its densest window is at or below the first
   `--display_targets` value, which is where a normal run opens the full BAM as well. Above that, the view opens
-  with the reference, the annotation and the coverage overlay only, and the manifest's `default_track_id` is
+  with the reference, optional annotation and the selected coverage overlays, and the manifest's `default_track_id` is
   `null`. A dense full BAM is never opened in place of the display track that was not built; it stays available
   in the track selector.
 - `--display_targets`, `--display_ceiling` and `--display_seed` are still validated and recorded, so the targets
   must still be given and stay below the ceiling.
 - Turning it off again under `-resume` runs the sampling; alignments, window counts and coverage are reused.
 
+### RNA-seq preset
+
+`--rnaseq true` selects scaled coverage in `replace` mode. Set `--strandedness` explicitly to `forward`,
+`reverse` or `none`, including for Nanopore-only runs. The preset selects stranded coverage in `replace`
+mode for `forward` or `reverse`, and `off` for `none`. Explicit coverage values take precedence, including
+`'off'` left over in an older params file. Set `--groups`, `--illumina_aligner` and
+`--skip_display_tracks` separately.
+
+The preset assumes unspliced transcripts. All alignment is unspliced.
+
 ### Stranded Illumina coverage
 
 Set `--strandedness forward` or `--strandedness reverse` to match the library. Then choose
 `--stranded_coverage add` to keep the unstranded BigWig and add a mirrored track, or
-`--stranded_coverage replace` to publish the mirrored track for Illumina. The defaults are
+`--stranded_coverage replace` to publish the mirrored track for Illumina. With the preset off the defaults are
 `--strandedness none --stranded_coverage off`. Use quoted strings in YAML, for example
 `stranded_coverage: 'off'`.
 
@@ -392,9 +466,8 @@ depths. The current genomic aligner presets are unspliced.
 The signed files are `coverage/plus/<track>.bw` and `coverage/minus/<track>.bw`. Both back one
 `<track>:coverage-stranded` track with positive plus and negative minus depth on a linear scale.
 Local autoscaling can put the largest plateaus on the top or bottom plot border.
-**Stranded coverage (all read groups)** overlays both signs of each Illumina group, plus one explicitly
-`unstranded` line for each Nanopore group in the overlay's units. `add` opens the unstranded overlay
-and `replace` opens the stranded overlay when available. Nanopore-only bundles open an unstranded overlay.
+**Stranded coverage (all read groups)** overlays plus (+) and minus (−) Illumina depth, with one
+unstranded line (±) for each Nanopore group in the overlay's units. Nanopore-only bundles use unstranded coverage.
 
 The paired method (`mosdepth-subtraction-v1`) makes four serial scans of the original BAM in addition
 to unstranded depth. The single-end method (`mosdepth-orientation-v1`) uses two additional scans.
@@ -415,7 +488,7 @@ The reproducible benchmark commands and retained metrics are described in [tests
 
 Set `--scaled_coverage add` to publish scaled copies alongside the selected raw coverage forms, or
 `--scaled_coverage replace` to publish only the corresponding scaled forms. The default is
-`--scaled_coverage off`. The option applies to both technologies and works with every stranded mode.
+`--scaled_coverage off` with the preset off. The option applies to both technologies and works with every stranded mode.
 In YAML, quote values such as `scaled_coverage: 'off'`.
 
 Each reference and read-group pair has its own denominator `N`. The pipeline reads the QC-passed
@@ -436,9 +509,7 @@ Each stored score is depth x 10^6 / N, rounded to binary64 and then to the binar
 
 Scaled titles include **depth per million mapped reads**. Keep the signed displays linear to show both
 signs. An unstranded overlay exists when every group has an unstranded product in that unit. A signed
-overlay includes the Illumina signs and one same-unit unstranded line per Nanopore group. The initial
-view opens the first available overlay in this order, raw unstranded, raw stranded, scaled unstranded,
-scaled stranded.
+overlay includes the Illumina signs and one same-unit unstranded line per Nanopore group.
 
 ## Outputs
 
@@ -492,6 +563,8 @@ Each bundle (manifest schema 5):
 - the available `coverage_overlay_track_ids`, along with each read group's selected
   `coverage.unstranded`, `coverage.stranded`, `coverage.unstranded_scaled` and `coverage.stranded_scaled`
   records, and a `coverage_scaling` record with `n`, `factor`, `unit` and `method` when scaling is on;
+- `grouped_overlays`, the overlays for this reference in sheet order, with each member's track ID, group
+  and colour. An empty list means the all-samples default opens;
 - the versions of the tools that touched this reference;
 - an inventory of every file with its size and SHA-256.
 
@@ -526,6 +599,7 @@ Every parameter defined in `nextflow.config`:
 |---|---|---|
 | `input` | `null` (required) | Read-group samplesheet (`.csv`, or `.tsv` for tab-separated): `label,technology,layout,read1,read2,reference`. |
 | `references` | `null` | Reference samplesheet (`.csv`/`.tsv`): `id,fasta,gff`, `gff` may be blank. One bundle per row. Mutually exclusive with `fasta`/`gff`. |
+| `groups` | `null` | Optional groups samplesheet (`.csv`/`.tsv`) with `overlay,group,label`. |
 | `fasta` | `null` | Single-reference shortcut: a plain (uncompressed) FASTA. Required when `references` is not given. |
 | `gff` | `null` | Optional GFF/GFF3, optionally `.gz`, for `fasta`. |
 | `sample_name` | `null` | Optional bundle prefix: bundles are named `<sample_name>_<reference id>.jbrowse`. Must match `^[A-Za-z0-9][A-Za-z0-9_.-]*$`. |
@@ -539,9 +613,10 @@ Every parameter defined in `nextflow.config`:
 | `display_ceiling` | `2500000` | No display track may exceed this in any window; every target must be below it. A positive integer. |
 | `display_seed` | `42` | Sampling seed (`samtools view --subsample-seed`). A non-negative integer. |
 | `skip_display_tracks` | `false` | Build no sampled display BAMs; full BAMs and coverage are still produced. Must be `true` or `false`. See [Skipping display tracks](#skipping-display-tracks). |
-| `strandedness` | `none` | Illumina library direction. Use `forward` or `reverse` with stranded coverage. |
-| `stranded_coverage` | `off` | Use `add` for raw and mirrored Illumina coverage or `replace` for mirrored Illumina coverage. Nanopore remains unstranded. |
-| `scaled_coverage` | `off` | Use `add` for raw and scaled copies of the selected coverage forms or `replace` for scaled copies only. |
+| `rnaseq` | `false` | Use RNA-seq coverage defaults when true. |
+| `strandedness` | `none` with the preset off | Illumina library direction. Set it explicitly when `rnaseq` is `true`. Use `forward` or `reverse` with stranded coverage. |
+| `stranded_coverage` | `off` or `replace` with the preset and a stranded library | Use `add` for unstranded and mirrored Illumina coverage or `replace` for mirrored Illumina coverage. Nanopore remains unstranded. |
+| `scaled_coverage` | `off` or `replace` with the preset | Use `add` for raw and scaled copies of the selected coverage forms or `replace` for scaled copies only. |
 | `max_cpus` | `8` | Ceiling on any task's CPUs (`process.resourceLimits`). An integer `>= 2`. |
 | `max_memory` | `32.GB` | Ceiling on any task's memory (`process.resourceLimits`). |
 | `max_time` | `72.h` | Ceiling on any task's time (`process.resourceLimits`). |
@@ -610,8 +685,9 @@ Windows Mark-of-the-Web; use the file's Properties **Unblock** control when
 appropriate. If double-clicking the `.cmd` file is restricted by local policy,
 open PowerShell, change into the bundle directory, and run the `.ps1` file.
 
-The initial view is described under
-[Display tracks and coverage](#display-tracks-and-coverage); every other track is in the track selector.
+When the session opens, use the legend to identify lines in the groups overlays or the all-samples default.
+Use the track selector to open other coverage forms and alignment tracks. The bundle README lists the
+overlays in the initial view.
 `local.template.jbrowse` contains a bundle-root token, including
 in text-index locations; `config.json` retains relative locations.
 
@@ -638,7 +714,7 @@ disk operation, including ZIP CRC verification.
 | Direct CLI read flags (`--illumina-single` …) | Samplesheet only (`.csv`/`.tsv`; the old 5-column `.tsv` still works with one reference) |
 | A label slugging to `annotation` got track ID `annotation`, duplicating the annotation track (invalid bundle) | `annotation` is reserved; such a label gets `annotation-2` (label unchanged) |
 | One BAM track per read group, the full data | Full BAM, display BAMs sampled below `--display_ceiling`, a coverage BigWig, and an all-read-group overlay (issue #2) |
-| Bundle contract fixed (manifest schema 1) | Manifest schema 5 with raw and signed coverage products |
+| Bundle contract fixed (manifest schema 1) | Manifest schema 5 with raw and scaled coverage products, signed Illumina coverage and optional grouped overlays |
 | Illumina reads aligned with BWA-MEM2 | minimap2 `-x sr -B4` by default (0.4.0); BWA-MEM2 with `--illumina_aligner bwa-mem2` |
 
 ## Testing

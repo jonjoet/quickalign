@@ -7,6 +7,7 @@ references: data/references.csv    # id,fasta,gff (gff may be blank) -- one bund
 # Single reference instead of `references` (then `reference` may be omitted from the read sheet):
 # fasta: data/genome.fasta
 # gff: data/genome.gff3            # optional
+# groups: data/groups.csv          # overlay,group,label, with labels from input
 
 sample_name: experiment1           # bundles: experiment1_<reference id>.jbrowse
 outdir: results/experiment1
@@ -25,7 +26,9 @@ display_ceiling: 2500000
 display_seed: 42
 skip_display_tracks: false         # true: no sampled display BAMs; full BAMs and coverage are still produced
 
-# Coverage (README "Stranded Illumina coverage" and "Scaled coverage"). Keep enum values quoted in YAML.
-strandedness: 'none'               # 'forward' or 'reverse' for stranded Illumina libraries
-stranded_coverage: 'off'           # 'add' keeps raw coverage, 'replace' keeps signed coverage for Illumina
-scaled_coverage: 'off'             # 'add' adds depth per million mapped reads, 'replace' publishes that unit only
+# Coverage (README "Display tracks and coverage"). Keep enum values quoted in YAML.
+# Explicit values, including 'off' in an older file, override the preset.
+# rnaseq: true                     # coverage defaults for unspliced transcripts
+# strandedness: 'forward'          # required with rnaseq; choose 'forward', 'reverse' or 'none'
+# stranded_coverage: 'off'         # 'add' keeps unstranded coverage, 'replace' keeps signed coverage for Illumina
+# scaled_coverage: 'off'           # 'add' adds depth per million mapped reads, 'replace' publishes that unit only

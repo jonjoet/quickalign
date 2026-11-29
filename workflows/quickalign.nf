@@ -39,6 +39,7 @@ workflow QUICKALIGN {
         file("${projectDir}/assets/jbrowse", glob: false),
         plan.bundles,
         plan.track_order,
+        plan.grouped_overlays,
         display,
         illuminaAligner(),
         coverage

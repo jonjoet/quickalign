@@ -105,14 +105,21 @@ process or container runs, apart from the check script in the utility image.
   trailing blank line) sheets; the Groovy `levelTag` equals the Python `qa_common.level_tag`; `displayPolicy()`
   parses `--display_targets` from a comma-separated string and from a `-params-file` YAML list; and
   `skip_display_tracks` is read correctly from a YAML boolean, a bare flag and the string `false`.
-- 17 fail-closed cases, each of which must fail with its specific console message: bad header, duplicate
+- Nine preset cases cover explicit directions, preset false, independent strand and scale overrides,
+  quoted YAML `'off'`, CLI-over-file precedence and values supplied through a profile and config.
+- The quoted BOM/CRLF palette fixture pins the ordered 32 colours, contrast of at least 3:1 on white,
+  both palette wrap points, singleton overlays, different colours for a shared label in two groups
+  and colour stability across references with different members.
+- 31 fail-closed cases, each of which must fail with its specific console message: bad header, duplicate
   assignment, a relabelled read group, missing `read2`, unsupported technology, a missing file (with the
   relative-path hint), identical mates, a bad FASTQ suffix, the legacy sheet with several references, blank and
   unknown references, an unassigned reference, a compressed FASTA, a duplicate or invalid reference id, a bad GFF
-  suffix, and an output directory holding a foreign bundle.
+  suffix, and an output directory holding a foreign bundle. The 14 groups cases cover a blank path, a
+  missing file, wrong header, excess fields, zero data rows, each field empty or containing solely a
+  no-break space, an unknown label, a repeated overlay/label, and an ambiguous composed legend.
 
 **Artifacts:** `<stamp>-functions-<pid>/` with `RUN.txt`, one `<case>.json` and `<case>.log` per case, and
-`RESULTS.txt`.
+`RESULTS.txt`. The palette inputs are `palette-reads.csv` and `palette.tsv`, with the projections in `palette.json`.
 
 ### `tests/run_stage.sh references check_references.py`
 
@@ -173,7 +180,8 @@ The capstone. In one run directory it runs:
 
 **Proves:**
 
-- `check_bundles.py`: the published bundle and ZIP names; each bundle passes the schema-5 validator; track lists
+- `check_bundles.py`: the published bundle and ZIP names; each bundle passes the schema-5 validator; both version
+  fields are `0.5.0`; track lists
   (annotation, overlay, then each read group's full, built display and coverage tracks) and default views; which
   levels are built; every read group's aligner preset (`minimap2 sr -B4` or `minimap2 map-ont`); BigWig files;
   executable resolver, no symlinks, no host paths in BAM headers; each bundle's
@@ -207,9 +215,9 @@ and `RESULTS.txt`. The re-runs' traces are `rerun/pipeline_info/execution_trace_
 
 ### `tests/negatives.sh`
 
-Runs `main.nf -profile docker` on invalid inputs. **Proves** 42 cases:
+Runs `main.nf -profile docker` on invalid inputs. **Proves** 58 cases:
 
-- 36 must fail with their specific console message: missing `--input`; `--references` with `--fasta`; `--gff`
+- 52 must fail with their specific console message: missing `--input`; `--references` with `--fasta`; `--gff`
   alone; bad `--sample_name`, `--sort_memory` and `--max_cpus`; `--zip yes`; `--publish_dir_mode symlink`; a
   non-integer, repeated, too-high or empty `--display_targets`; `--display_ceiling 0`; `--display_seed x`;
   `--illumina_aligner bwa`; `--skip_display_tracks yes` and a non-boolean YAML value for it; an empty
@@ -218,7 +226,10 @@ Runs `main.nf -profile docker` on invalid inputs. **Proves** 42 cases:
   consecutive pairs share a read name; conflicting mate designators in a single-end header; a truncated
   `.fastq.gz`; and an outdir holding a foreign bundle. The eight stranded-coverage checks cover a missing
   library direction, a bare flag for either enum, an unknown direction, and YAML boolean, numeric, list
-  and empty coverage modes.
+  and empty coverage modes. Scaling rejects a bare flag, an unknown value and non-string YAML enums. The
+  preset rejects invalid text, null, an empty string, a number, a list, a mapping, missing direction
+  in a Nanopore-only run, and `none` with signed coverage. The two groups cases check an unknown label
+  and a no-break-space group name, each with zero task rows in the trace.
 - 6 edge positives must succeed: a Nanopore-only run builds no BWA index even with `--illumina_aligner bwa-mem2`
   (`ontonly`); an Illumina run with the default aligner runs `MINIMAP2_ALIGN` and no BWA-MEM2 task
   (`default_aligner`); a contig named
@@ -342,11 +353,22 @@ raw score. A separate `plus` and `minus` run checks for truncated staged inputs.
 checks the different denominators on refA and refC for `interleaved-reads`, including zero scores and
 a null factor on refC.
 
+The grouped chain runs seven states in `grouped-launch/`. It changes explicit settings to the equivalent
+preset, adds the sheet, switches back to explicit settings, adds one member, keeps only Illumina members,
+and removes the sheet. The checker pins task tags, hashes and cache statuses, compares BigWig bytes and
+checks republished bundle and ZIP contents.
+Bundle unit tests cover all nine form combinations, the 8- and 9-member height boundary, manifest validation,
+and sampled and skipped bundle READMEs with and without groups.
+
 **Artifacts.** The `stranded-coverage` run contains `RUN.txt`, published directories and ZIPs, their traces,
-`readback/`, `coverage-precision/`, `precision.log`, `bundle.log`, `rerun.log` and `oracle.log`.
+`readback/`, `coverage-precision/`, `precision.log`, `bundle.log`, `rerun.log`, `rerun-grouped.log` and `oracle.log`.
 `browser/stranded.json` records both raw signed displays' domains, source names and loaded values.
 `browser-scaled/scaled.json` records the scaled titles and plateau scores for the signed track, mixed
 overlay and individual quantitative track. The corresponding PNGs show the same locus.
+`browser-long-labels-1366/` and `browser-long-labels-1600/` record the existing signed displays at two viewport
+widths. `browser-grouped-mixed/` and `browser-grouped-ont-only/` record the actual default IDs, SVG text
+bounds, swatches and the loaded scores after changing only the locus. `browser-grouped-wide/` verifies all
+18 visible lines for a nine-member overlay.
 
 ## Fixtures
 
