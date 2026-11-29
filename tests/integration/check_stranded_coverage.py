@@ -225,6 +225,42 @@ def check_reference_denominators(run):
         print(f"ok reads.csv/{ref}/interleaved-reads: N={n}, factor={factor}, full-contig score readback {sorted(observed)}")
 
 
+def check_supplied_factors(run):
+    labels = {"rep": 0.0412, "rep.plus": 1.25, "interleaved": 2.5, "ont": 0.125}
+    unit = "depth × supplied scale factor"
+    for name in ("factor-label", "factor-reference"):
+        for ref, tracks in REF_GROUPS.items():
+            bundle = run / name / "jbrowse" / f"{ref}.jbrowse"
+            manifest = validate_bundle(bundle)
+            assert [group["track_id"] for group in manifest["read_groups"]] == tracks
+            expected_titles = {tid for form, tid in manifest["coverage_overlay_track_ids"].items()
+                               if form.endswith("_scaled")}
+            expected_scaled_paths = set()
+            for group in manifest["read_groups"]:
+                track = group["track_id"]
+                factor = labels[track]
+                if name == "factor-reference":
+                    factor = 0.05 if track == "rep" else 0.25 if ref == "ont-only" else factor
+                record = group["coverage_scaling"]
+                assert (record["source"], record["factor"], record["unit"]) == ("supplied", factor, unit)
+                assert set(record) == {"source", "factor", "unit", "method"}
+                expected_titles.update(record["track_id"] for form, record in group["coverage"].items()
+                                       if form.endswith("_scaled"))
+                for product in product_dirs(f"{ref}.{track}", "replace", "off"):
+                    raw = wig_path(bundle / "coverage", product, track)
+                    scaled = wig_path(bundle / "coverage/scaled", product, track)
+                    expected_scaled_paths.add(scaled)
+                    rows = wig_rows(raw)
+                    assert rows and all(depth.is_integer() for _, _, _, depth in rows), raw
+                    expected = [(c, start, end, binary32(int(depth) * factor)) for c, start, end, depth in rows]
+                    assert wig_rows(scaled) == expected, (name, ref, track, product)
+            assert expected_scaled_paths == set((bundle / "coverage/scaled").rglob("*.bw"))
+            config = json.loads((bundle / "config.json").read_text())
+            assert {t["trackId"] for t in config["tracks"] if t["name"].endswith(unit)} == expected_titles
+            assert all("depth per million mapped reads" not in t["name"] for t in config["tracks"])
+            print(f"ok {name}/{ref}: supplied factors, titles and all scaled intervals")
+
+
 def main(run):
     for mode in MODES:
         for reference, tracks in REF_GROUPS.items():
@@ -243,6 +279,7 @@ def main(run):
     check_scaled_flip(run)
     check_collisions(run / "collisions/jbrowse/plasmid.jbrowse")
     check_reference_denominators(run)
+    check_supplied_factors(run)
 
 
 if __name__ == "__main__":

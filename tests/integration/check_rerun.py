@@ -261,11 +261,57 @@ def grouped(run):
         print(f"ok {name}: exact task hashes and statuses, BigWig bytes, default overlays and ZIP contents")
 
 
+def factors(run):
+    bundle_stages = {"JBROWSE_CONFIG", "JBROWSE_BUNDLE", "ZIP_BUNDLE"}
+    excluded = {"MAPPING_SUMMARY", "DUMP_SOFTWARE_VERSIONS"}
+    matrix = "scaled-forward-replace-add"
+    expected_tasks = {(name, tag) for name, tag, _, _ in read_trace(
+        run / matrix / "pipeline_info" / f"execution_trace_{matrix}.txt"
+    ) if name.rsplit(":", 1)[-1] not in excluded}
+    baseline, previous = {}, {}
+    for state, changed_tracks, changed_refs in (
+        ("none", TRACKS, REFERENCES),
+        ("label", TRACKS, REFERENCES),
+        ("respelled", set(), set()),
+        ("edit", {"mixed.rep"}, {"mixed"}),
+        ("reference", {"ont-only.ont"}, {"ont-only"}),
+        ("removed", set(), set()),
+    ):
+        name = f"factor-{state}"
+        trace = run / name / "pipeline_info" / f"execution_trace_{name}.txt"
+        hashes = {}
+        for qualified, tag, status, hash_ in read_trace(trace):
+            stage = qualified.rsplit(":", 1)[-1]
+            if stage in excluded:
+                continue
+            task = qualified, tag
+            assert task not in hashes, (name, task)
+            track, _, product = tag.partition(":")
+            changed = (
+                state == "none" or stage in bundle_stages and tag in changed_refs
+                or stage in ("SCALE_COVERAGE", "UCSC_BEDGRAPHTOBIGWIG") and product.startswith("scaled")
+                and track in changed_tracks
+            )
+            if changed:
+                assert status == "COMPLETED" and hash_ != previous.get(task), (name, task, status, hash_)
+            else:
+                prior = baseline if state == "removed" else previous
+                assert (status, hash_) == ("CACHED", prior.get(task)), (name, task, status, hash_, prior.get(task))
+            hashes[task] = hash_
+        assert hashes.keys() == expected_tasks, (name, hashes.keys() ^ expected_tasks)
+        if state == "none":
+            baseline = hashes
+        previous = hashes
+        print(f"ok {name}: exact tasks, cache statuses and hashes")
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "--stranded":
         stranded(Path(sys.argv[2]))
         scaled(Path(sys.argv[2]))
     elif sys.argv[1] == "--grouped":
         grouped(Path(sys.argv[2]))
+    elif sys.argv[1] == "--factors":
+        factors(Path(sys.argv[2]))
     else:
         main(sys.argv[1])
