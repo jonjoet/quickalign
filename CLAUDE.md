@@ -80,6 +80,7 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
   schema written or validated. The 0.1.0 parity contract (schemas 1/2, `tests/parity.sh`) was retired in issue #2.
 - `validate_bundle` rebuilds the tracks from the manifest and requires `config.json` (minus the Trix adapter) to
   equal `make_config()` of them. Change config and manifest together, never one alone.
+- The GFF annotation display colours plus-strand features red, minus-strand features blue and unstranded features grey.
 - Each read group has a full BAM (`alignments/<track>.bam`, byte-identical to the aligner output), one or more coverage
   BigWigs and display BAMs (`alignments/display/<track>.<tag>.bam`) for the
   `--display_targets` its densest window exceeds. With `--skip_display_tracks`, `DISPLAY_SKIPPED` replaces

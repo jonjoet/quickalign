@@ -226,6 +226,21 @@ def test_builds_a_valid_schema_5_bundle(tmp_path):
         "tracks": ["assembly-ReferenceSequenceTrack", ANNOTATION_TRACK_ID, OVERLAY_TRACK_ID, "reads-one:display-1k"],
     }
     by_id = {track["trackId"]: track for track in config["tracks"]}
+    displays = [{
+        "type": "LinearBasicDisplay", "displayId": "annotation-LinearBasicDisplay",
+        "renderer": {
+            "type": "CanvasFeatureRenderer",
+            "color1": ("jexl:get(feature,'strand')==1?'#DC2A2A':"
+                       "get(feature,'strand')==-1?'#4141BA':'#8C8C8C'"),
+        },
+    }]
+    assert by_id[ANNOTATION_TRACK_ID]["displays"] == displays
+    template = json.loads((out / "local.template.jbrowse").read_text())
+    assert template["tracks"][0]["displays"] == displays
+    assert template["tracks"][0]["adapter"]["gffGzLocation"] == {
+        "locationType": "LocalPathLocation", "localPath": "__QUICKALIGN_BUNDLE_ROOT__/annotation/features.gff3.gz",
+    }
+    assert "unstranded features in grey." in (out / "README.txt").read_text()
     assert by_id["reads-one"]["name"] == "reads one (paired) · full"
     assert by_id["reads-one"]["category"] == ["Alignments", "Illumina", "reads one"]
     assert by_id["reads-one:display-1k"]["name"] == "reads one (paired) · display ~1k/100 kb"
@@ -389,6 +404,10 @@ def test_unannotated_bundle_has_no_annotation_trix_or_jbrowse_version(tmp_path):
     assert not (out / "annotation").exists() and not (out / "trix").exists()
     config = config_of(out)
     assert "aggregateTextSearchAdapters" not in config
+    assert all(track["trackId"] != ANNOTATION_TRACK_ID for track in config["tracks"])
+    assert all(display["type"] != "LinearBasicDisplay"
+               for track in config["tracks"] for display in track.get("displays", []))
+    assert "unstranded features in grey." not in (out / "README.txt").read_text()
     assert config["defaultSession"]["views"][0]["init"]["tracks"][:2] == ["assembly-ReferenceSequenceTrack", OVERLAY_TRACK_ID]
 
 

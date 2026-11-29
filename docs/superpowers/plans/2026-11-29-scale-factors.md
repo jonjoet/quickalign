@@ -147,3 +147,9 @@ all signs and both references, and check the manifest factor, unit and titles.
 ### 6. Verify
 Run the full chain from `CLAUDE.md`, apart from the two `strand_depth.sh` benchmarks: nothing here touches the strand
 merge. Rebuild no shared image. Handoff: final SHA, commands, exact `Artifacts:` paths, and anything skipped.
+
+## Addition (user, 2026-11-29)
+
+Version 0.5.1 always colours GFF features by strand, with plus in red, minus in blue and unstranded in grey.
+The renderer sets `color1` and uses JBrowse's default UTR colour.
+This changes annotated `config.json` even without a scale-factor table and retains manifest schema 5.

@@ -309,7 +309,8 @@ ont,nanopore,single,ont.fastq.gz,,strainA
   `--sample_name experiment1` gives `experiment1_strainA.jbrowse`, `experiment1_strainB.jbrowse` and
   `experiment1_plasmid.jbrowse`. In single-reference mode the id is the lowercased FASTA stem, so
   `--fasta refA.fasta` without `--sample_name` gives `refa.jbrowse`, the name quickalign 0.1.0 produced by default.
-- **Optional GFF.** A reference with a GFF gets the annotation track and feature-name search. A reference with
+- **Optional GFF.** A reference with a GFF gets the annotation track and feature-name search. The annotation track shows
+  plus-strand features in red, minus-strand features in blue and unstranded features in grey. A reference with
   a blank `gff` (`plasmid` above) gets a bundle without them: no `annotation/` files, no `annotation` track, no
   Trix index, and `"annotation": null` in the manifest.
 - **Groups across references.** The groups sheet refers to labels from the read sheet. An overlay includes the

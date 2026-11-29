@@ -622,6 +622,14 @@ def make_config(contigs: dict[str, int], annotation_display: str | None,
                 "gffGzLocation": _location(ANNOTATION_FILES[0]),
                 "index": {"indexType": "TBI", "location": _location(ANNOTATION_FILES[1])},
             },
+            "displays": [{
+                "type": "LinearBasicDisplay", "displayId": f"{ANNOTATION_TRACK_ID}-LinearBasicDisplay",
+                "renderer": {
+                    "type": "CanvasFeatureRenderer",
+                    "color1": ("jexl:get(feature,'strand')==1?'#DC2A2A':"
+                               "get(feature,'strand')==-1?'#4141BA':'#8C8C8C'"),
+                },
+            }],
         })
     overlays = _overlay_ids(tracks)
     for form, track_id in overlays.items():
@@ -827,7 +835,7 @@ README_SAMPLED = """The initial view shows the reference{annotation}, {coverage_
 alignment track at the first contig (up to 100,000 bases). Every other track is in the track selector.
 
 The tracks
-{coverage}
+{track_notes}
 - "<label> (<layout>) · display ~N/100 kb": a sampled copy of the alignments with about N records in the densest
   100 kb window, never more than --display_ceiling, so JBrowse can draw it. A sampled read's mate and other
   alignments are always kept. manifest.json records the sampling probability and seed.
@@ -842,7 +850,7 @@ reference{annotation} and {coverage_view} at the first contig (up to 100,000 bas
 Every other track is in the track selector.
 
 The tracks
-{coverage}
+{track_notes}
 - "<label> (<layout>) · full": every alignment (alignments/<track>.bam). When its name says dense regions will
   not render, JBrowse cannot draw it in those regions at any zoom; use the coverage tracks there, or run again
   without --skip_display_tracks to get sampled display tracks. The full BAM stays complete for downloads and
@@ -914,13 +922,17 @@ def write_readmes(root: Path, sample: str, *, annotated: bool, tracks: tuple[Bun
                   grouped_overlays: list[dict[str, Any]]) -> None:
     annotation = ", the annotation" if annotated else ""
     coverage_view = "the groups overlays" if grouped_overlays else "the coverage overlay"
-    coverage = _coverage_readme(tracks, grouped_overlays)
+    track_notes = _coverage_readme(tracks, grouped_overlays)
+    if annotated:
+        track_notes = ("- The annotation track shows plus-strand features in red, minus-strand features in blue "
+                       "and unstranded features in grey.\n" + track_notes)
     if tracks[0].skipped:
         first = ("with the first read group's full alignments" if tracks[0].default_track_id
                  else "without an alignment track: the first read group's full alignments are too dense to open by default")
-        body = README_SKIPPED.format(annotation=annotation, first=first, coverage=coverage, coverage_view=coverage_view)
+        body = README_SKIPPED.format(annotation=annotation, first=first, track_notes=track_notes,
+                                     coverage_view=coverage_view)
     else:
-        body = README_SAMPLED.format(annotation=annotation, coverage=coverage, coverage_view=coverage_view)
+        body = README_SAMPLED.format(annotation=annotation, track_notes=track_notes, coverage_view=coverage_view)
     text = README_OPENING.format(sample=sample) + body + README_CLOSING
     (root / "README.txt").write_text(text, encoding="utf-8", newline="\n")
     escaped = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
