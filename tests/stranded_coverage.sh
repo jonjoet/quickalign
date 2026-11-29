@@ -65,12 +65,18 @@ done
 cd "$RUN"
 run_mode bwa-forward-add-add forward add --scaled_coverage add --illumina_aligner bwa-mem2 -resume
 
-mkdir collisions-launch multi-launch
+mkdir collisions-launch long-labels-launch multi-launch
 (
     cd collisions-launch
     "$NF" run "$REPO/main.nf" -profile docker --max_cpus 4 --max_memory 6.GB \
         --input "$RUN/input/collisions.csv" --fasta "$RUN/input/plasmid.fasta" --outdir "$RUN/collisions" \
         --strandedness forward --stranded_coverage add --scaled_coverage add > "$RUN/collisions.log" 2>&1
+)
+(
+    cd long-labels-launch
+    "$NF" run "$REPO/main.nf" -profile docker --max_cpus 4 --max_memory 6.GB \
+        --input "$RUN/input/long-labels.csv" --fasta "$RUN/input/plasmid.fasta" --outdir "$RUN/long-labels" \
+        --strandedness forward --stranded_coverage add --scaled_coverage add > "$RUN/long-labels.log" 2>&1
 )
 (
     cd multi-launch
@@ -121,6 +127,10 @@ qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_rerun.py" --st
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_strand_depth.py" --published "$RUN" | tee oracle.log
 qa_in_browser "$RUN/forward-add/jbrowse/mixed.jbrowse" "$RUN/browser" --stranded | tee browser.log
 qa_in_browser "$RUN/scaled-forward-add-add/jbrowse/mixed.jbrowse" "$RUN/browser-scaled" --scaled | tee browser-scaled.log
+for width in 1366 1600; do
+    qa_in_browser "$RUN/long-labels/jbrowse/plasmid.jbrowse" "$RUN/browser-long-labels-$width" \
+        --long-labels --width "$width" | tee "browser-long-labels-$width.log"
+done
 qa_check_source "$RUN"
 printf 'PASS %s\n' "$(date -Iseconds)" > RESULTS.txt
 echo "Artifacts: $RUN"

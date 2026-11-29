@@ -392,8 +392,8 @@ depths. The current genomic aligner presets are unspliced.
 The signed files are `coverage/plus/<track>.bw` and `coverage/minus/<track>.bw`. Both back one
 `<track>:coverage-stranded` track with positive plus and negative minus depth on a linear scale.
 Local autoscaling can put the largest plateaus on the top or bottom plot border.
-**Stranded coverage (all read groups)** overlays both signs of each Illumina group, plus one explicitly
-`unstranded` line for each Nanopore group in the overlay's units. `add` opens the unstranded overlay
+**Stranded coverage (all read groups)** overlays plus (+) and minus (−) Illumina depth, with one
+unstranded line (±) for each Nanopore group in the overlay's units. `add` opens the unstranded overlay
 and `replace` opens the stranded overlay when available. Nanopore-only bundles open an unstranded overlay.
 
 The paired method (`mosdepth-subtraction-v1`) makes four serial scans of the original BAM in addition

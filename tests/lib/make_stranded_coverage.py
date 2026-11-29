@@ -32,6 +32,11 @@ for layout, positives, negatives in (("paired", 3, 2), ("interleaved", 4, 3)):
     "plus,illumina,single,single.fastq,\n"
     "minus,illumina,single,single.fastq,\n"
 )
+(root / "long-labels.csv").write_text(
+    "label,technology,layout,read1,read2\n"
+    "a long single-end Illumina label,illumina,single,single.fastq,\n"
+    "ont,nanopore,single,ont.fastq,\n"
+)
 with (root / "reads.csv").open("w", newline="") as stream:
     writer = csv.writer(stream)
     writer.writerow(("label", "technology", "layout", "read1", "read2", "reference"))

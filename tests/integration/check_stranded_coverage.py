@@ -56,7 +56,7 @@ def check_bundle(run, name, reference, track_ids):
         if expect_strand:
             track_order.append(f"{track_id}:coverage-stranded")
             strand_files = [f"coverage/{sign}/{track_id}.bw" for sign in ("plus", "minus")]
-            strand_names = [f"{visible_name} +", f"{visible_name} −"]
+            strand_names = [f"{sign} {visible_name}" + " " * (len(visible_name) + 2) for sign in ("+", "−")]
             track = by_id[f"{track_id}:coverage-stranded"]
             adapters = track["adapter"]["subadapters"]
             assert [a["bigWigLocation"]["uri"] for a in adapters] == strand_files
@@ -65,7 +65,7 @@ def check_bundle(run, name, reference, track_ids):
             names.extend(strand_names)
         elif signed:
             files.append(f"coverage/{track_id}.bw")
-            names.append(f"{visible_name} (unstranded)")
+            names.append(f"± {visible_name}" + " " * (len(visible_name) + 2))
         for path in group["files"]:
             if path.startswith("coverage/"):
                 with (bundle / path).open("rb") as handle:

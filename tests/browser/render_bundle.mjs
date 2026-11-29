@@ -19,23 +19,34 @@ const { chromium } = createRequire(import.meta.url)('playwright');
 const REFERENCE_TRACK = 'assembly-ReferenceSequenceTrack';
 const STRANDED_LOC = 'plasmid:410..480';
 const PLATEAU_BASE = 429; // JBrowse coordinates are zero-based in the loaded features.
-const STRANDED_EXPECTED = {
-  'rep:coverage-stranded': { 'rep (single) +': 2, 'rep (single) −': -1 },
+const padded = text => text + ' '.repeat([...text].length);
+const longLabel = 'a long single-end Illumina label';
+const LONG_LABEL_EXPECTED = {
+  'a-long-single-end-illumina-label:coverage-stranded': {
+    [padded(`+ ${longLabel} (single)`)]: 2, [padded(`− ${longLabel} (single)`)]: -1,
+  },
   'overlay:coverage-stranded': {
-    'rep (single) +': 2, 'rep (single) −': -1,
-    'rep.plus (paired) +': 3, 'rep.plus (paired) −': -2,
-    'interleaved (interleaved) +': 4, 'interleaved (interleaved) −': -3,
-    'ont (single) (unstranded)': 1,
+    [padded(`+ ${longLabel} (single)`)]: 2, [padded(`− ${longLabel} (single)`)]: -1,
+    [padded('± ont (single)')]: 1,
   },
 };
-const SCALED_REP = { 'rep (single) +': Math.fround(2e6 / 3), 'rep (single) −': Math.fround(-1e6 / 3) };
+const STRANDED_EXPECTED = {
+  'rep:coverage-stranded': { [padded('+ rep (single)')]: 2, [padded('− rep (single)')]: -1 },
+  'overlay:coverage-stranded': {
+    [padded('+ rep (single)')]: 2, [padded('− rep (single)')]: -1,
+    [padded('+ rep.plus (paired)')]: 3, [padded('− rep.plus (paired)')]: -2,
+    [padded('+ interleaved (interleaved)')]: 4, [padded('− interleaved (interleaved)')]: -3,
+    [padded('± ont (single)')]: 1,
+  },
+};
+const SCALED_REP = { [padded('+ rep (single)')]: Math.fround(2e6 / 3), [padded('− rep (single)')]: Math.fround(-1e6 / 3) };
 const SCALED_EXPECTED = {
   'rep:coverage-stranded-scaled': SCALED_REP,
   'overlay:coverage-stranded-scaled': {
     ...SCALED_REP,
-    'rep.plus (paired) +': Math.fround(3e6 / 10), 'rep.plus (paired) −': Math.fround(-2e6 / 10),
-    'interleaved (interleaved) +': Math.fround(4e6 / 14), 'interleaved (interleaved) −': Math.fround(-3e6 / 14),
-    'ont (single) (unstranded)': 500000,
+    [padded('+ rep.plus (paired)')]: Math.fround(3e6 / 10), [padded('− rep.plus (paired)')]: Math.fround(-2e6 / 10),
+    [padded('+ interleaved (interleaved)')]: Math.fround(4e6 / 14), [padded('− interleaved (interleaved)')]: Math.fround(-3e6 / 14),
+    [padded('± ont (single)')]: 500000,
   },
 };
 const SCALED_QUANTITATIVE = 'rep:coverage-scaled';
@@ -43,12 +54,14 @@ const SCALED_UNIT = 'depth per million mapped reads';
 const TIMEOUT_MS = Number(process.env.RENDER_TIMEOUT_MS || 300000);
 
 function parseArgs(argv) {
-  const args = { densest: false, expectFullFailure: false, stranded: false, scaled: false };
+  const args = { densest: false, expectFullFailure: false, stranded: false, scaled: false, width: 1600 };
   for (let i = 0; i < argv.length; i += 1) {
     const key = argv[i];
     if (key === '--densest') args.densest = true;
     else if (key === '--stranded') args.stranded = true;
     else if (key === '--scaled') args.scaled = true;
+    else if (key === '--long-labels') args.longLabels = true;
+    else if (key === '--width') args.width = Number(argv[++i]);
     else if (key === '--expect-full-failure') args.expectFullFailure = true;
     else if (key === '--bundle' || key === '--artifacts') args[key.slice(2)] = argv[++i];
     else throw new Error(`unknown argument ${key}`);
@@ -76,15 +89,28 @@ function withView(config, loc, tracks) {
   return copy;
 }
 
-async function render(browser, url, name, artifacts) {
-  const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
+async function legendLines(page, names) {
+  return page.evaluate(names => [...document.querySelectorAll('svg text')].flatMap(text => {
+    const name = text.textContent.trimEnd();
+    if (!names.includes(name)) return [];
+    const bounds = text.getBoundingClientRect();
+    const svg = text.ownerSVGElement.getBoundingClientRect();
+    return [{
+      name, width: bounds.width,
+      inside: bounds.width > 0 && bounds.left >= svg.left && bounds.right <= svg.right,
+    }];
+  }), names);
+}
+
+async function render(browser, url, name, artifacts, width) {
+  const page = await browser.newPage({ viewport: { width, height: 1000 } });
   const pageErrors = [];
   let crashed = false;
   page.on('crash', () => { crashed = true; });
   page.on('pageerror', error => pageErrors.push(error.message.slice(0, 200)));
   const started = Date.now();
   const result = { case: name, outcome: 'timeout', forceLoad: false, hangs: 0 };
-  const plateauCase = name === 'stranded' || name === 'scaled';
+  const plateauCase = ['stranded', 'scaled', 'long-labels'].includes(name);
   await page.goto(`${url}/?config=/cfg/${name}.json`);
   const probe = () => page.evaluate(({ reference, plateau }) => {
     const view = window.JBrowseSession?.views?.[0];
@@ -150,6 +176,13 @@ async function render(browser, url, name, artifacts) {
     if (state.length > 0 && state.every(part => part.filled)) { result.outcome = 'rendered'; break; }
   }
   if (name === 'stranded') result.signed = verifyStranded(result.state);
+  if (name === 'long-labels' && result.outcome === 'rendered') {
+    const names = Object.values(LONG_LABEL_EXPECTED).flatMap(Object.keys).map(name => name.trimEnd());
+    result.legend = await legendLines(page, names);
+    result.signed = verifyStranded(result.state, LONG_LABEL_EXPECTED)
+      && result.legend.every(line => line.inside)
+      && JSON.stringify(result.legend.map(line => line.name).sort()) === JSON.stringify(names.sort());
+  }
   if (name === 'scaled' && result.outcome === 'rendered') {
     const single = result.state.find(part => part.id === SCALED_QUANTITATIVE);
     const signed = result.state.filter(part => part.id !== SCALED_QUANTITATIVE);
@@ -201,6 +234,8 @@ const densestLoc = `${densestWindow.contig}:${densestWindow.start + 1}..${Math.m
 const cases = [['default', config, 'rendered']];
 if (args.stranded) cases.push(['stranded', withView(config, STRANDED_LOC,
   [REFERENCE_TRACK, ...Object.keys(STRANDED_EXPECTED)]), 'rendered']);
+if (args.longLabels) cases.push(['long-labels', withView(config, STRANDED_LOC,
+  [REFERENCE_TRACK, ...Object.keys(LONG_LABEL_EXPECTED)]), 'rendered']);
 if (args.scaled) cases.push(['scaled', withView(config, STRANDED_LOC,
   [REFERENCE_TRACK, ...Object.keys(SCALED_EXPECTED), SCALED_QUANTITATIVE]), 'rendered']);
 if (args.densest) cases.push(['densest', withView(config, densestLoc, null), 'rendered']);
@@ -210,9 +245,10 @@ const server = await serve(args.bundle, new Map(cases.map(([name, cfg]) => [`/cf
 const browser = await chromium.launch();
 let ok = true;
 for (const [name, , expected] of cases) {
-  const result = await render(browser, server.url, name, args.artifacts);
+  const result = await render(browser, server.url, name, args.artifacts, args.width);
   const met = expected === 'rendered'
-    ? result.outcome === 'rendered' && (name !== 'stranded' || result.signed) && (name !== 'scaled' || result.scaled)
+    ? result.outcome === 'rendered' && (!['stranded', 'long-labels'].includes(name) || result.signed)
+      && (name !== 'scaled' || result.scaled)
     : ['error', 'page-crash', 'hang'].includes(result.outcome);
   ok = ok && met;
   console.log(`${met ? 'ok  ' : 'FAIL'} ${name}: ${result.outcome} (expected ${expected}; ${result.seconds}s${result.forceLoad ? ', force-load clicked' : ''})`);

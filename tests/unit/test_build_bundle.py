@@ -754,8 +754,8 @@ def test_raw_coverage_config_pin(tmp_path, mode, scale):
         ("Long reads, ONT (single)", "coverage/long-reads-ont.bw"),
     ]
     signed_sources = [
-        ("reads one (paired) +", "coverage/plus/reads-one.bw"),
-        ("reads one (paired) −", "coverage/minus/reads-one.bw"),
+        ("+ reads one (paired)" + " " * 20, "coverage/plus/reads-one.bw"),
+        ("− reads one (paired)" + " " * 20, "coverage/minus/reads-one.bw"),
     ]
     expected = [
         ("overlay:coverage", "Coverage (all read groups)", "MultiQuantitativeTrack", "MultiWiggleAdapter",
@@ -765,7 +765,7 @@ def test_raw_coverage_config_pin(tmp_path, mode, scale):
          "MultiWiggleAdapter", [{"type": "MultiLinearWiggleDisplay",
                                 "displayId": "overlay:coverage-stranded-MultiLinearWiggleDisplay",
                                 "defaultRendering": "multiline", "scaleType": "linear"}],
-         [*signed_sources, ("Long reads, ONT (single) (unstranded)", "coverage/long-reads-ont.bw")]),
+         [*signed_sources, ("± Long reads, ONT (single)" + " " * 26, "coverage/long-reads-ont.bw")]),
         ("reads-one:coverage", "reads one (paired) · coverage (all reads)", "QuantitativeTrack",
          "BigWigAdapter", [], [(None, "coverage/reads-one.bw")]),
         ("reads-one:coverage-stranded", "reads one (paired) · stranded coverage", "MultiQuantitativeTrack",
@@ -851,7 +851,7 @@ def test_scaled_coverage_matrix(tmp_path, mode, scale, illumina, ont, tech):
             "coverage/scaled/plus/reads-one.bw", "coverage/scaled/minus/reads-one.bw",
             "coverage/scaled/long-reads-ont.bw",
         ]
-        assert sources[-1]["name"] == "Long reads, ONT (single) (unstranded)"
+        assert sources[-1]["name"] == "± Long reads, ONT (single)" + " " * 26
 
 
 @pytest.mark.parametrize("mode,scale,raw,stranded", [

@@ -520,13 +520,18 @@ def _bigwig(name: str, path: str) -> dict[str, Any]:
     return {"type": "BigWigAdapter", "name": name, "bigWigLocation": _location(path)}
 
 
+def _legend_name(text: str) -> str:
+    # JBrowse 4.3.0 measures multiline legends at 8 px and draws them at 12 px.
+    return text + " " * len(text)
+
+
 def series(track: BundleTrack, form: str) -> list[dict[str, Any]]:
     if form.startswith("stranded"):
         if track.coverage.strand_method:
-            return [_bigwig(f"{track.name} {sign}", path)
+            return [_bigwig(_legend_name(f"{sign} {track.name}"), path)
                     for sign, path in zip(("+", "−"), track.coverage.files_for(form), strict=True)]
         unsigned = "unstranded_scaled" if form.endswith("_scaled") else "unstranded"
-        return [_bigwig(f"{track.name} (unstranded)", track.coverage.files_for(unsigned)[0])]
+        return [_bigwig(_legend_name(f"± {track.name}"), track.coverage.files_for(unsigned)[0])]
     return [_bigwig(track.name, track.coverage.files_for(form)[0])]
 
 
@@ -811,8 +816,8 @@ def _coverage_readme(tracks: tuple[BundleTrack, ...]) -> str:
         lines.append(f"- Raw precision. {BIGWIG_PRECISION}")
     if "stranded" in overlays or "stranded_scaled" in overlays:
         lines.extend([
-            '- Keep signed tracks linear to see both signs. Each Nanopore group has one line labeled unstranded,\n'
-            '  in the same units as the rest of its overlay.',
+            '- Keep signed tracks linear to see plus (+) and minus (−) Illumina depth. Each Nanopore group\n'
+            '  has one unstranded line (±) in the same units as the rest of its overlay.',
             f'- This bundle uses a {tracks[0].coverage.strandedness} library direction. The method and flag masks\n'
             '  are in each stranded coverage record in manifest.json.',
             f'- {STRANDED_DEPTH_EQUALITY if "stranded" in overlays else STRAND_INTEGER_EQUALITY}',
