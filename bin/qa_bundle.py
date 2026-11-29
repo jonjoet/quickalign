@@ -19,7 +19,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from qa_common import RESERVED_TRACK_IDS, SAFE_TOKEN, WINDOW_BP, WINDOW_STEP_BP, ValidationError, level_tag
-from qa_scale_coverage import qualifying_reads
+from qa_scale_coverage import check_scale_factor, qualifying_reads
 
 SCHEMA_VERSION = 5
 MAX_MANIFEST_BYTES = 16 * 1024 * 1024
@@ -61,6 +61,16 @@ SCALING_METHOD = (
     "include supplementary alignments. One denominator serves the total and both signs. The factor is informational. "
     "Zero qualifying records produce zero scaled depth. "
     "This scaling does not correct for rRNA or other composition effects."
+)
+SUPPLIED_UNIT = "depth × supplied scale factor"
+SUPPLIED_METHOD = (
+    "Each raw depth is multiplied by a scale factor that the user supplied for this read group and reference. "
+    "It replaces depth-per-million scaling. quickalign does not derive or check it. One factor serves the total and both signs."
+)
+SUPPLIED_PRECISION = (
+    "Each stored score is depth x the supplied factor, rounded to binary64 and then to the binary32 BigWig stores. "
+    "Scaled plus, minus and unstranded scores are rounded independently, so plus + |minus| matches unstranded "
+    "only to binary32 precision."
 )
 COVERAGE_SEMANTICS = (
     "mosdepth CIGAR-aligned bases from the full BAM, excluding unmapped, secondary, QC-fail and duplicate "
@@ -281,6 +291,11 @@ class CoverageProducts:
     forms: tuple[str, ...]
     strand_method: str
     strandedness: str
+    scale_factor: float | None
+
+    @property
+    def scaling_unit(self) -> str:
+        return SCALING_UNIT if self.scale_factor is None else SUPPLIED_UNIT
 
     def files_for(self, form: str) -> tuple[str, ...]:
         base = "coverage/scaled" if form.endswith("_scaled") else "coverage"
@@ -296,7 +311,9 @@ class CoverageProducts:
         for form in self.forms:
             signed = form.startswith("stranded")
             scaled = form.endswith("_scaled")
-            precision = SCALED_PRECISION if scaled else BIGWIG_PRECISION
+            precision = BIGWIG_PRECISION
+            if scaled:
+                precision = SCALED_PRECISION if self.scale_factor is None else SUPPLIED_PRECISION
             semantics = [COVERAGE_SEMANTICS, precision]
             if signed:
                 semantics = ([COVERAGE_SEMANTICS, STRAND_INTEGER_EQUALITY, precision] if scaled
@@ -330,9 +347,13 @@ def _coverage_policy(run: Any) -> tuple[str, str, str]:
     return direction, mode, scale
 
 
-def _coverage_products(track_id: str, technology: str, layout: str, method: Any,
+def _coverage_products(track_id: str, technology: str, layout: str, method: Any, scale_factor: Any,
                        policy: tuple[str, str, str]) -> CoverageProducts:
     direction, mode, scale = policy
+    if scale_factor is not None:
+        if scale == "off":
+            raise ValidationError(f"Read group {track_id}: scale_factor requires scaled_coverage add or replace")
+        scale_factor = check_scale_factor(scale_factor, f"Read group {track_id}")
     signed = technology == "illumina" and mode != "off"
     if signed:
         if not isinstance(method, str) or method not in STRAND_METHODS or layout not in STRAND_METHODS[method]["layouts"]:
@@ -343,7 +364,12 @@ def _coverage_products(track_id: str, technology: str, layout: str, method: Any,
     forms = tuple(form for form in COVERAGE_FORMS
                   if (signed if form.startswith("stranded") else unstranded)
                   and (scale != "off" if form.endswith("_scaled") else scale != "replace"))
-    return CoverageProducts(track_id, forms, method, direction)
+    return CoverageProducts(track_id, forms, method, direction, scale_factor)
+
+
+def _check_scale_factors(factors: Iterable[float | None]) -> None:
+    if len({factor is None for factor in factors}) > 1:
+        raise ValidationError("A supplied scale_factor is required for all read groups in the bundle")
 
 
 @dataclass(frozen=True)
@@ -554,7 +580,7 @@ def _grouped_overlay(overlay: dict[str, Any], by_id: dict[str, BundleTrack]) -> 
     signed = form.startswith("stranded")
     name = overlay["name"] + (" · stranded coverage" if signed else " · coverage")
     if form.endswith("_scaled"):
-        name += f" · {SCALING_UNIT}"
+        name += f" · {tracks[0].coverage.scaling_unit}"
     sources = [
         {**source, "group": member["group"], "color": member["color"]}
         for track, member in zip(tracks, members, strict=True)
@@ -602,7 +628,7 @@ def make_config(contigs: dict[str, int], annotation_display: str | None,
         signed = form.startswith("stranded")
         name = "Stranded coverage (all read groups)" if signed else "Coverage (all read groups)"
         if form.endswith("_scaled"):
-            name += f" · {SCALING_UNIT}"
+            name += f" · {tracks[0].coverage.scaling_unit}"
         jbrowse_tracks.append(_coverage_overlay(
             track_id, name, ["Coverage"], [source for track in tracks for source in series(track, form)],
             signed=signed))
@@ -628,7 +654,7 @@ def make_config(contigs: dict[str, int], annotation_display: str | None,
             signed = form.startswith("stranded")
             name = f"{track.name} · " + ("stranded coverage" if signed else "coverage (all reads)")
             if form.endswith("_scaled"):
-                name += f" · {SCALING_UNIT}"
+                name += f" · {track.coverage.scaling_unit}"
             sources = series(track, form)
             if signed:
                 jbrowse_tracks.append(_coverage_overlay(track_id, name, category, sources, signed=True))
@@ -685,6 +711,12 @@ def _scaling_record(n: int) -> dict[str, Any]:
 
 
 def _read_group_record(track: BundleTrack) -> dict[str, Any]:
+    scaling = {}
+    if track.coverage.scale_factor is not None:
+        scaling = {"coverage_scaling": {"source": "supplied", "factor": track.coverage.scale_factor,
+                                        "unit": SUPPLIED_UNIT, "method": SUPPLIED_METHOD}}
+    elif track.n is not None:
+        scaling = {"coverage_scaling": _scaling_record(track.n)}
     return {
         "label": track.label, "technology": track.technology, "layout": track.layout, "track_id": track.track_id,
         "input_display_names": [track.read1, *([track.read2] if track.read2 else [])],
@@ -694,7 +726,7 @@ def _read_group_record(track: BundleTrack) -> dict[str, Any]:
         "full": {"track_id": track.track_id, "densest_window": track.densest.as_dict(),
                  "over_ceiling": track.over_ceiling},
         "coverage": track.coverage.record(),
-        **({"coverage_scaling": _scaling_record(track.n)} if track.n is not None else {}),
+        **scaling,
         "display_levels": [_level_record(level) for level in track.levels],
         "default_track_id": track.default_track_id,
     }
@@ -738,7 +770,8 @@ def _check_run(run: Any, tracks: tuple[BundleTrack, ...], policy: tuple[list[int
     coverage_policy = _coverage_policy(run)
     for track in tracks:
         if track.coverage != _coverage_products(track.track_id, track.technology, track.layout,
-                                                track.coverage.strand_method, coverage_policy):
+                                                track.coverage.strand_method, track.coverage.scale_factor,
+                                                coverage_policy):
             raise ValidationError(f"Read group {track.track_id} disagrees with the run coverage options")
     targets, ceiling, seed, skip = policy
     recorded = (run.get("display_targets"), run.get("display_ceiling"), run.get("display_seed"), run["skip_display_tracks"])
@@ -859,13 +892,21 @@ def _coverage_readme(tracks: tuple[BundleTrack, ...], grouped_overlays: list[dic
             f'- {STRANDED_DEPTH_EQUALITY if "stranded" in overlays else STRAND_INTEGER_EQUALITY}',
         ])
     if "unstranded_scaled" in overlays or "stranded_scaled" in overlays:
-        lines.extend([
-            f'- Scaled titles include "{SCALING_UNIT}". The BigWigs use coverage/scaled/<track>.bw\n'
-            '  for unstranded depth and coverage/scaled/{plus,minus}/<track>.bw for signed depth.',
-            f"- {SCALING_METHOD}",
-            '- The coverage_scaling record in manifest.json gives N and factor 1000000 / N, with a null factor at zero.',
-            f"- Scaled precision. {SCALED_PRECISION}",
-        ])
+        coverage = tracks[0].coverage
+        lines.append(f'- Scaled titles include "{coverage.scaling_unit}". The BigWigs use coverage/scaled/<track>.bw\n'
+                     '  for unstranded depth and coverage/scaled/{plus,minus}/<track>.bw for signed depth.')
+        if coverage.scale_factor is not None:
+            lines.extend([
+                f"- {SUPPLIED_METHOD}",
+                "- The coverage_scaling record in manifest.json gives each read group's supplied factor.",
+                f"- Scaled precision. {SUPPLIED_PRECISION}",
+            ])
+        else:
+            lines.extend([
+                f"- {SCALING_METHOD}",
+                '- The coverage_scaling record in manifest.json gives N and factor 1000000 / N, with a null factor at zero.',
+                f"- Scaled precision. {SCALED_PRECISION}",
+            ])
     return "\n".join(lines)
 
 
@@ -937,14 +978,18 @@ def tracks_from_manifest(manifest: dict[str, Any]) -> tuple[BundleTrack, ...]:
             coverage_record = group["coverage"]
             signed = coverage_record.get("stranded", coverage_record.get("stranded_scaled"))
             method = signed["strand_method"] if signed is not None else ""
-            coverage = _coverage_products(group["track_id"], group["technology"], group["layout"], method,
-                                          coverage_policy)
-            n = None
-            if coverage_policy[2] != "off":
-                scaling = group.get("coverage_scaling")
+            n = factor = None
+            scaling = group.get("coverage_scaling")
+            if isinstance(scaling, dict) and "source" in scaling:
+                factor = scaling.get("factor")
+                if scaling["source"] != "supplied" or "n" in scaling or factor is None:
+                    raise ValidationError(f"Read group {group['track_id']} has invalid supplied coverage_scaling")
+            elif coverage_policy[2] != "off":
                 n = scaling.get("n") if isinstance(scaling, dict) else None
                 if type(n) is not int or n < 0:
                     raise ValidationError(f"Read group {group['track_id']} requires a nonnegative integer coverage_scaling.n")
+            coverage = _coverage_products(group["track_id"], group["technology"], group["layout"], method,
+                                          factor, coverage_policy)
             tracks.append(BundleTrack(group["track_id"], group["label"], group["technology"], group["layout"],
                                       names[0], names[1] if len(names) > 1 else None, tuple(levels),
                                       group["preset"], coverage, group["counts"]["mapped"], group["counts"]["total"], n))
@@ -952,6 +997,7 @@ def tracks_from_manifest(manifest: dict[str, Any]) -> tuple[BundleTrack, ...]:
         raise ValidationError(f"Manifest read groups are malformed: {exc!r}") from exc
     if not tracks or len({track.track_id for track in tracks}) != len(tracks) or any(not track.levels for track in tracks):
         raise ValidationError("Manifest needs read groups with unique track IDs and display levels")
+    _check_scale_factors(track.coverage.scale_factor for track in tracks)
     return tuple(tracks)
 
 
@@ -1116,9 +1162,10 @@ def check_inputs(inputs: dict) -> None:
     if run.get("illumina_aligner") not in ILLUMINA_PRESETS:
         raise ValidationError(f"Bundle inputs need run.illumina_aligner, one of {sorted(ILLUMINA_PRESETS)}")
     coverage_policy = _coverage_policy(run)
+    _check_scale_factors(item.get("scale_factor") for item in inputs["tracks"])
     for item in inputs["tracks"]:
         _coverage_products(item["track_id"], item["technology"], item["layout"], item.get("strand_method"),
-                           coverage_policy)
+                           item.get("scale_factor"), coverage_policy)
     targets = run.get("display_targets")
     if not isinstance(targets, list) or not targets or len(set(targets)) != len(targets) or any(
             type(target) is not int or target < 1 for target in targets):
@@ -1139,7 +1186,7 @@ def tracks_from_inputs(inputs: dict, levels: dict[str, tuple[DisplayLevel, ...]]
                     item["read_names"][1] if len(item["read_names"]) > 1 else None, levels[item["track_id"]],
                     _preset(item["technology"], aligner),
                     _coverage_products(item["track_id"], item["technology"], item["layout"], item.get("strand_method"),
-                                       coverage_policy))
+                                       item.get("scale_factor"), coverage_policy))
         for item in inputs["tracks"]
     )
 

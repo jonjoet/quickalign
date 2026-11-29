@@ -740,6 +740,16 @@ SCALING_METHOD = (
     "Zero qualifying records produce zero scaled depth. "
     "This scaling does not correct for rRNA or other composition effects."
 )
+SUPPLIED_UNIT = "depth × supplied scale factor"
+SUPPLIED_METHOD = (
+    "Each raw depth is multiplied by a scale factor that the user supplied for this read group and reference. "
+    "It replaces depth-per-million scaling. quickalign does not derive or check it. One factor serves the total and both signs."
+)
+SUPPLIED_PRECISION = (
+    "Each stored score is depth x the supplied factor, rounded to binary64 and then to the binary32 BigWig stores. "
+    "Scaled plus, minus and unstranded scores are rounded independently, so plus + |minus| matches unstranded "
+    "only to binary32 precision."
+)
 FORM_SEMANTICS = {
     "U": (COUNTING_SEMANTICS, RAW_PRECISION),
     "S": (COUNTING_SEMANTICS, RAW_PRECISION, STRAND_INTEGER_SUM, RAW_STRAND_SUM),
@@ -796,20 +806,29 @@ def test_raw_coverage_config_pin(tmp_path, mode, scale):
     ]
 
 
-@pytest.mark.parametrize("mode,scale,illumina,ont", [
-    ("off", "off", "U", "U"),
-    ("off", "add", "Uu", "Uu"),
-    ("off", "replace", "u", "u"),
-    ("add", "off", "US", "U"),
-    ("add", "add", "USus", "Uu"),
-    ("add", "replace", "us", "u"),
-    ("replace", "off", "S", "U"),
-    ("replace", "add", "Ss", "Uu"),
-    ("replace", "replace", "s", "u"),
+@pytest.mark.parametrize("mode,scale,illumina,ont,supplied", [
+    (mode, scale, illumina, ont, supplied)
+    for mode, scale, illumina, ont in (
+        ("off", "off", "U", "U"),
+        ("off", "add", "Uu", "Uu"),
+        ("off", "replace", "u", "u"),
+        ("add", "off", "US", "U"),
+        ("add", "add", "USus", "Uu"),
+        ("add", "replace", "us", "u"),
+        ("replace", "off", "S", "U"),
+        ("replace", "add", "Ss", "Uu"),
+        ("replace", "replace", "s", "u"),
+    )
+    for supplied in ([False] if scale == "off" else [False, True])
 ])
 @pytest.mark.parametrize("tech", ["illumina", "mixed", "nanopore"])
-def test_scaled_coverage_matrix(tmp_path, mode, scale, illumina, ont, tech):
-    out, _ = build(tmp_path / "matrix", coverage_inputs(mode, tech, scale=scale))
+def test_scaled_coverage_matrix(tmp_path, mode, scale, illumina, ont, tech, supplied):
+    inputs = coverage_inputs(mode, tech, scale=scale)
+    factors = {"reads-one": 0.0412, "long-reads-ont": 1e12}
+    if supplied:
+        inputs["tracks"] = [{**track, "scale_factor": factors[track["track_id"]]} for track in inputs["tracks"]]
+    out, _ = build(tmp_path / "matrix", inputs)
+    unit = SUPPLIED_UNIT if supplied else "depth per million mapped reads"
     manifest = validate_bundle(out)
     config = config_of(out)
     tracks = {t["trackId"]: t for t in config["tracks"]}
@@ -824,8 +843,12 @@ def test_scaled_coverage_matrix(tmp_path, mode, scale, illumina, ont, tech):
         assert group["counts"] == {"mapped": 3, "total": 4}
         if scale == "off":
             assert "coverage_scaling" not in group
+        elif supplied:
+            assert group["coverage_scaling"] == {"source": "supplied", "factor": factors[track_id],
+                                                 "unit": SUPPLIED_UNIT, "method": SUPPLIED_METHOD}
         else:
             info = group["coverage_scaling"]
+            assert set(info) == {"n", "factor", "unit", "method"}
             assert info["n"] == 2 and info["factor"] == 500_000
             assert info["unit"] == "depth per million mapped reads"
             assert "3844" in info["method"] and "1796" in info["method"]
@@ -837,17 +860,20 @@ def test_scaled_coverage_matrix(tmp_path, mode, scale, illumina, ont, tech):
             files.update(paths)
             assert record["track_id"] == f"{track_id}:{suffix}"
             assert record["tool"] == "mosdepth" and record["flag_filter"] == 1796
-            assert record["semantics"] == " ".join(FORM_SEMANTICS[form])
+            semantics = " ".join(FORM_SEMANTICS[form])
+            if supplied:
+                semantics = semantics.replace(SCALED_PRECISION, SUPPLIED_PRECISION)
+            assert record["semantics"] == semantics
             assert ([record["plus_file"], record["minus_file"]] if len(dirs) == 2 else [record["file"]]) == paths
             track = tracks[record["track_id"]]
             if form.islower():
-                assert "depth per million mapped reads" in track["name"]
+                assert unit in track["name"]
                 if form == "u":
                     assert track["type"] == "QuantitativeTrack"
     assert files == {p.relative_to(out).as_posix() for p in (out / "coverage").rglob("*.bw")}
     for form, track_id in expected.items():
         if form.endswith("_scaled"):
-            assert "depth per million mapped reads" in tracks[track_id]["name"]
+            assert unit in tracks[track_id]["name"]
     if "stranded_scaled" in expected and tech == "mixed":
         sources = tracks[expected["stranded_scaled"]]["adapter"]["subadapters"]
         assert [source["bigWigLocation"]["uri"] for source in sources] == [
@@ -947,6 +973,82 @@ GROUPED = [
     ]},
 ]
 GROUPED_IDS = ["overlay:group:Team!", "overlay:group:team?"]
+
+
+def supplied_inputs(scale="add"):
+    inputs = coverage_inputs("add", scale=scale)
+    return {**inputs, "grouped_overlays": GROUPED, "tracks": [
+        {**track, "scale_factor": factor} for track, factor in zip(inputs["tracks"], (0.0412, 1), strict=True)
+    ]}
+
+
+def test_supplied_factors_build_with_primary_duplicates(tmp_path):
+    inputs = supplied_inputs()
+    staged = stage(tmp_path, inputs)
+    for report in (staged / "alignments").glob("*.flagstat.txt"):
+        report.write_text(FLAGSTAT.replace("0 + 0 primary duplicates", "1 + 0 primary duplicates"))
+    out = tmp_path / "out.jbrowse"
+    qa_build_bundle.build(inputs, staged, out)
+    manifest = validate_bundle(out)
+    assert all(track.n is None for track in tracks_from_manifest(manifest))
+    titles = {track["trackId"]: track["name"] for track in config_of(out)["tracks"]}
+    assert titles[GROUPED_IDS[0]] == f"Team! · stranded coverage · {SUPPLIED_UNIT}"
+    assert titles[GROUPED_IDS[1]] == f"team? · coverage · {SUPPLIED_UNIT}"
+    assert titles["overlay:coverage-scaled"].endswith(SUPPLIED_UNIT)
+    assert titles["overlay:coverage-stranded-scaled"].endswith(SUPPLIED_UNIT)
+    semantics = [record["semantics"] for group in manifest["read_groups"] for record in group["coverage"].values()]
+    for name in ("README.txt", "README.html"):
+        readme = (out / name).read_text()
+        assert "The coverage_scaling record in manifest.json gives each read group's supplied factor." in readme
+        assert SUPPLIED_PRECISION in readme and SUPPLIED_METHOD in readme
+        assert titles[GROUPED_IDS[0]] in readme and titles[GROUPED_IDS[1]] in readme
+        for text in (readme, *titles.values(), *semantics):
+            assert all(phrase not in text for phrase in ("10^6", "1000000 /", "N counts", "gives N", "For N", "per million"))
+
+
+@pytest.mark.parametrize("scale,change,match", [
+    ("off", lambda tracks: None, "scale_factor.*scaled_coverage"),
+    ("add", lambda tracks: tracks[0].pop("scale_factor"), "scale_factor.*all read groups"),
+    ("add", lambda tracks: tracks[0].update(scale_factor=True), "scale_factor.*1e-12 to 1e12"),
+])
+def test_invalid_supplied_factor_inputs(scale, change, match):
+    inputs = supplied_inputs(scale)
+    change(inputs["tracks"])
+    with pytest.raises(ValidationError, match=match):
+        qa_build_bundle.check_inputs(inputs)
+
+
+@pytest.mark.parametrize("change", [
+    lambda g: g.pop("coverage_scaling"),
+    lambda g: g["coverage_scaling"].pop("factor"),
+    lambda g: g["coverage_scaling"].pop("source"),
+    lambda g: g["coverage_scaling"].pop("unit"),
+    lambda g: g["coverage_scaling"].update(source="inferred"),
+    lambda g: g["coverage_scaling"].update(n=2),
+    lambda g: g["coverage_scaling"].update(extra=1),
+    lambda g: g["coverage_scaling"].update(unit="depth"),
+    lambda g: g["coverage_scaling"].update(factor="1"),
+    lambda g: g["coverage_scaling"].update(factor=True),
+    lambda g: g["coverage_scaling"].update(factor=1e-13),
+    lambda g: g["coverage_scaling"].update(factor=1e13),
+    lambda g: g["coverage_scaling"].update(factor=float("nan")),
+    lambda g: g["coverage_scaling"].update(factor=float("inf")),
+    lambda g: g.update(coverage_scaling={"n": 2, "unit": "depth per million mapped reads",
+                                         "factor": 500_000, "method": SCALING_METHOD}),
+])
+def test_supplied_factor_manifest_tampering(tmp_path, change):
+    out, _ = build(tmp_path, supplied_inputs())
+    edit_json(out / "manifest.json", lambda m: change(m["read_groups"][0]))
+    with pytest.raises(ValidationError, match="scale_factor|coverage_scaling|read group.*inconsistent"):
+        validate_bundle(out)
+
+
+def test_supplied_factor_title_tampering(tmp_path):
+    out, _ = build(tmp_path, supplied_inputs())
+    edit_tracked(out, "config.json", lambda c: next(t for t in c["tracks"] if t["trackId"] == GROUPED_IDS[0])
+                 .update(name="Team! · depth per million mapped reads"))
+    with pytest.raises(ValidationError, match="config.json does not match the manifest"):
+        validate_bundle(out)
 
 
 @pytest.mark.parametrize("mode", ["off", "add", "replace"])

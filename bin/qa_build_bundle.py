@@ -94,7 +94,9 @@ def build(inputs: dict, staged: Path, outdir: Path) -> dict:
                 _copy(staged / "display" / PurePosixPath(name).name, outdir / name)
         report = (outdir / track.full_files[2]).read_text(encoding="utf-8")
         mapped, total = parse_flagstat(report)
-        n = qualifying_reads(report, track.track_id) if inputs["run"]["scaled_coverage"] != "off" else None
+        n = None
+        if inputs["run"]["scaled_coverage"] != "off" and track.coverage.scale_factor is None:
+            n = qualifying_reads(report, track.track_id)
         final.append(replace(track, mapped=mapped, total=total, n=n))
     final_tracks = tuple(final)
 
