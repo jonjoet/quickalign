@@ -29,7 +29,8 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
   modes, per-reference denominators, product routing and the acceptance gates. Preserve the plan.
 - `docs/superpowers/plans/2026-11-29-rnaseq-phase3-groups-and-preset.md` and its binding header amendments define
   groups-sheet projection, the RNA-seq preset, grouped legends and the 0.5.0 acceptance gates. Preserve the plan.
-- `docs/superpowers/plans/2026-11-29-scale-factors.md` defines supplied scale factors and the 0.5.1 acceptance gates.
+- `docs/superpowers/plans/2026-11-29-scale-factors.md` defines supplied scale factors,
+  GFF strand colours and the 0.5.1 acceptance gates. Preserve the plan.
 
 ## Conventions (nf-core shape, as in cc_gcev)
 - One process per `modules/local/<tool>/main.nf` (UPPER_SNAKE_CASE). `subworkflows/local/{prepare_references,

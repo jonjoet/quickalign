@@ -32,4 +32,5 @@ skip_display_tracks: false         # true: no sampled display BAMs; full BAMs an
 # strandedness: 'forward'          # required with rnaseq; choose 'forward', 'reverse' or 'none'
 # stranded_coverage: 'off'         # 'add' keeps unstranded coverage, 'replace' keeps signed coverage for Illumina
 # scaled_coverage: 'off'           # 'add' adds depth per million mapped reads, 'replace' publishes that unit only
-# scale_factors: data/scale_factors.csv  # optional multipliers with scaled_coverage 'add' or 'replace'
+# scale_factors: data/scale_factors.csv  # label,scale_factor: depth x factor instead of per million (README
+                                   # "Supplied scale factors"); needs rnaseq or scaled_coverage 'add'/'replace'

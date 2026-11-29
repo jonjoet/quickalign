@@ -11,6 +11,8 @@ assigned references and publishes **one portable JBrowse 2 Desktop bundle per re
   shortcut `--fasta` (with an optional `--gff`) replaces it.
 - An optional [groups samplesheet](#groups-samplesheet) arranges coverage lines into named overlays so you can
   compare samples across conditions or within a group.
+- Coverage can be scaled per million mapped reads, or by your own [scale factors](#supplied-scale-factors) (TMM,
+  spike-in or any other method).
 - Illumina read groups are aligned with minimap2 (`-x sr -B4`) and Nanopore read groups with minimap2
   (`-x map-ont`). BWA-MEM2 remains available for Illumina with `--illumina_aligner bwa-mem2`; see
   [Illumina aligner](#illumina-aligner). Every BAM is coordinate-sorted and indexed with samtools. Each read
@@ -26,7 +28,7 @@ assigned references and publishes **one portable JBrowse 2 Desktop bundle per re
 
 It replaces the quickalign 0.1.0 CLI and Streamlit tool (`jt-dockerfiles/CLI_tools/quickalign` at `d9cea0f`).
 It has no UI. Version 0.5.0 adds stranded and scaled coverage, grouped overlays and RNA-seq defaults.
-Version 0.5.1 adds supplied scale factors.
+Version 0.5.1 adds supplied scale factors and colours GFF features by strand.
 The portable bundle uses manifest schema 5. Version 0.4.0 changed the default Illumina aligner from BWA-MEM2
 to minimap2 and added `--skip_display_tracks`. See [Differences from quickalign 0.1.0](#differences-from-quickalign-010).
 
@@ -161,6 +163,10 @@ zip: true
 outdir: results/rnaseq
 ```
 
+The preset scales each sample by its mapped reads. When a few genes take up much of a library, the other genes then
+look lower than they are. To correct for that, add a table of [scale factors](#supplied-scale-factors) with
+`--scale_factors scale_factors.csv`, or `scale_factors: scale_factors.csv` in the YAML file.
+
 ## Inputs
 
 ### Reference samplesheet (`--references`)
@@ -245,13 +251,18 @@ Comparison,Nanopore,ont
 Each bundle opens the overlays that have members assigned to its reference. Overlays with one member still appear.
 When none apply, the bundle opens its all-read-groups overlay.
 
+### Scale-factor table
+
+`--scale_factors` takes an optional CSV or TSV of multipliers, one row per read group. See
+[Supplied scale factors](#supplied-scale-factors).
+
 ### Paths and quoting
 
 - **Relative paths** in either samplesheet resolve against **that samplesheet's own directory**, as in the old
   tool, not against the launch directory. Absolute paths and URLs (anything containing `://`) are used as given.
   A missing file fails with `ERROR: ... not found or not a regular file: <path> (relative paths resolve against
   <samplesheet directory>)`.
-- **CSV quoting.** In a `.csv` sheet, quote a field that contains a comma with `"`, for example
+- **CSV quoting.** In any `.csv` sheet, quote a field that contains a comma with `"`, for example
   `"Long reads, ONT",nanopore,single,nanopore.fastq,,refA`. A `.tsv` sheet needs no quoting for commas.
 - Labels and file names may contain spaces, quotes, `$`, commas and parentheses. Labels reach JBrowse unchanged,
   and the BAM's `@RG SM:` unchanged except that backslashes and control characters become spaces.
@@ -502,7 +513,7 @@ A pair with both ends qualifying contributes two. Depth excludes flags 1796 and 
 supplementary alignments. The same `N` serves the total and both signs. At `N=0` every selected scaled
 score is zero, including depth from supplementary alignments. The manifest records `n` and an
 informational `factor` of `1000000 / n`, or `null` at zero. This scaling does not correct for rRNA or
-other composition effects.
+other composition effects. Use [supplied scale factors](#supplied-scale-factors) for that.
 
 Each stored score is depth x 10^6 / N, rounded to binary64 and then to the binary32 BigWig stores. For N < 2^29 reads this is the binary32 nearest the exact quotient. Scaled plus, minus and unstranded scores are rounded independently, so plus + |minus| matches unstranded only to binary32 precision.
 
@@ -518,21 +529,57 @@ same-unit unstranded line per Nanopore group.
 
 ### Supplied scale factors
 
-Use `--scale_factors scale_factors.csv` with `--scaled_coverage add` or `replace`. The RNA-seq preset
-uses `replace` by default. Each raw depth is multiplied by the supplied factor, which replaces
-`10^6 / N`. One factor serves the total and both signs. quickalign cannot detect an inverted table.
-Only the ratios between factors matter when comparing samples. Multiplying all the factors by the
-same number changes the axis scale.
+Use `--scale_factors` to apply factors computed elsewhere, such as TMM or spike-in factors. Each raw depth is
+**multiplied** by its factor. The factor replaces `10^6 / N`, and is not applied on top of it. One factor serves the
+total and both signs. A table covers either whole labels or separate references:
 
-Use a CSV or TSV with the header `label,scale_factor` or `reference,label,scale_factor`. A label-only
-factor applies wherever that label is assigned. Match read-group labels and reference IDs exactly.
-The run stops if any assignment, including a Nanopore group, is missing its factor. Rows for labels or
-references outside the run are ignored. Every row must be well formed and unique, and each factor must be
-a plain or scientific decimal from `1e-12` to `1e12` inclusive.
-See the [example table](assets/samplesheets/scale_factors.csv).
+```text
+label,scale_factor
+group1,0.0412
+group2,0.0387
+ont,1.25
+```
 
-For edgeR TMM, supply `1e6 / (lib.size * norm.factors)` per sample. For DESeq2, supply
-`1 / sizeFactor`. Use library sizes and normalization factors from the same count matrix.
+```text
+reference,label,scale_factor
+strainA,group1,0.0412
+plasmid,group1,0.0500
+strainB,group2,0.0387
+strainA,ont,1.25
+```
+
+```bash
+nextflow run /path/to/quickalign/main.nf -profile docker \
+    --input reads.csv --references references.csv --scale_factors scale_factors.csv \
+    --rnaseq true --strandedness forward --outdir results/rnaseq
+```
+
+Without `--rnaseq`, also set `--scaled_coverage add` or `--scaled_coverage replace`. A table with scaling off is an
+error.
+
+| Source of the factors | `scale_factor` for each sample |
+|---|---|
+| edgeR TMM | `1e6 / (lib.size * norm.factors)`, both from the same `DGEList` |
+| DESeq2 | `1 / sizeFactor` |
+| Any method that gives a divisor | `1 / divisor` |
+
+quickalign does not check the factors and cannot detect an inverted table. As a check, samples of similar
+composition should get smaller factors the deeper they are sequenced. Only the ratios between factors matter when
+comparing samples. Multiplying every factor by the same number changes the axis scale.
+
+- The header must be exactly `label,scale_factor` or `reference,label,scale_factor`. From R, write the table with
+  `write.csv(table, "scale_factors.csv", row.names = FALSE)`.
+- With the two-column header, a factor applies to its label on every reference the label is assigned to.
+- Labels must match `--input` exactly, including case and surrounding spaces. Reference IDs must match too.
+- Every read group on every reference needs a factor, Nanopore groups included. A missing one stops the run before
+  any task starts.
+- Rows for labels or references outside the run are ignored, so one table can serve several runs. They must still be
+  well formed and unique.
+- A factor is a plain or scientific decimal from `1e-12` to `1e12` inclusive.
+
+Scaled titles then read **depth × supplied scale factor**. In JBrowse, **About track** on an individual scaled track shows its
+factor, and the manifest records it. Each stored score is depth x the factor, rounded to binary64 and then to the
+binary32 BigWig stores. See the [example table](assets/samplesheets/scale_factors.csv).
 
 ## Outputs
 
@@ -586,8 +633,8 @@ Each bundle (manifest schema 5):
 - the available `coverage_overlay_track_ids`, along with each read group's selected
   `coverage.unstranded`, `coverage.stranded`, `coverage.unstranded_scaled` and `coverage.stranded_scaled`
   records, and a `coverage_scaling` record when scaling is on. The record has `n`, `factor`, `unit`
-  and `method` by default. With a factor table it has `source: "supplied"`, `factor`, `unit` and `method`.
-  Individual scaled tracks show supplied factors in JBrowse track details via `metadata.scaleFactor`.
+  and `method` by default. With a factor table it has `source: "supplied"`, `factor`, `unit` and `method`,
+  and each individual scaled track carries the factor as `metadata.scaleFactor`;
 - `grouped_overlays`, the overlays for this reference in sheet order, with each member's track ID, group
   and colour. An empty list means the all-samples default opens;
 - the versions of the tools that touched this reference;
