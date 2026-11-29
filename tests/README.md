@@ -105,17 +105,18 @@ process or container runs, apart from the check script in the utility image.
   trailing blank line) sheets; the Groovy `levelTag` equals the Python `qa_common.level_tag`; `displayPolicy()`
   parses `--display_targets` from a comma-separated string and from a `-params-file` YAML list; and
   `skip_display_tracks` is read correctly from a YAML boolean, a bare flag and the string `false`.
-- Seven preset cases cover explicit directions, preset false, quoted YAML overrides, CLI-over-file
-  precedence and values supplied through a profile and config.
+- Nine preset cases cover explicit directions, preset false, independent strand and scale overrides,
+  quoted YAML `'off'`, CLI-over-file precedence and values supplied through a profile and config.
 - The quoted BOM/CRLF palette fixture pins the ordered 32 colours, contrast of at least 3:1 on white,
-  both palette wrap points, singleton overlays, and colour stability across references with different members.
-- 28 fail-closed cases, each of which must fail with its specific console message: bad header, duplicate
+  both palette wrap points, singleton overlays, different colours for a shared label in two groups
+  and colour stability across references with different members.
+- 31 fail-closed cases, each of which must fail with its specific console message: bad header, duplicate
   assignment, a relabelled read group, missing `read2`, unsupported technology, a missing file (with the
   relative-path hint), identical mates, a bad FASTQ suffix, the legacy sheet with several references, blank and
   unknown references, an unassigned reference, a compressed FASTA, a duplicate or invalid reference id, a bad GFF
-  suffix, and an output directory holding a foreign bundle. The 11 groups cases cover a blank path, a
-  missing file, wrong header, excess fields, zero data rows, all three empty fields, an unknown label,
-  a repeated overlay/label, and an ambiguous composed legend.
+  suffix, and an output directory holding a foreign bundle. The 14 groups cases cover a blank path, a
+  missing file, wrong header, excess fields, zero data rows, each field empty or containing solely a
+  no-break space, an unknown label, a repeated overlay/label, and an ambiguous composed legend.
 
 **Artifacts:** `<stamp>-functions-<pid>/` with `RUN.txt`, one `<case>.json` and `<case>.log` per case, and
 `RESULTS.txt`. The palette inputs are `palette-reads.csv` and `palette.tsv`, with the projections in `palette.json`.
@@ -214,9 +215,9 @@ and `RESULTS.txt`. The re-runs' traces are `rerun/pipeline_info/execution_trace_
 
 ### `tests/negatives.sh`
 
-Runs `main.nf -profile docker` on invalid inputs. **Proves** 53 cases:
+Runs `main.nf -profile docker` on invalid inputs. **Proves** 58 cases:
 
-- 47 must fail with their specific console message: missing `--input`; `--references` with `--fasta`; `--gff`
+- 52 must fail with their specific console message: missing `--input`; `--references` with `--fasta`; `--gff`
   alone; bad `--sample_name`, `--sort_memory` and `--max_cpus`; `--zip yes`; `--publish_dir_mode symlink`; a
   non-integer, repeated, too-high or empty `--display_targets`; `--display_ceiling 0`; `--display_seed x`;
   `--illumina_aligner bwa`; `--skip_display_tracks yes` and a non-boolean YAML value for it; an empty
@@ -226,8 +227,9 @@ Runs `main.nf -profile docker` on invalid inputs. **Proves** 53 cases:
   `.fastq.gz`; and an outdir holding a foreign bundle. The eight stranded-coverage checks cover a missing
   library direction, a bare flag for either enum, an unknown direction, and YAML boolean, numeric, list
   and empty coverage modes. Scaling rejects a bare flag, an unknown value and non-string YAML enums. The
-  preset rejects invalid values, null or empty YAML, missing direction in a Nanopore-only run, and
-  `none` with signed coverage. The groups case checks an unknown label and a trace with zero task rows.
+  preset rejects invalid text, null, an empty string, a number, a list, a mapping, missing direction
+  in a Nanopore-only run, and `none` with signed coverage. The two groups cases check an unknown label
+  and a no-break-space group name, each with zero task rows in the trace.
 - 6 edge positives must succeed: a Nanopore-only run builds no BWA index even with `--illumina_aligner bwa-mem2`
   (`ontonly`); an Illumina run with the default aligner runs `MINIMAP2_ALIGN` and no BWA-MEM2 task
   (`default_aligner`); a contig named

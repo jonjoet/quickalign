@@ -162,8 +162,9 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
   string `'false'`, which Groovy treats as true. Test flags with `params.<name>.toString() == 'true'`, never
   with Groovy truth or `instanceof Boolean`. `validateParams()` accepts only `true`/`false`.
 - `strandedCoveragePolicy()` is the sole reader of `rnaseq` and the three coverage enums. Null enums resolve to
-  the ordinary or preset defaults. An explicit string enum wins. With the preset on, the library direction is
-  required. The resolved fields alone reach routing and `run`, so equivalent settings share cache hashes.
+  the ordinary or preset defaults. An explicit string enum wins, including `'off'` in an older params file.
+  The preset requires an explicit library direction and assumes unspliced transcripts. The resolved fields
+  alone reach routing and `run`, so equivalent settings share cache hashes.
   `validateParams()` rejects bare enum flags and non-string YAML values. Quote `'off'` in YAML.
 - Params set in a profile's `params {}` block are not visible to `process.resourceLimits`, so `conf/test*.config`
   also set `process.resourceLimits` directly.

@@ -134,6 +134,8 @@ In a parameters file, use YAML booleans (`zip: true`, `save_intermediates: false
 
 ### RNA-seq coverage with groups
 
+This workflow assumes unspliced transcripts. All alignment is unspliced.
+
 List both references in `references.csv` and use their IDs in `reads.csv` to assign the Illumina and Nanopore
 read groups. If your labels are `group1`, `group2` and `ont`, copy [the example groups sheet](assets/samplesheets/groups.csv)
 to `groups.csv` in the launch directory. For a forward-stranded Illumina library, run this command.
@@ -391,9 +393,9 @@ very deep and ordinary contigs share the view.
 
 **Default view.** The first contig opens at up to 100 kb, with the reference, optional annotation, coverage
 overlays and the first read group's default alignment track. With a groups sheet, its overlays open in
-place of the all-samples overlay. The all-samples overlays stay in the track selector. With an empty
-projection or no sheet, the all-samples default is the first available form in this order (raw unstranded,
-raw stranded, scaled unstranded, scaled stranded).
+place of the all-samples overlay. The all-samples overlays stay in the track selector. When the groups
+sheet lists no members for a reference or you omit the sheet, that reference opens the first available
+all-samples form in this order (raw unstranded, raw stranded, scaled unstranded, scaled stranded).
 
 Each groups overlay prefers scaled coverage when available and uses the stranded form when any of its
 members have it. With both modes set to `add`, the no-sheet default opens raw unstranded coverage, while the
@@ -436,8 +438,11 @@ Use it when coverage is enough and the sampling time or the extra BAMs are not w
 
 `--rnaseq true` selects scaled coverage in `replace` mode. Set `--strandedness` explicitly to `forward`,
 `reverse` or `none`, including for Nanopore-only runs. The preset selects stranded coverage in `replace`
-mode for `forward` or `reverse`, and `off` for `none`. Explicit coverage values take precedence. Set
-`--groups`, `--illumina_aligner` and `--skip_display_tracks` separately.
+mode for `forward` or `reverse`, and `off` for `none`. Explicit coverage values take precedence, including
+`'off'` left over in an older params file. Set `--groups`, `--illumina_aligner` and
+`--skip_display_tracks` separately.
+
+The preset assumes unspliced transcripts. All alignment is unspliced.
 
 ### Stranded Illumina coverage
 
@@ -608,8 +613,8 @@ Every parameter defined in `nextflow.config`:
 | `display_ceiling` | `2500000` | No display track may exceed this in any window; every target must be below it. A positive integer. |
 | `display_seed` | `42` | Sampling seed (`samtools view --subsample-seed`). A non-negative integer. |
 | `skip_display_tracks` | `false` | Build no sampled display BAMs; full BAMs and coverage are still produced. Must be `true` or `false`. See [Skipping display tracks](#skipping-display-tracks). |
-| `rnaseq` | `false` | Use RNA-seq coverage defaults. Requires explicit `strandedness`. |
-| `strandedness` | `none` with the preset off | Illumina library direction. Use `forward` or `reverse` with stranded coverage. |
+| `rnaseq` | `false` | Use RNA-seq coverage defaults when true. |
+| `strandedness` | `none` with the preset off | Illumina library direction. Set it explicitly when `rnaseq` is `true`. Use `forward` or `reverse` with stranded coverage. |
 | `stranded_coverage` | `off` or `replace` with the preset and a stranded library | Use `add` for unstranded and mirrored Illumina coverage or `replace` for mirrored Illumina coverage. Nanopore remains unstranded. |
 | `scaled_coverage` | `off` or `replace` with the preset | Use `add` for raw and scaled copies of the selected coverage forms or `replace` for scaled copies only. |
 | `max_cpus` | `8` | Ceiling on any task's CPUs (`process.resourceLimits`). An integer `>= 2`. |
