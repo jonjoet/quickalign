@@ -579,7 +579,7 @@ def _check_config_track_ids(config: dict[str, Any]) -> None:
 
 def make_config(contigs: dict[str, int], annotation_display: str | None,
                 tracks: tuple[BundleTrack, ...],
-                grouped_overlays: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+                grouped_overlays: list[dict[str, Any]]) -> dict[str, Any]:
     """Portable config.json (before JBROWSE_TEXT_INDEX adds text search for annotated bundles)."""
     if not contigs:
         raise ValidationError("The reference has no contigs")
@@ -607,7 +607,7 @@ def make_config(contigs: dict[str, int], annotation_display: str | None,
             track_id, name, ["Coverage"], [source for track in tracks for source in series(track, form)],
             signed=signed))
     tracks_by_id = {track.track_id: track for track in tracks}
-    grouped = [_grouped_overlay(overlay, tracks_by_id) for overlay in (grouped_overlays or [])]
+    grouped = [_grouped_overlay(overlay, tracks_by_id) for overlay in grouped_overlays]
     jbrowse_tracks.extend(grouped)
     for track in tracks:
         category = ["Alignments", track.technology.title(), track.label]

@@ -696,7 +696,7 @@ def test_config_rejects_overlay_id_collision(tmp_path):
     signed, ont = tracks_from_manifest(validate_bundle(out))
     collision = replace(signed, track_id="overlay", coverage=replace(signed.coverage, track_id="overlay"))
     with pytest.raises(ValidationError, match="duplicate track IDs"):
-        make_config(CONTIGS, None, (collision, ont))
+        make_config(CONTIGS, None, (collision, ont), [])
 
     edit_tracked(out, "config.json", lambda config: config["tracks"].append(config["tracks"][0]))
     with pytest.raises(ValidationError, match="duplicate track IDs"):
