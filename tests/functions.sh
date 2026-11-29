@@ -37,6 +37,11 @@ printf "rnaseq: true\nstrandedness: 'reverse'\nstranded_coverage: 'off'\nscaled_
 fn -params-file preset.yaml --out preset-file.json > preset-file.log 2>&1
 fn -params-file preset.yaml --strandedness forward --stranded_coverage add --scaled_coverage replace \
    --skip_display_tracks true --out preset-cli.json > preset-cli.log 2>&1
+fn --rnaseq true --strandedness forward --stranded_coverage add \
+   --out preset-strand-only.json > preset-strand-only.log 2>&1
+printf "scaled_coverage: 'off'\n" > preset-scale-only.yaml
+fn --rnaseq true --strandedness forward -params-file preset-scale-only.yaml \
+   --out preset-scale-only.json > preset-scale-only.log 2>&1
 cat > preset.config <<'EOF'
 profiles {
     library {
@@ -87,7 +92,7 @@ with open("palette.tsv", "w", encoding="utf-8-sig", newline="") as stream:
         if (row, column) == (1, 0):
             writer.writerow(("", "", ""))
             writer.writerow(("Alpha", "Group  2", label))
-    writer.writerow(("Narrow", "Group  1", "Member 1 3"))
+    writer.writerow(("Narrow", "Group  2", "Member 1 3"))
 PY
 qa_in_utils "$REPO" "$RUN" python3 make_palette.py "$FIX"
 fn --input palette-reads.csv --references "$FIX/references.csv" --groups palette.tsv \

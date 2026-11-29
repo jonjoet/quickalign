@@ -39,10 +39,11 @@ def check_grouped_overlays(plan):
          "color": PALETTE[row % 8][column % 4]}
         for column in range(5) for row in range(9) if (row, column) != (0, 4)
     ]
+    narrow = {"track_id": "member-1-3", "group": "Group  2", "color": "#3d3d01"}
     assert projection["refA"] == [
         {"name": "Zulu, all", "members": members},
         {"name": "Alpha", "members": [members[1]]},
-        {"name": "Narrow", "members": [members[18]]},
+        {"name": "Narrow", "members": [narrow]},
     ]
     assert projection["refB"] == [
         {"name": "Zulu, all", "members": [member for member in members if member["track_id"].endswith("-5")]},
@@ -50,7 +51,7 @@ def check_grouped_overlays(plan):
     assert projection["refC"] == [
         {"name": "Zulu, all", "members": [member for member in members
                                          if member["track_id"].endswith(("-3", "-5"))]},
-        {"name": "Narrow", "members": [members[18]]},
+        {"name": "Narrow", "members": [narrow]},
     ]
     colors = {member["color"] for member in projection["refA"][0]["members"]}
     assert len(colors) == 32
@@ -86,11 +87,14 @@ def main(run_dir):
         ("preset-false", "none", "off", "off"),
         ("preset-file", "reverse", "off", "off"),
         ("preset-cli", "forward", "add", "replace"),
+        ("preset-strand-only", "forward", "add", "replace"),
+        ("preset-scale-only", "forward", "replace", "off"),
         ("preset-profile", "reverse", "off", "add"),
     ):
-        assert load(run, name)["coverage"] == {
+        actual = load(run, name)["coverage"]
+        assert actual == {
             "strandedness": direction, "stranded_coverage": strand, "scaled_coverage": scale,
-        }, name
+        }, (name, actual)
     assert load(run, "preset-cli")["display"]["skip_display_tracks"] is True
     assert [g["track_id"] for g in multi["groups"]] == IDS
     # Process inputs carry only per-task facts, so assignment changes do not invalidate cached tasks.
