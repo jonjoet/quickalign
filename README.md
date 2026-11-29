@@ -11,6 +11,8 @@ assigned references and publishes **one portable JBrowse 2 Desktop bundle per re
   shortcut `--fasta` (with an optional `--gff`) replaces it.
 - An optional [groups samplesheet](#groups-samplesheet) arranges coverage lines into named overlays so you can
   compare samples across conditions or within a group.
+- Coverage can be scaled per million mapped reads, or by your own [scale factors](#supplied-scale-factors) (TMM,
+  spike-in or any other method).
 - Illumina read groups are aligned with minimap2 (`-x sr -B4`) and Nanopore read groups with minimap2
   (`-x map-ont`). BWA-MEM2 remains available for Illumina with `--illumina_aligner bwa-mem2`; see
   [Illumina aligner](#illumina-aligner). Every BAM is coordinate-sorted and indexed with samtools. Each read
@@ -26,6 +28,7 @@ assigned references and publishes **one portable JBrowse 2 Desktop bundle per re
 
 It replaces the quickalign 0.1.0 CLI and Streamlit tool (`jt-dockerfiles/CLI_tools/quickalign` at `d9cea0f`).
 It has no UI. Version 0.5.0 adds stranded and scaled coverage, grouped overlays and RNA-seq defaults.
+Version 0.5.1 adds supplied scale factors and colours GFF features by strand.
 The portable bundle uses manifest schema 5. Version 0.4.0 changed the default Illumina aligner from BWA-MEM2
 to minimap2 and added `--skip_display_tracks`. See [Differences from quickalign 0.1.0](#differences-from-quickalign-010).
 
@@ -107,8 +110,8 @@ nextflow run /path/to/quickalign/main.nf -profile docker \
     --input reads.tsv --fasta genome.fasta --gff genome.gff3 --outdir results
 ```
 
-Paths given as parameters (`--input`, `--references`, `--fasta`, `--gff`, `--groups`, `--outdir`) resolve against the launch
-directory. Paths inside a samplesheet resolve against that samplesheet's directory.
+Paths given as parameters (`--input`, `--references`, `--fasta`, `--gff`, `--groups`, `--scale_factors`, `--outdir`)
+resolve against the launch directory. Paths inside a samplesheet resolve against that samplesheet's directory.
 
 The built-in test data runs with `-profile test,docker` (three references) or `-profile test_single_reference,docker`.
 
@@ -120,6 +123,8 @@ but only with a new `--outdir`: a new prefix renames every bundle, and in the sa
 outputs this run would not produce, so the run stops (see [Existing output directories](#outputs)).
 Equivalent explicit coverage settings and the RNA-seq preset share cached tasks. A groups edit rebuilds only
 the bundles whose overlay definitions change, reusing alignments and coverage.
+Changing an assigned factor rebuilds its scaled streams and the affected reference's bundle. Equivalent
+decimal spellings and changes to unused rows reuse the cached results.
 
 **Boolean parameters.** On the command line, Nextflow 26 passes values as strings. quickalign compares `--zip` and
 `--save_intermediates` with the text `true`, so all of these work as expected:
@@ -157,6 +162,10 @@ strandedness: 'forward'
 zip: true
 outdir: results/rnaseq
 ```
+
+The preset scales each sample by its mapped reads. When a few genes take up much of a library, the other genes then
+look lower than they are. To correct for that, add a table of [scale factors](#supplied-scale-factors) with
+`--scale_factors scale_factors.csv`, or `scale_factors: scale_factors.csv` in the YAML file.
 
 ## Inputs
 
@@ -242,13 +251,18 @@ Comparison,Nanopore,ont
 Each bundle opens the overlays that have members assigned to its reference. Overlays with one member still appear.
 When none apply, the bundle opens its all-read-groups overlay.
 
+### Scale-factor table
+
+`--scale_factors` takes an optional CSV or TSV of multipliers, one row per read group. See
+[Supplied scale factors](#supplied-scale-factors).
+
 ### Paths and quoting
 
 - **Relative paths** in either samplesheet resolve against **that samplesheet's own directory**, as in the old
   tool, not against the launch directory. Absolute paths and URLs (anything containing `://`) are used as given.
   A missing file fails with `ERROR: ... not found or not a regular file: <path> (relative paths resolve against
   <samplesheet directory>)`.
-- **CSV quoting.** In a `.csv` sheet, quote a field that contains a comma with `"`, for example
+- **CSV quoting.** In any `.csv` sheet, quote a field that contains a comma with `"`, for example
   `"Long reads, ONT",nanopore,single,nanopore.fastq,,refA`. A `.tsv` sheet needs no quoting for commas.
 - Labels and file names may contain spaces, quotes, `$`, commas and parentheses. Labels reach JBrowse unchanged,
   and the BAM's `@RG SM:` unchanged except that backslashes and control characters become spaces.
@@ -306,9 +320,10 @@ ont,nanopore,single,ont.fastq.gz,,strainA
   `--sample_name experiment1` gives `experiment1_strainA.jbrowse`, `experiment1_strainB.jbrowse` and
   `experiment1_plasmid.jbrowse`. In single-reference mode the id is the lowercased FASTA stem, so
   `--fasta refA.fasta` without `--sample_name` gives `refa.jbrowse`, the name quickalign 0.1.0 produced by default.
-- **Optional GFF.** A reference with a GFF gets the annotation track and feature-name search. A reference with
-  a blank `gff` (`plasmid` above) gets a bundle without them: no `annotation/` files, no `annotation` track, no
-  Trix index, and `"annotation": null` in the manifest.
+- **Optional GFF.** A reference with a GFF gets the annotation track and feature-name search. The annotation track shows
+  plus-strand features in red, minus-strand features in blue and unstranded features in grey, with JBrowse's default
+  colour for UTRs. A reference with a blank `gff` (`plasmid` above) gets a bundle without them: no
+  `annotation/` files, no `annotation` track, no Trix index, and `"annotation": null` in the manifest.
 - **Groups across references.** The groups sheet refers to labels from the read sheet. An overlay includes the
   members assigned to the bundle's reference, using their colours from the full groups sheet.
 - **Mapping summary.** `<outdir>/summary/mapping_summary.tsv` has one row per (reference, assigned read group),
@@ -491,14 +506,14 @@ Set `--scaled_coverage add` to publish scaled copies alongside the selected raw 
 `--scaled_coverage off` with the preset off. The option applies to both technologies and works with every stranded mode.
 In YAML, quote values such as `scaled_coverage: 'off'`.
 
-Each reference and read-group pair has its own denominator `N`. The pipeline reads the QC-passed
+By default each reference and read-group pair has its own denominator `N`. The pipeline reads the QC-passed
 **primary mapped** count from samtools flagstat and requires zero QC-passed primary duplicates.
 `N` counts primary mapped QC-passing nonduplicate **read records** in that BAM (exclude flags 3844).
 A pair with both ends qualifying contributes two. Depth excludes flags 1796 and can include
 supplementary alignments. The same `N` serves the total and both signs. At `N=0` every selected scaled
 score is zero, including depth from supplementary alignments. The manifest records `n` and an
 informational `factor` of `1000000 / n`, or `null` at zero. This scaling does not correct for rRNA or
-other composition effects.
+other composition effects. Use [supplied scale factors](#supplied-scale-factors) for that.
 
 Each stored score is depth x 10^6 / N, rounded to binary64 and then to the binary32 BigWig stores. For N < 2^29 reads this is the binary32 nearest the exact quotient. Scaled plus, minus and unstranded scores are rounded independently, so plus + |minus| matches unstranded only to binary32 precision.
 
@@ -507,9 +522,64 @@ Each stored score is depth x 10^6 / N, rounded to binary64 and then to the binar
 | Scaled unstranded | `coverage/scaled/<track>.bw` | `<track>:coverage-scaled` | `overlay:coverage-scaled` |
 | Scaled stranded | `coverage/scaled/plus/<track>.bw`, `coverage/scaled/minus/<track>.bw` | `<track>:coverage-stranded-scaled` | `overlay:coverage-stranded-scaled` |
 
-Scaled titles include **depth per million mapped reads**. Keep the signed displays linear to show both
-signs. An unstranded overlay exists when every group has an unstranded product in that unit. A signed
-overlay includes the Illumina signs and one same-unit unstranded line per Nanopore group.
+Scaled titles include **depth per million mapped reads** by default and **depth × supplied scale factor** with
+a factor table. Keep the signed displays linear to show both signs. An unstranded overlay exists when every
+group has an unstranded product in that unit. A signed overlay includes the Illumina signs and one
+same-unit unstranded line per Nanopore group.
+
+### Supplied scale factors
+
+Use `--scale_factors` to apply factors computed elsewhere, such as TMM or spike-in factors. Each raw depth is
+**multiplied** by its factor. The factor replaces `10^6 / N`, and is not applied on top of it. One factor serves the
+total and both signs. A table covers either whole labels or separate references:
+
+```text
+label,scale_factor
+group1,0.0412
+group2,0.0387
+ont,1.25
+```
+
+```text
+reference,label,scale_factor
+strainA,group1,0.0412
+plasmid,group1,0.0500
+strainB,group2,0.0387
+strainA,ont,1.25
+```
+
+```bash
+nextflow run /path/to/quickalign/main.nf -profile docker \
+    --input reads.csv --references references.csv --scale_factors scale_factors.csv \
+    --rnaseq true --strandedness forward --outdir results/rnaseq
+```
+
+Without `--rnaseq`, also set `--scaled_coverage add` or `--scaled_coverage replace`. A table with scaling off is an
+error.
+
+| Source of the factors | `scale_factor` for each sample |
+|---|---|
+| edgeR TMM | `1e6 / (lib.size * norm.factors)`, both from the same `DGEList` |
+| DESeq2 | `1 / sizeFactor` |
+| Any method that gives a divisor | `1 / divisor` |
+
+quickalign does not check the factors and cannot detect an inverted table. As a check, samples of similar
+composition should get smaller factors the deeper they are sequenced. Only the ratios between factors matter when
+comparing samples. Multiplying every factor by the same number changes the axis scale.
+
+- The header must be exactly `label,scale_factor` or `reference,label,scale_factor`. From R, write the table with
+  `write.csv(table, "scale_factors.csv", row.names = FALSE)`.
+- With the two-column header, a factor applies to its label on every reference the label is assigned to.
+- Labels must match `--input` exactly, including case and surrounding spaces. Reference IDs must match too.
+- Every read group on every reference needs a factor, Nanopore groups included. A missing one stops the run before
+  any task starts.
+- Rows for labels or references outside the run are ignored, so one table can serve several runs. They must still be
+  well formed and unique.
+- A factor is a plain or scientific decimal from `1e-12` to `1e12` inclusive.
+
+Scaled titles then read **depth × supplied scale factor**. In JBrowse, **About track** on an individual scaled track shows its
+factor, and the manifest records it. Each stored score is depth x the factor, rounded to binary64 and then to the
+binary32 BigWig stores. See the [example table](assets/samplesheets/scale_factors.csv).
 
 ## Outputs
 
@@ -562,7 +632,9 @@ Each bundle (manifest schema 5):
   `stranded_coverage` and `scaled_coverage`;
 - the available `coverage_overlay_track_ids`, along with each read group's selected
   `coverage.unstranded`, `coverage.stranded`, `coverage.unstranded_scaled` and `coverage.stranded_scaled`
-  records, and a `coverage_scaling` record with `n`, `factor`, `unit` and `method` when scaling is on;
+  records, and a `coverage_scaling` record when scaling is on. The record has `n`, `factor`, `unit`
+  and `method` by default. With a factor table it has `source: "supplied"`, `factor`, `unit` and `method`,
+  and each individual scaled track carries the factor as `metadata.scaleFactor`;
 - `grouped_overlays`, the overlays for this reference in sheet order, with each member's track ID, group
   and colour. An empty list means the all-samples default opens;
 - the versions of the tools that touched this reference;
@@ -617,6 +689,7 @@ Every parameter defined in `nextflow.config`:
 | `strandedness` | `none` with the preset off | Illumina library direction. Set it explicitly when `rnaseq` is `true`. Use `forward` or `reverse` with stranded coverage. |
 | `stranded_coverage` | `off` or `replace` with the preset and a stranded library | Use `add` for unstranded and mirrored Illumina coverage or `replace` for mirrored Illumina coverage. Nanopore remains unstranded. |
 | `scaled_coverage` | `off` or `replace` with the preset | Use `add` for raw and scaled copies of the selected coverage forms or `replace` for scaled copies only. |
+| `scale_factors` | `null` | Optional CSV or TSV of [supplied scale factors](#supplied-scale-factors). Requires resolved `scaled_coverage` of `add` or `replace`. |
 | `max_cpus` | `8` | Ceiling on any task's CPUs (`process.resourceLimits`). An integer `>= 2`. |
 | `max_memory` | `32.GB` | Ceiling on any task's memory (`process.resourceLimits`). |
 | `max_time` | `72.h` | Ceiling on any task's time (`process.resourceLimits`). |

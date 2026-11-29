@@ -98,6 +98,26 @@ qa_in_utils "$REPO" "$RUN" python3 make_palette.py "$FIX"
 fn --input palette-reads.csv --references "$FIX/references.csv" --groups palette.tsv \
    --out palette.json > palette.log 2>&1
 
+cat > factors.csv <<'EOF'
+label,scale_factor
+Short reads, 1e-12
+Paired 'lane' $1 (O'Brien),.0412
+Interleaved reads,1e12
+"Long reads, ONT",+1.25E-1
+Absent label,2
+EOF
+FACTOR_INPUT=(--input "$FIX/reads.csv" --references "$FIX/references.csv")
+fn "${FACTOR_INPUT[@]}" --rnaseq true --strandedness forward --scale_factors factors.csv \
+   --out factors-label.json > factors-label.log 2>&1
+printf '\xef\xbb\xbfreference\tlabel\tscale_factor\r\n' > factors.tsv
+printf '%s\t%s\t%s\r\n' \
+    ' refA ' 'Short reads' '1e-12' refA "Paired 'lane' \$1 (O'Brien)" 0.0412 refA 'Interleaved reads' 1e12 \
+    refA '"Long reads, ONT"' 0.125 refB '"Long reads, ONT"' 0.25 refC 'Short reads' 0.5 \
+    refC "Paired 'lane' \$1 (O'Brien)" 0.75 refC 'Interleaved reads' 1 \
+    refX 'Short reads' 5 refA 'Absent label' 7 refB 'Short reads' 9 >> factors.tsv
+fn "${FACTOR_INPUT[@]}" --scaled_coverage add --scale_factors factors.tsv \
+   --out factors-reference.json > factors-reference.log 2>&1
+
 qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_functions.py" "$RUN"
 
 # Run the scaler on an integer stream with a different mapped and primary-mapped count.
@@ -196,6 +216,45 @@ sheet ambiguous 'x,nanopore,single,n.fastq,\nx · y,nanopore,single,n.fastq,\n'
 printf 'overlay,group,label\nA,y · z,x\nA,z,x · y\n' > bad-groups.csv
 expect_fail groups_legend "bad-groups.csv row 2: ambiguous legend 'x · y · z' in overlay 'A'" -- \
     --input ambiguous/reads.csv "${SINGLE[@]}" --groups bad-groups.csv
+
+# ---- supplied scale factors ----
+FACTOR_ARGS=("${FACTOR_INPUT[@]}" --scaled_coverage add)
+expect_fail factors_blank "ERROR: --scale_factors must be a nonblank table path" -- "${FACTOR_ARGS[@]}" --scale_factors ' '
+printf 'scale_factors: [factors.csv]\n' > factors-path.yaml
+expect_fail factors_path "ERROR: --scale_factors must be a nonblank table path" -- "${FACTOR_ARGS[@]}" -params-file factors-path.yaml
+printf "scaled_coverage: 'off'\n" > factors-off.yaml
+expect_fail factors_off "ERROR: --scale_factors requires --scaled_coverage add or replace" -- \
+    "${FACTOR_INPUT[@]}" --rnaseq true --strandedness forward -params-file factors-off.yaml --scale_factors factors.csv
+expect_fail factors_missing "ERROR: samplesheet not found or not a file: absent.csv" -- "${FACTOR_ARGS[@]}" --scale_factors absent.csv
+: > bad-factors.csv
+expect_fail factors_empty "ERROR: bad-factors.csv is empty" -- "${FACTOR_ARGS[@]}" --scale_factors bad-factors.csv
+printf 'label,multiplier\nx,1\n' > bad-factors.csv
+expect_fail factors_header "ERROR: bad-factors.csv header must be exactly: label,scale_factor or reference,label,scale_factor" -- \
+    "${FACTOR_ARGS[@]}" --scale_factors bad-factors.csv
+printf 'label,scale_factor\nx,1,extra\n' > bad-factors.csv
+expect_fail factors_cells "ERROR: bad-factors.csv row 1 has 3 fields; expected 2" -- "${FACTOR_ARGS[@]}" --scale_factors bad-factors.csv
+printf 'label,scale_factor\n ,1\n' > bad-factors.csv
+expect_fail factors_label "ERROR: bad-factors.csv row 1: label must not be empty" -- "${FACTOR_ARGS[@]}" --scale_factors bad-factors.csv
+printf 'reference,label,scale_factor\n ,x,1\n' > bad-factors.csv
+expect_fail factors_reference "ERROR: bad-factors.csv row 1: reference must not be empty" -- "${FACTOR_ARGS[@]}" --scale_factors bad-factors.csv
+i=0
+for bad in '' NA inf NaN 0 -1 0x10 1d 1e400 1e-400 9e-13 2e12; do
+    printf 'label,scale_factor\nAbsent label,%s\n' "$bad" > bad-factors.csv
+    expect_fail "factors_number_$((i+=1))" "ERROR: bad-factors.csv row 1: scale_factor '$bad' must be a number from 1e-12 to 1e12" -- \
+        "${FACTOR_ARGS[@]}" --scale_factors bad-factors.csv
+done
+printf 'label,scale_factor\nAbsent label,1\nAbsent label,2\n' > bad-factors.csv
+expect_fail factors_duplicate "ERROR: bad-factors.csv row 2: duplicate scale_factor for read group 'Absent label'" -- \
+    "${FACTOR_ARGS[@]}" --scale_factors bad-factors.csv
+printf 'reference,label,scale_factor\nrefX,Short reads,1\n refX ,Short reads,2\n' > bad-factors.csv
+expect_fail factors_duplicate_pair "ERROR: bad-factors.csv row 2: duplicate scale_factor for read group 'Short reads' on reference 'refX'" -- \
+    "${FACTOR_ARGS[@]}" --scale_factors bad-factors.csv
+sed -e 's/^Short reads/ Short reads/' -e '/^Interleaved reads/d' factors.csv > bad-factors.csv
+expect_fail factors_unassigned "ERROR: bad-factors.csv: no scale_factor for read group(s) 'Short reads', 'Interleaved reads'" -- \
+    "${FACTOR_ARGS[@]}" --scale_factors bad-factors.csv
+sed '/^refB.*Long reads/d' factors.tsv > bad-factors.tsv
+expect_fail factors_unassigned_pair "ERROR: bad-factors.tsv: no scale_factor for read group(s) 'Long reads, ONT' on reference 'refB'" -- \
+    "${FACTOR_ARGS[@]}" --scale_factors bad-factors.tsv
 
 # ---- output directory guard ----
 mkdir -p foreign/jbrowse/other.jbrowse

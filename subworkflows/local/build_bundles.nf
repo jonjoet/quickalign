@@ -22,6 +22,7 @@ workflow BUILD_BUNDLES {
     bundles         // List<Map>: planRun().bundles, bmeta per reference
     track_order     // Map: track_id -> samplesheet order
     grouped_overlays // Map: reference id -> projected overlays in groups sheet order
+    scaleFactors     // Map: reference id -> factors by track ID, or null
     display         // Map: displayPolicy() [targets: List<Long>, ceiling: Long, seed: Long, skip_display_tracks: Boolean]
     illumina_aligner // String: 'minimap2' or 'bwa-mem2' (illuminaAligner())
 
@@ -56,7 +57,7 @@ workflow BUILD_BUNDLES {
                 prefix    : bmeta.prefix,
                 reference : [id: bmeta.id, display_name: bmeta.fasta_name, order: bmeta.order],
                 annotation: bmeta.has_gff ? [display_name: bmeta.gff_name] : null,
-                tracks    : orderedTracks(tmetas),
+                tracks    : orderedTracks(tmetas, scaleFactors == null ? null : scaleFactors[bmeta.id]),
                 grouped_overlays: grouped_overlays[bmeta.id],
                 run       : run,
             ]

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Scale integer bedGraph depths per million qualifying read records."""
+"""Scale integer bedGraph depths per million qualifying reads or by a supplied factor."""
 from __future__ import annotations
 
 import argparse
@@ -17,6 +17,7 @@ _PRIMARY_LINES = {
     "primary duplicates": re.compile(rf"{_COUNTS} primary duplicates"),
 }
 _DEPTH_ROW = re.compile(rb"([^\s]+\t([0-9]+)\t([0-9]+))\t(-?[0-9]+)\n")
+_DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 
 
 def qualifying_reads(text: str, track: str) -> int:
@@ -35,7 +36,13 @@ def qualifying_reads(text: str, track: str) -> int:
     return counts["primary mapped"]
 
 
-def scale(bedgraph: Path, output: Path, n: int, track: str) -> None:
+def check_scale_factor(value: object, track: str) -> float:
+    if type(value) not in (int, float) or not 1e-12 <= value <= 1e12:
+        raise ValidationError(f"{track}: scale_factor {value!r} must be a number from 1e-12 to 1e12")
+    return float(value)
+
+
+def scale(bedgraph: Path, output: Path, n: int | None, track: str, *, factor: float | None = None) -> None:
     try:
         with bedgraph.open("rb") as raw:
             header = raw.peek(16)
@@ -51,7 +58,10 @@ def scale(bedgraph: Path, output: Path, n: int, track: str) -> None:
                         if match is None or int(match[2]) >= int(match[3]):
                             raise ValueError
                         depth = int(match[4])
-                        score = repr(depth * 1_000_000 / n).encode() if n and depth else b"0"
+                        if factor is not None:
+                            score = repr(depth * factor).encode() if depth else b"0"
+                        else:
+                            score = repr(depth * 1_000_000 / n).encode() if n and depth else b"0"
                     except (ValueError, OverflowError) as exc:
                         raise ValidationError(f"{track}: invalid integer depth row {number} in {bedgraph}") from exc
                     dest.write(match[1] + b"\t" + score + b"\n")
@@ -66,10 +76,17 @@ def scale(bedgraph: Path, output: Path, n: int, track: str) -> None:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--track", required=True)
-    parser.add_argument("--flagstat", type=Path, required=True)
+    scaling = parser.add_mutually_exclusive_group(required=True)
+    scaling.add_argument("--flagstat", type=Path)
+    scaling.add_argument("--factor")
     parser.add_argument("--bedgraph", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
+    if args.factor is not None:
+        value = float(args.factor) if _DECIMAL.fullmatch(args.factor) else args.factor
+        factor = check_scale_factor(value, args.track)
+        scale(args.bedgraph, args.output, None, args.track, factor=factor)
+        return 0
     try:
         report = args.flagstat.read_text(encoding="utf-8")
     except (OSError, UnicodeError) as exc:

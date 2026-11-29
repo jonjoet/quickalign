@@ -31,7 +31,7 @@ workflow QUICKALIGN {
     def display = displayPolicy()
     def coverage = strandedCoveragePolicy()
     DISPLAY_TRACKS(ALIGN_READS.out.tracks, PREPARE_REFERENCES.out.windows, PREPARE_REFERENCES.out.fai,
-                   display, coverage, file("${projectDir}/bin/qa_strand_methods.json"))
+                   display, coverage, plan.scale_factors, file("${projectDir}/bin/qa_strand_methods.json"))
 
     BUILD_BUNDLES(
         PREPARE_REFERENCES.out.assets,
@@ -40,6 +40,7 @@ workflow QUICKALIGN {
         plan.bundles,
         plan.track_order,
         plan.grouped_overlays,
+        plan.scale_factors,
         display,
         illuminaAligner(),
         coverage

@@ -65,6 +65,47 @@ def test_empty_stream(tmp_path):
     assert gzip.decompress(output.read_bytes()) == b""
 
 
+@pytest.mark.parametrize("factor", ["0.0412", "1e-12", "1e12"])
+def test_supplied_factor(tmp_path, factor):
+    source, output = tmp_path / "input.gz", tmp_path / "scaled.gz"
+    source.write_bytes(gzip.compress(b"chr1\t0\t1\t-3\nchr1\t1\t2\t0\nchr1\t2\t3\t7\n"))
+    result = run_scaler(source, output, "--factor", factor)
+    assert result.returncode == 0, result.stderr
+    assert gzip.decompress(output.read_bytes()).decode() == (
+        f"chr1\t0\t1\t{-3 * float(factor)!r}\nchr1\t1\t2\t0\nchr1\t2\t3\t{7 * float(factor)!r}\n"
+    )
+
+
+@pytest.mark.parametrize("options,message", [
+    pytest.param((), "one of the arguments --flagstat --factor is required", id="neither"),
+    pytest.param(("--flagstat", "missing", "--factor", "1"),
+                 "argument --factor: not allowed with argument --flagstat", id="both"),
+])
+def test_scaling_option_group(tmp_path, options, message):
+    output = tmp_path / "scaled.gz"
+    result = run_scaler(tmp_path / "input.gz", output, *options)
+    assert result.returncode == 2, result.stderr
+    assert message in result.stderr
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("bad", ["", "NA", "inf", "NaN", "0", "-1", "0x10", "1d", "1e400", "1e-400",
+                                 "9e-13", "2e12", "1_000", "true"])
+def test_invalid_scaling_factor(tmp_path, bad):
+    output = tmp_path / "scaled.gz"
+    result = run_scaler(tmp_path / "input.gz", output, "--factor", bad)
+    assert result.returncode != 0
+    assert "must be a number from 1e-12 to 1e12" in result.stderr
+    assert not output.exists()
+
+
+def run_scaler(source, output, *options):
+    return subprocess.run([
+        sys.executable, str(Path(__file__).resolve().parents[2] / "bin/qa_scale_coverage.py"),
+        "--track", "ref.group", "--bedgraph", str(source), "--output", str(output), *options,
+    ], capture_output=True, text=True)
+
+
 @pytest.mark.parametrize("bad", [
     b"chr1\t1\t0\t0\n", b"chr1\t-1\t2\t1\n", b"chr1\t0\t2\t1.2\n",
     b"chr1\t0\t2\t1_0\n", b"chr1\t0\t2\n", b"\t0\t2\t0\n", b"truncated", b"", b"not gzip",
@@ -85,11 +126,7 @@ def test_invalid_input(tmp_path, bad):
         source.write_bytes(bad)
     report = tmp_path / "report.txt"
     report.write_text(flagstat())
-    result = subprocess.run([
-        sys.executable, str(Path(__file__).resolve().parents[2] / "bin/qa_scale_coverage.py"),
-        "--track", "ref.group", "--flagstat", str(report), "--bedgraph", str(source),
-        "--output", str(output),
-    ], capture_output=True, text=True)
+    result = run_scaler(source, output, "--flagstat", str(report))
     assert result.returncode == 1
     assert result.stderr.startswith("quickalign: ref.group:")
     assert result.stderr.count("\n") == 1
