@@ -27,7 +27,7 @@ TRACKS = [
 ]
 FLAGSTAT = ("4 + 0 in total (QC-passed reads + QC-failed reads)\n0 + 0 primary duplicates\n"
             "2 + 0 primary mapped (66.67% : N/A)\n3 + 0 mapped (75.00% : N/A)\n")
-RUN = {"engine": "nextflow", "pipeline_version": "0.5.0", "nextflow_version": "26.04.6",
+RUN = {"engine": "nextflow", "pipeline_version": "0.5.1", "nextflow_version": "26.04.6",
        "sort_memory_per_worker": "256M", "illumina_aligner": "minimap2", "display_targets": [1000, 5000],
        "display_ceiling": 2_500_000, "display_seed": 42, "skip_display_tracks": False,
        "strandedness": "none", "stranded_coverage": "off", "scaled_coverage": "off"}

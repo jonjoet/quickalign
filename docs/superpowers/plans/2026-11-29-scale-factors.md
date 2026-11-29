@@ -37,7 +37,7 @@ Generic complete multiplier: chosen. Its direction cannot be checked, so the REA
 **Non-goals.** Computing TMM or any factor, count matrices, per-contig or per-strand factors, a factor recorded for
 raw coverage.
 
-**Version 0.6.0. Manifest schema stays 5:** the change is additive, and bundles made without a table keep their
+**Version 0.5.1. Manifest schema stays 5:** the change is additive, and bundles made without a table keep their
 records.
 
 ## Eager errors (all from `parseScaleFactors`, new, called by `planRun()`)
@@ -131,7 +131,7 @@ and `factor-reference`, compare every interval of every scaled BigWig with binar
 all signs and both references, and check the manifest factor, unit and titles.
 
 ### 5. Docs and version
-- `manifest.version` `0.6.0`, and the pinned `0.5.0` in `tests/unit/test_build_bundle.py`,
+- `manifest.version` `0.5.1`, and the pinned `0.5.0` in `tests/unit/test_build_bundle.py`,
   `tests/integration/check_bundles.py` and `tests/README.md`.
 - `README.md`: a "Supplied scale factors" section, the parameter row, launch-relative path list, scaled titles,
   manifest fields, resume behaviour and the version sentence. State: depth is multiplied; it replaces `10^6 / N`;

@@ -83,8 +83,10 @@ built with `--skip_display_tracks` (no display files, the default-view rule, the
 bundle inputs, and validator tamper detection, including a `run` record that contradicts the presets or the
 display policy and duplicate JSON fields (`test_build_bundle.py`). Bundle tests also cover 256- and
 416-group cohorts, the 16 MiB manifest bound, numeric factor spellings, flagstat rederivation,
-and the raw and scaled precision statements in the manifest and generated README. Scaler tests
-cover the terminal BGZF marker, newline-terminated depth rows and plain gzip signed inputs
+and the raw and scaled precision statements in the manifest and generated README. Supplied-factor tests cover
+the form matrix, grouped titles, invalid and mixed records, and flagstat reports with primary duplicates.
+Scaler tests cover the terminal BGZF marker, newline-terminated depth rows, plain gzip signed inputs and
+supplied factor bounds and arithmetic
 (`test_scale_coverage.py`). Other checks cover ZIP and mapping summary
 (`test_zip_and_summary.py`), versions merging (`test_versions.py`), the committed fixture (`test_fixtures.py`), and
 that the utility image is Python 3.12.12 with no bioinformatics tools (`test_image.py`).
@@ -117,6 +119,8 @@ process or container runs, apart from the check script in the utility image.
   suffix, and an output directory holding a foreign bundle. The 14 groups cases cover a blank path, a
   missing file, wrong header, excess fields, zero data rows, each field empty or containing solely a
   no-break space, an unknown label, a repeated overlay/label, and an ambiguous composed legend.
+- Supplied-factor cases cover both table headers, factors shared across references, a BOM/CRLF TSV, quoted
+  labels, unused rows, preset defaults and overrides, and eager errors for malformed or incomplete tables.
 
 **Artifacts:** `<stamp>-functions-<pid>/` with `RUN.txt`, one `<case>.json` and `<case>.log` per case, and
 `RESULTS.txt`. The palette inputs are `palette-reads.csv` and `palette.tsv`, with the projections in `palette.json`.
@@ -181,7 +185,7 @@ The capstone. In one run directory it runs:
 **Proves:**
 
 - `check_bundles.py`: the published bundle and ZIP names; each bundle passes the schema-5 validator; both version
-  fields are `0.5.0`; track lists
+  fields are `0.5.1`; track lists
   (annotation, overlay, then each read group's full, built display and coverage tracks) and default views; which
   levels are built; every read group's aligner preset (`minimap2 sr -B4` or `minimap2 map-ont`); BigWig files;
   executable resolver, no symlinks, no host paths in BAM headers; each bundle's
@@ -217,7 +221,7 @@ and `RESULTS.txt`. The re-runs' traces are `rerun/pipeline_info/execution_trace_
 
 Runs `main.nf -profile docker` on invalid inputs. **Proves** 58 cases:
 
-- 52 must fail with their specific console message: missing `--input`; `--references` with `--fasta`; `--gff`
+- 54 must fail with their specific console message: missing `--input`; `--references` with `--fasta`; `--gff`
   alone; bad `--sample_name`, `--sort_memory` and `--max_cpus`; `--zip yes`; `--publish_dir_mode symlink`; a
   non-integer, repeated, too-high or empty `--display_targets`; `--display_ceiling 0`; `--display_seed x`;
   `--illumina_aligner bwa`; `--skip_display_tracks yes` and a non-boolean YAML value for it; an empty
@@ -230,6 +234,7 @@ Runs `main.nf -profile docker` on invalid inputs. **Proves** 58 cases:
   preset rejects invalid text, null, an empty string, a number, a list, a mapping, missing direction
   in a Nanopore-only run, and `none` with signed coverage. The two groups cases check an unknown label
   and a no-break-space group name, each with zero task rows in the trace.
+  Two supplied-factor cases check scaling off and an invalid number, also with zero task rows.
 - 6 edge positives must succeed: a Nanopore-only run builds no BWA index even with `--illumina_aligner bwa-mem2`
   (`ontonly`); an Illumina run with the default aligner runs `MINIMAP2_ALIGN` and no BWA-MEM2 task
   (`default_aligner`); a contig named
@@ -360,8 +365,14 @@ checks republished bundle and ZIP contents.
 Bundle unit tests cover all nine form combinations, the 8- and 9-member height boundary, manifest validation,
 and sampled and skipped bundle READMEs with and without groups.
 
+The supplied-factor chain runs six states in `factors-launch/`. It adds a label table, respells equal
+numbers, edits one label's factor, switches to a reference-specific table with one changed assignment, and
+removes the table. The checker pins task hashes and cache statuses across those transitions and compares
+each scaled BigWig interval to raw integer depth times the supplied factor rounded to binary32.
+
 **Artifacts.** The `stranded-coverage` run contains `RUN.txt`, published directories and ZIPs, their traces,
-`readback/`, `coverage-precision/`, `precision.log`, `bundle.log`, `rerun.log`, `rerun-grouped.log` and `oracle.log`.
+`readback/`, `coverage-precision/`, `precision.log`, `bundle.log`, `rerun.log`, `rerun-grouped.log`,
+`rerun-factors.log` and `oracle.log`.
 `browser/stranded.json` records both raw signed displays' domains, source names and loaded values.
 `browser-scaled/scaled.json` records the scaled titles and plateau scores for the signed track, mixed
 overlay and individual quantitative track. The corresponding PNGs show the same locus.

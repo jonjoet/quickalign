@@ -29,6 +29,7 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
   modes, per-reference denominators, product routing and the acceptance gates. Preserve the plan.
 - `docs/superpowers/plans/2026-11-29-rnaseq-phase3-groups-and-preset.md` and its binding header amendments define
   groups-sheet projection, the RNA-seq preset, grouped legends and the 0.5.0 acceptance gates. Preserve the plan.
+- `docs/superpowers/plans/2026-11-29-scale-factors.md` defines supplied scale factors and the 0.5.1 acceptance gates.
 
 ## Conventions (nf-core shape, as in cc_gcev)
 - One process per `modules/local/<tool>/main.nf` (UPPER_SNAKE_CASE). `subworkflows/local/{prepare_references,
@@ -96,11 +97,11 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
   a method ID and the tool versions. Keep masks, the interval merge and the split-BAM oracle behind this seam.
   Only the signed merge receives library direction. The seam selects its writer IDs eagerly. The merge
   stages the descriptor and its Python sources as inputs so recipe and code edits invalidate cached results.
-- `SCALE_COVERAGE` streams one selected integer bedGraph at a time, uses the shared flagstat denominator
-  parser and stages its scripts for cache invalidation. BedGraph and flagstat inputs stage under `input/`
-  so a group named `plus` or `minus` can write its output in the work root without overwriting the merge.
-  `JBROWSE_BUNDLE` writes the scaling record from the same report. The validator rederives it from the
-  inventoried flagstat.
+- `SCALE_COVERAGE` streams one selected integer bedGraph at a time and stages its scripts for cache invalidation.
+  It uses a supplied factor when present and the shared flagstat denominator parser otherwise. BedGraph and
+  flagstat inputs stage under `input/` so a group named `plus` or `minus` can write its output in the work root.
+  `JBROWSE_BUNDLE` records supplied factors with `source: "supplied"`. The validator rederives denominator-based
+  records from the inventoried flagstat.
 - Coverage conversion uses one `UCSC_BEDGRAPHTOBIGWIG` process keyed by track and product directory.
   The all-samples fallback opens the first available form in order, raw unstranded, raw signed, scaled
   unstranded, scaled signed. Each Nanopore line in a signed overlay uses that overlay's unit.
@@ -133,9 +134,8 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
 
 ## Samplesheet errors
 - Raised only from the eager functions in `subworkflows/local/utils_quickalign/main.nf` (`validateParams`,
-  `parseReferences`, `parseReadGroups`, `parseGroupedOverlays`, `planRun`, `checkOutdir`), which run before any channel exists — never
-  from inside a channel-operator closure, where `error()` can be swallowed. Collection closures inside those
-  functions are fine.
+  `parseReferences`, `parseReadGroups`, `parseGroupedOverlays`, `parseScaleFactors`, `planRun`, `checkOutdir`).
+  These run before any channel exists. Collection closures inside those functions are fine.
 - Content errors (FASTA, GFF, FASTQ) come from the `bin/` scripts inside `PREPARE_REFERENCE` and `CHECK_READS`.
 
 ## Cache-stable meta maps
@@ -146,8 +146,8 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
   `--skip_display_tracks` only route (`illuminaAligner()`, `displayPolicy()`) and reach the bundle through
   `inputs.run`. Coverage policy also stays out of the process meta maps. The coverage modes route products
   and the library direction goes to the signed merge. Scaler and converter take `val(product)` beside meta.
-  The bundle inputs add `strand_method` after grouping. `tests/stranded_coverage.sh` verifies the option
-  transitions under `-resume`.
+  The scaler takes a factor as a separate value, and each bundle receives only its assigned factors alongside
+  the tracks' `strand_method` values. `tests/stranded_coverage.sh` verifies those transitions under `-resume`.
 - Assignment-wide data (track counts, samplesheet order, bundle prefix, a read group's other references, the BWA
   decision) lives in `planRun()`'s `assignments` / `bundles` / `track_order`. Only routing and the bundle stage
   (`JBROWSE_CONFIG` onward, meta = bmeta) read it.
