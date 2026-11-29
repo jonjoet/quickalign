@@ -159,8 +159,8 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
 
 ## Boolean params
 - Command-line values are strings in Nextflow 26.04: `--zip` arrives as `'true'`, and `--zip false` as the
-  string `'false'`, which Groovy treats as true. Compare the flag's text to `'true'` to handle both CLI and
-  YAML values. `validateParams()` accepts only `true`/`false`.
+  string `'false'`, which Groovy treats as true. Test flags with `params.<name>.toString() == 'true'`, never
+  with Groovy truth or `instanceof Boolean`. `validateParams()` accepts only `true`/`false`.
 - `strandedCoveragePolicy()` is the sole reader of `rnaseq` and the three coverage enums. Null enums resolve to
   the ordinary or preset defaults. An explicit string enum wins. With the preset on, the library direction is
   required. The resolved fields alone reach routing and `run`, so equivalent settings share cache hashes.

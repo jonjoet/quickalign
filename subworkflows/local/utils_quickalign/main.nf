@@ -94,11 +94,11 @@ def coverageEnum(value, String name, List allowed) {
 }
 
 def strandedCoveragePolicy() {
-    def preset = params.rnaseq
-    if (!(preset instanceof Boolean || preset instanceof CharSequence) || !(preset.toString() in ['true', 'false'])) {
+    def preset = params.rnaseq.toString()
+    if (!(preset in ['true', 'false'])) {
         error("ERROR: --rnaseq must be true or false")
     }
-    def rnaseq = preset.toString() == 'true'
+    def rnaseq = preset == 'true'
     if (rnaseq && params.strandedness == null) {
         error("ERROR: --rnaseq requires explicit --strandedness none, forward or reverse")
     }

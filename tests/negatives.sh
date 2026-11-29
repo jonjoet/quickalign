@@ -50,9 +50,11 @@ expect_fail scale_invalid "--scaled_coverage must be off, add, replace" "${COVER
 expect_fail direction_bare "--strandedness must be none, forward, reverse" "${COVERAGE_INPUT[@]}" --strandedness
 expect_fail direction_invalid "--strandedness must be none, forward, reverse" "${COVERAGE_INPUT[@]}" --strandedness sense
 expect_fail preset_invalid "--rnaseq must be true or false" "${COVERAGE_INPUT[@]}" --rnaseq yes
-for value in null "''"; do
-    printf 'rnaseq: %s\n' "$value" > "$RUN/bad-preset.yaml"
-    expect_fail "preset_yaml_$value" "--rnaseq must be true or false" "${COVERAGE_INPUT[@]}" -params-file "$RUN/bad-preset.yaml"
+for item in 'null:null' "empty:''" 'number:1' 'list:[true]' 'map:{enabled: true}' 'text:maybe'; do
+    kind=${item%%:*}
+    printf 'rnaseq: %s\n' "${item#*:}" > "$RUN/bad-preset-$kind.yaml"
+    expect_fail "preset_yaml_$kind" "--rnaseq must be true or false" "${COVERAGE_INPUT[@]}" \
+        -params-file "$RUN/bad-preset-$kind.yaml"
 done
 sheet ontonly "Long reads,nanopore,single,$FIX/nanopore.fastq,\n"
 expect_fail preset_missing "--rnaseq requires explicit --strandedness" --input "$RUN/in/ontonly/reads.csv" "${REF[@]}" --rnaseq
