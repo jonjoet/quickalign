@@ -79,7 +79,7 @@ workflow DISPLAY_TRACKS {
                 [meta, product == '' ? 'scaled' : 'scaled/' + product, bedgraph, flagstat, fai]
             }
         }
-        SCALE_COVERAGE(ch_scale.map { meta, product, bedgraph, flagstat, _fai -> [meta, product, bedgraph, flagstat] },
+        SCALE_COVERAGE(ch_scale.map { meta, product, bedgraph, flagstat, _fai -> [meta, product, bedgraph, flagstat, ''] },
                        [binDir.resolve('qa_scale_coverage.py'), binDir.resolve('qa_common.py')])
         ch_convert = ch_convert.mix(SCALE_COVERAGE.out.bedgraph
             .join(ch_scale.map { meta, product, _bedgraph, _flagstat, fai -> [meta, product, fai] },
