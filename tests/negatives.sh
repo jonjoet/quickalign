@@ -84,11 +84,16 @@ done
 printf 'overlay,group,label\nA,group,absent\n' > "$RUN/bad-groups.csv"
 expect_fail groups_main "bad-groups.csv row 1: unknown read-group label 'absent'" "${COVERAGE_INPUT[@]}" \
     --groups "$RUN/bad-groups.csv" --trace_report_suffix groups_main
-trace="$RUN/groups_main-out/pipeline_info/execution_trace_groups_main.txt"
-if [[ ! -f "$trace" || $(wc -l < "$trace") != 1 ]] || grep -Eq 'Submitted process|Cached process|executor >' "$RUN/groups_main.log"; then
-    echo "FAIL groups_main: tasks started before groups validation" >&2
-    exit 1
-fi
+printf 'overlay,group,label\nA,\xc2\xa0,Short reads\n' > "$RUN/groups-nbsp.csv"
+expect_fail groups_main_nbsp "groups-nbsp.csv row 1: group must not be empty" "${COVERAGE_INPUT[@]}" \
+    --groups "$RUN/groups-nbsp.csv" --trace_report_suffix groups_main_nbsp
+for name in groups_main groups_main_nbsp; do
+    trace="$RUN/$name-out/pipeline_info/execution_trace_$name.txt"
+    if [[ ! -f "$trace" || $(wc -l < "$trace") != 1 ]] || grep -Eq 'Submitted process|Cached process|executor >' "$RUN/$name.log"; then
+        echo "FAIL $name: tasks started before groups validation" >&2
+        exit 1
+    fi
+done
 
 # ---- content validation inside tasks ----
 mkdir -p "$RUN/in/seqid" && printf 'chrX\tt\tgene\t1\t10\t.\t+\t.\tID=x\n' > "$RUN/in/seqid/bad.gff3"

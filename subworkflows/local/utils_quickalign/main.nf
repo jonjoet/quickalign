@@ -349,12 +349,16 @@ def parseGroupedOverlays(List readGroups, List referenceIds) {
     // Colours depend on run-wide first appearances, before any reference filters out members.
     parsed[1].eachWithIndex { row, index ->
         def where = "${parsed[0].name} row ${index + 1}"
-        def empty = ['overlay', 'group', 'label'].find { field -> !row[field].trim() }
+        // Python str.strip() also treats U+001C through U+001F as whitespace.
+        def stripped = row.collectEntries { field, value ->
+            [field, value.replaceAll(/\A[\p{IsWhite_Space}\x{1C}-\x{1F}]+|[\p{IsWhite_Space}\x{1C}-\x{1F}]+\z/, '')]
+        }
+        def empty = ['overlay', 'group', 'label'].find { field -> !stripped[field] }
         if (empty != null) {
             error("ERROR: ${where}: ${empty} must not be empty")
         }
-        def overlay = row.overlay.trim()
-        def group = row.group.trim()
+        def overlay = stripped.overlay
+        def group = stripped.group
         def label = row.label
         def meta = byLabel[label]
         if (meta == null) {

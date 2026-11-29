@@ -69,7 +69,7 @@ import csv
 import sys
 from pathlib import Path
 
-members = [(row, column, " Member, 1 1 " if (row, column) == (0, 0) else f"Member {row + 1} {column + 1}")
+members = [(row, column, " \u00a0Member, 1 1\u202f " if (row, column) == (0, 0) else f"Member {row + 1} {column + 1}")
            for column in range(5) for row in range(9) if (row, column) != (0, 4)]
 read = Path(sys.argv[1]) / "nanopore.fastq"
 with open("palette-reads.csv", "w", newline="") as stream:
@@ -83,7 +83,7 @@ with open("palette.tsv", "w", encoding="utf-8-sig", newline="") as stream:
     writer = csv.writer(stream, delimiter="\t", quoting=csv.QUOTE_ALL)
     writer.writerow(("overlay", "group", "label"))
     for row, column, label in members:
-        writer.writerow((" Zulu, all ", f" Group  {row + 1} ", label))
+        writer.writerow((" \u00a0Zulu, all\u202f ", f"\u2003 Group  {row + 1} \u00a0", label))
         if (row, column) == (1, 0):
             writer.writerow(("", "", ""))
             writer.writerow(("Alpha", "Group  2", label))
@@ -172,6 +172,14 @@ for test in 'overlay:,B,Short reads' 'group:A,,Short reads' 'label:A,B'; do
     printf 'overlay,group,label\n,,\n%s\n' "${test#*:}" > bad-groups.csv
     expect_fail "groups_empty_$field" "bad-groups.csv row 1: $field must not be empty" -- \
         "${GROUP_INPUT[@]}" --groups bad-groups.csv
+done
+nbsp=$'\xc2\xa0'
+for test in "overlay:$nbsp,B,Short reads" "group:A,$nbsp,Short reads" "label:A,B,$nbsp"; do
+    field=${test%%:*}
+    groups_file="groups-nbsp-$field.csv"
+    printf 'overlay,group,label\n%s\n' "${test#*:}" > "$groups_file"
+    expect_fail "groups_nbsp_$field" "$groups_file row 1: $field must not be empty" -- \
+        "${GROUP_INPUT[@]}" --groups "$groups_file"
 done
 printf 'overlay,group,label\nA,B, Short reads\n' > bad-groups.csv
 expect_fail groups_label "bad-groups.csv row 1: unknown read-group label ' Short reads'" -- \

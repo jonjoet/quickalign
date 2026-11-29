@@ -31,7 +31,7 @@ def load(run, name):
 def check_grouped_overlays(plan):
     assert all(set(group) == GROUP_KEYS for group in plan["groups"])
     assert all(set(ref) == REFERENCE_KEYS for ref in plan["references"])
-    assert plan["groups"][0]["label"] == " Member, 1 1 "
+    assert plan["groups"][0]["label"] == " \u00a0Member, 1 1\u202f "
     projection = plan["grouped_overlays"]
     assert list(projection) == ["refA", "refB", "refC"]
     members = [
