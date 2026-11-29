@@ -82,8 +82,10 @@ done
 
 # Group validation goes through main.nf before any process can launch.
 printf 'overlay,group,label\nA,group,absent\n' > "$RUN/bad-groups.csv"
-expect_fail groups_main "bad-groups.csv row 1: unknown read-group label 'absent'" "${COVERAGE_INPUT[@]}" --groups "$RUN/bad-groups.csv"
-if grep -Eq 'Submitted process|Cached process|executor >' "$RUN/groups_main.log" || [[ -e "$RUN/groups_main-out" ]]; then
+expect_fail groups_main "bad-groups.csv row 1: unknown read-group label 'absent'" "${COVERAGE_INPUT[@]}" \
+    --groups "$RUN/bad-groups.csv" --trace_report_suffix groups_main
+trace="$RUN/groups_main-out/pipeline_info/execution_trace_groups_main.txt"
+if [[ ! -f "$trace" || $(wc -l < "$trace") != 1 ]] || grep -Eq 'Submitted process|Cached process|executor >' "$RUN/groups_main.log"; then
     echo "FAIL groups_main: tasks started before groups validation" >&2
     exit 1
 fi

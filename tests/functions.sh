@@ -64,7 +64,7 @@ mkdir -p crlf && cp "$FIX/nanopore.fastq" "crlf/r[1].fastq"
 printf '\xef\xbb\xbflabel,technology,layout,read1,read2\r\nShort reads,illumina,single,r[1].fastq,\r\nLong reads,nanopore,single,r[1].fastq,\r\n\r\n' > crlf/reads.csv
 fn --input crlf/reads.csv "${SINGLE[@]}" --out crlf.json > crlf.log 2>&1
 
-qa_in_utils "$REPO" "$RUN" python3 - "$FIX" <<'PY'
+cat > make_palette.py <<'PY'
 import csv
 import sys
 from pathlib import Path
@@ -89,6 +89,7 @@ with open("palette.tsv", "w", encoding="utf-8-sig", newline="") as stream:
             writer.writerow(("Alpha", "Group  2", label))
     writer.writerow(("Narrow", "Group  1", "Member 1 3"))
 PY
+qa_in_utils "$REPO" "$RUN" python3 make_palette.py "$FIX"
 fn --input palette-reads.csv --references "$FIX/references.csv" --groups palette.tsv \
    --out palette.json > palette.log 2>&1
 
