@@ -26,6 +26,7 @@ workflow DISPLAY_TRACKS {
     policy      // Map: displayPolicy(). targets keep the user's order; skip_display_tracks only routes here
 
     coverage    // Validated coverage policy, used only to route products and select the library
+    scaleFactors // Map: reference id -> factors by track ID, or null
     strandDescriptor
 
     main:
@@ -75,14 +76,15 @@ workflow DISPLAY_TRACKS {
     if (scaling) {
         def binDir = file(strandDescriptor).parent
         ch_scale = ch_selected.flatMap { meta, fai, flagstat, streams ->
+            def factor = scaleFactors == null ? '' : scaleFactors[meta.reference][meta.track_id]
             streams.collect { product, bedgraph ->
-                [meta, product == '' ? 'scaled' : 'scaled/' + product, bedgraph, flagstat, fai]
+                [meta, product == '' ? 'scaled' : 'scaled/' + product, bedgraph, factor == '' ? flagstat : [], factor, fai]
             }
         }
-        SCALE_COVERAGE(ch_scale.map { meta, product, bedgraph, flagstat, _fai -> [meta, product, bedgraph, flagstat, ''] },
+        SCALE_COVERAGE(ch_scale.map { meta, product, bedgraph, flagstat, factor, _fai -> [meta, product, bedgraph, flagstat, factor] },
                        [binDir.resolve('qa_scale_coverage.py'), binDir.resolve('qa_common.py')])
         ch_convert = ch_convert.mix(SCALE_COVERAGE.out.bedgraph
-            .join(ch_scale.map { meta, product, _bedgraph, _flagstat, fai -> [meta, product, fai] },
+            .join(ch_scale.map { meta, product, _bedgraph, _flagstat, _factor, fai -> [meta, product, fai] },
                   by: [0,1], failOnMismatch: true, failOnDuplicate: true))
         ch_scale_versions = SCALE_COVERAGE.out.versions
     }

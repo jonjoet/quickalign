@@ -89,10 +89,15 @@ expect_fail groups_main "bad-groups.csv row 1: unknown read-group label 'absent'
 printf 'overlay,group,label\nA,\xc2\xa0,Short reads\n' > "$RUN/groups-nbsp.csv"
 expect_fail groups_main_nbsp "groups-nbsp.csv row 1: group must not be empty" "${COVERAGE_INPUT[@]}" \
     --groups "$RUN/groups-nbsp.csv" --trace_report_suffix groups_main_nbsp
-for name in groups_main groups_main_nbsp; do
+printf 'label,scale_factor\nShort reads,NaN\n' > "$RUN/bad-factors.csv"
+expect_fail factors_main_off "ERROR: --scale_factors requires --scaled_coverage add or replace" "${COVERAGE_INPUT[@]}" \
+    --scale_factors "$RUN/bad-factors.csv" --trace_report_suffix factors_main_off
+expect_fail factors_main_bad "ERROR: bad-factors.csv row 1: scale_factor 'NaN' must be a number from 1e-12 to 1e12" \
+    "${COVERAGE_INPUT[@]}" --scaled_coverage add --scale_factors "$RUN/bad-factors.csv" --trace_report_suffix factors_main_bad
+for name in groups_main groups_main_nbsp factors_main_off factors_main_bad; do
     trace="$RUN/$name-out/pipeline_info/execution_trace_$name.txt"
     if [[ ! -f "$trace" || $(wc -l < "$trace") != 1 ]] || grep -Eq 'Submitted process|Cached process|executor >' "$RUN/$name.log"; then
-        echo "FAIL $name: tasks started before groups validation" >&2
+        echo "FAIL $name: tasks started before samplesheet validation" >&2
         exit 1
     fi
 done

@@ -394,6 +394,61 @@ def parseGroupedOverlays(List readGroups, List referenceIds) {
     }
 }
 
+def parseScaleFactors(List readGroups, List referenceIds) {
+    if (params.scale_factors == null) {
+        return null
+    }
+    if (!(params.scale_factors instanceof CharSequence) || !params.scale_factors.toString().trim()) {
+        error("ERROR: --scale_factors must be a nonblank table path")
+    }
+    if (strandedCoveragePolicy().scaled_coverage == 'off') {
+        error("ERROR: --scale_factors requires --scaled_coverage add or replace")
+    }
+    def parsed = readSheet(params.scale_factors.toString(), [['label', 'scale_factor'], ['reference', 'label', 'scale_factor']])
+    def byReference = 'reference' in parsed[2]
+    def factors = [:]
+    parsed[1].eachWithIndex { row, index ->
+        def where = "${parsed[0].name} row ${index + 1}"
+        def label = row.label
+        def reference = byReference ? row.reference.trim() : ''
+        if (!label.replaceAll(/\A[\p{IsWhite_Space}\x{1C}-\x{1F}]+\z/, '')) {
+            error("ERROR: ${where}: label must not be empty")
+        }
+        if (byReference && !reference) {
+            error("ERROR: ${where}: reference must not be empty")
+        }
+        def value = row.scale_factor.trim()
+        def factor = value ==~ /[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?/ ? Double.parseDouble(value) : 0.0
+        if (factor < 1e-12 || factor > 1e12) {
+            error("ERROR: ${where}: scale_factor '${value}' must be a number from 1e-12 to 1e12")
+        }
+        def key = [reference, label]
+        if (factors.containsKey(key)) {
+            def suffix = byReference ? " on reference '${reference}'" : ''
+            error("ERROR: ${where}: duplicate scale_factor for read group '${label}'${suffix}")
+        }
+        factors[key] = factor
+    }
+    def assigned = referenceIds.collectEntries { id -> [id, [:]] }
+    def missing = [] as Set
+    readGroups.each { group ->
+        def meta = group[0]
+        meta.references.each { id ->
+            def factor = factors[[byReference ? id : '', meta.label]]
+            if (factor == null) {
+                def suffix = byReference ? " on reference '${id}'" : ''
+                missing << "'${meta.label}'${suffix}".toString()
+            } else {
+                assigned[id][meta.track_id] = factor
+            }
+        }
+    }
+    if (missing) {
+        error("ERROR: ${parsed[0].name}: no scale_factor for read group(s) ${missing.join(', ')}")
+    }
+    return assigned
+}
+
 /*
  * Nextflow hashes every val() input, so a meta map handed to a process must hold only what
  * determines that task's result. Anything that depends on the assignment as a whole (track
@@ -410,12 +465,14 @@ def parseGroupedOverlays(List readGroups, List referenceIds) {
  * needs_bwa: the reference receives Illumina reads and --illumina_aligner is bwa-mem2.
  *   track_order [track_id: samplesheet order]                                           bundle stage
  *   grouped_overlays [reference id: projected overlays in sheet order]                 bundle stage
+ *   scale_factors [reference id: [track_id: Double]] or null                          scaler and bundle stage
  */
 def planRun() {
     def references = parseReferences()
     def referenceIds = references.collect { ref -> ref[0].id }
     def parsed = parseReadGroups(params.input.toString(), referenceIds)
     def groupedOverlays = parseGroupedOverlays(parsed, referenceIds)
+    def scaleFactors = parseScaleFactors(parsed, referenceIds)
     def groups = parsed.collect { group ->
         [group[0].subMap(['id', 'track_id', 'label', 'technology', 'layout', 'read_names']), group[1]]
     }
@@ -429,13 +486,14 @@ def planRun() {
     }
     def trackOrder = parsed.collectEntries { group -> [group[0].track_id, group[0].order] }
     return [references: references, groups: groups, assignments: assignments, bundles: bundles, track_order: trackOrder,
-            grouped_overlays: groupedOverlays]
+            grouped_overlays: groupedOverlays, scale_factors: scaleFactors]
 }
 
-def orderedTracks(List metas) {
+def orderedTracks(List metas, factors) {
     return metas.sort(false) { meta -> meta.order }.collect { meta ->
         [track_id: meta.track_id, label: meta.label, technology: meta.technology,
-         layout: meta.layout, read_names: meta.read_names, order: meta.order, strand_method: meta.strand_method]
+         layout: meta.layout, read_names: meta.read_names, order: meta.order, strand_method: meta.strand_method,
+         scale_factor: factors == null ? null : factors[meta.track_id]]
     }
 }
 

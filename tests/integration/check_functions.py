@@ -69,6 +69,19 @@ def main(run_dir):
     assert parity["track_ids"] == track_ids(labels), (parity["track_ids"], track_ids(labels))
 
     multi = load(run, "multi")
+    assert multi["scale_factors"] is None
+    labels_factors = dict(zip(IDS, (1e-12, 0.0412, 1e12, 0.125), strict=True))
+    for name, policy, factors in (
+        ("factors-label", {"strandedness": "forward", "stranded_coverage": "replace", "scaled_coverage": "replace"},
+         {"refA": labels_factors, "refB": {IDS[3]: 0.125}, "refC": {tid: labels_factors[tid] for tid in IDS[:3]}}),
+        ("factors-reference", {"strandedness": "none", "stranded_coverage": "off", "scaled_coverage": "add"},
+         {"refA": labels_factors, "refB": {IDS[3]: 0.25}, "refC": dict(zip(IDS[:3], (0.5, 0.75, 1), strict=True))}),
+    ):
+        plan = load(run, name)
+        assert plan["coverage"] == policy
+        assert plan["scale_factors"] == factors
+        for key in ("groups", "references", "assignments", "track_order"):
+            assert plan[key] == multi[key]
     assert multi["grouped_overlays"] == {"refA": [], "refB": [], "refC": []}
     check_grouped_overlays(load(run, "palette"))
     assert multi["coverage"] == {"strandedness": "none", "stranded_coverage": "off", "scaled_coverage": "off"}
