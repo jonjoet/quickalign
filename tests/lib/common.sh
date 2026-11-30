@@ -49,6 +49,16 @@ qa_check_source() {
         || { echo "quickalign tests: the checkout changed during this run (see $run/source-after.log)" >&2; return 1; }
 }
 
+# qa_drop_large RUN -> after every check passed, delete RUN's files over 5 MiB (synthetic reads and what was made
+# from them) and list them in dropped-large-files.tsv. QA_KEEP_LARGE=1 keeps them. Only for the extreme and
+# benchmark runs, which can recreate them.
+qa_drop_large() {
+    [[ "${QA_KEEP_LARGE:-}" != 1 ]] || return 0
+    printf 'note:    files over 5 MiB deleted after the run passed (dropped-large-files.tsv)\n' >> "$1/RUN.txt"
+    find "$1" -xdev -type f -size +5M ! -name geometry.tsv.gz ! -name source.tar \
+        -fprintf "$1/dropped-large-files.tsv" '%s\t%P\n' -delete
+}
+
 # qa_in_image IMAGE REPO RUN CMD... -> run CMD in IMAGE as the caller, with REPO
 # (read-only) and RUN mounted at their host paths so absolute paths line up.
 qa_in_image() {

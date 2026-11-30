@@ -31,4 +31,5 @@ qa_in_utils "$REPO" "$RUN" python3 "$REPO/tests/integration/check_extreme.py" "$
 qa_in_browser "$BUNDLE" "$RUN/browser" --densest --expect-full-failure | tee browser.log
 qa_check_source "$RUN"
 printf 'PASS %s\n' "$(date -Iseconds)" > "$RUN/RESULTS.txt"
+qa_drop_large "$RUN"
 echo "Artifacts: $RUN"
