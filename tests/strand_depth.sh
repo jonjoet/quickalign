@@ -23,6 +23,7 @@ case "${1:-}" in
             cp merge.log RESULTS.txt
         fi
         qa_check_source "$RUN"
+        qa_drop_large "$RUN"
         echo "Artifacts: $RUN"
         exit 0
         ;;

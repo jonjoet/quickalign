@@ -30,8 +30,11 @@ purpose: <what the run is>
 ```
 
 On success a script writes `RESULTS.txt` (`PASS <time>`), except `tests/unit/run_unit.sh`, whose result is
-pytest's summary line in `pytest.log`. Each script prints `Artifacts: <run directory>`. Outputs are never deleted
-by the scripts.
+pytest's summary line in `pytest.log`. Each script prints `Artifacts: <run directory>`. Outputs are not deleted
+by the scripts, with one exception: when every check has passed, `tests/extreme.sh` and
+`tests/strand_depth.sh --benchmark[-full]` delete their own files over 5 MiB, except `geometry.tsv.gz` and
+`source.tar`. `dropped-large-files.tsv` lists them, and `RUN.txt` has a note. A failed run keeps everything. Set
+`QA_KEEP_LARGE=1` to keep the files, for example to open the extreme bundle in JBrowse.
 
 **A handoff must cite the exact `Artifacts:` path each script prints**, and only a directory whose `RUN.txt` shows
 the commit being reviewed with `dirty: no` counts as evidence for that commit.
@@ -324,9 +327,8 @@ scan gates are 5.5× the U scan time and peak or projected RSS below 80% of the 
 The full merge gate is two hours and the same RSS limit on a 6 GiB task.
 
 **Artifacts.** The `strand-benchmark` run contains `RUN.txt`, `RESULTS.txt`, `scan.log` and `merge.log`
-as applicable. It retains the production scan commands and per-pass timings, scan BAM checksums, and
-merge input and output products. `merge.log` records throughput and projections, row and byte counts,
-peak RSS and output checksums. The merge outputs are checked against independent piecewise truth.
+as applicable. It retains the production scan commands and per-pass timings, and scan BAM checksums.
+`merge.log` records throughput and projections, row and byte counts, peak RSS and output checksums. The merge outputs are checked against independent piecewise truth.
 
 The README quotes the phase 1 baseline pilot at `e2929e8` with evidence under
 `~/qbk-code/tmp/quickalign/20261128T062853Z-strand-benchmark-470147/`. The separate 500-million-row
