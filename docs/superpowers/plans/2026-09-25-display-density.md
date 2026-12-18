@@ -1,7 +1,5 @@
 # quickalign display density, coverage and per-reference versions: Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Stop JBrowse 4.3.0 from failing on extreme-depth tracks (jonjoet/quickalign#2, a port of
 jonjoet/jt-dockerfiles#10). Every read group gets:
 
@@ -37,30 +35,22 @@ reference-preparation versions. The run-wide `collectFile().first()` barrier is 
 behind the numbers is listed under *Evidence*. Where the Design differs from jt-dockerfiles#10 or from the text of
 quickalign#2, the Design wins: both were written before the tests below.
 
-## Execution (decided by the user, 2026-09-25)
-
-- **Native execution**, following superpowers:executing-plans. One implementer runs every task in one session,
-  and one fresh reviewer checks the whole branch at the end. Start from a **cleared context**.
-- **Pause after Task 5** (or earlier, if context use passes about 50%). Report context use and the `Artifacts:`
-  paths so far, and wait for the user before starting Task 6.
-- The branch `feature/display-density` already exists. It holds this plan's commit; implement on it.
-- No agmsg role check is needed for this run (user, 2026-09-25).
-- Issues filed: #3 (optional CRAM output) and #4 (coordinate-deduplicated view).
+Related issues: #3 (optional CRAM output) and #4 (coordinate-deduplicated view).
 
 ## Evidence (read before changing any threshold)
 
 | What | Where | Provenance |
 |---|---|---|
-| Real-data rendering threshold: BAM on the 12,447 bp plasmid fails between 3.15M and 3.22M records; 2.45M and 2.80M render | `~/qbk-code/tmp/JT_quickalign_uploads/jbrowse-extreme-depth-findings.md` | Written by the other agent on the real data, JBrowse Web 4.3.0 |
-| Synthetic spike: record count (not depth) decides failure; CRAM fails at ≈2.5M; BAM with a BAI index fails at every zoom on a dense short contig; BAI failure is a recoverable track error; `bedcov -c -g 0x704` equals `view -c`; mosdepth works | `~/qbk-code/tmp/quickalign/20260925T155953Z-spike-display-density-1858646/FINDINGS.md` (sections 1–11) | `RUN.txt`: commit `3eceee4`, clean |
-| JBrowse **Desktop** 4.3.0 (Mac and Windows), run by the user: full BAM with BAI never crashed the window; CSI crashed the Mac window on the whole dense contig; display BAM at 2.45M renders | `~/qbk-code/tmp/JT_quickalign_uploads/{mac,windows}-checklist-filled.txt`, summarized in FINDINGS.md §11 | Bundle `desktop/quickalign-desktop-depth-test.zip` in the spike run |
-| Real-data sampling: seed-42 levels exactly nested; every supplementary record of a kept template is kept; no secondary records in that BAM | `/mnt/storage/shared/quickalign-jbrowse-depth-test-results.md` and `.../quickalign-jbrowse-depth-test-results/` | Its `RUN.txt`: commit `3eceee4`, clean |
-| Plan probes: `path(..., arity: '0..*')` outputs, `groupKey`/`groupTuple`, `join(failOnMismatch:, failOnDuplicate:)` lint and run; mosdepth equals `samtools depth -a -s` (deletions not counted, mate overlap counted once) | `~/qbk-code/tmp/quickalign/20260925T192006Z-plan-probe-2955838/` | `RUN.txt`: commit `3eceee4`, clean |
+| Real-data rendering threshold: BAM on the 12,447 bp plasmid fails between 3.15M and 3.22M records; 2.45M and 2.80M render | `jbrowse-extreme-depth-findings.md` | Written by the other agent on the real data, JBrowse Web 4.3.0 |
+| Synthetic spike: record count (not depth) decides failure; CRAM fails at ≈2.5M; BAM with a BAI index fails at every zoom on a dense short contig; BAI failure is a recoverable track error; `bedcov -c -g 0x704` equals `view -c`; mosdepth works | `FINDINGS.md` (sections 1–11) | `RUN.txt`: commit `3eceee4`, clean |
+| JBrowse **Desktop** 4.3.0 (Mac and Windows), run by the user: full BAM with BAI never crashed the window; CSI crashed the Mac window on the whole dense contig; display BAM at 2.45M renders | `{mac,windows}-checklist-filled.txt`, summarized in FINDINGS.md §11 | Bundle `desktop/quickalign-desktop-depth-test.zip` in the spike run |
+| Real-data sampling: seed-42 levels exactly nested; every supplementary record of a kept template is kept; no secondary records in that BAM | `quickalign-jbrowse-depth-test-results.md` | Its `RUN.txt`: commit `3eceee4`, clean |
+| Plan probes: `path(..., arity: '0..*')` outputs, `groupKey`/`groupTuple`, `join(failOnMismatch:, failOnDuplicate:)` lint and run; mosdepth equals `samtools depth -a -s` (deletions not counted, mate overlap counted once) | Design probe run | `RUN.txt`: commit `3eceee4`, clean |
 
 ## Global Constraints
 
 - Build and test **inside Docker**; no host package installs. Test output goes to
-  `~/qbk-code/tmp/quickalign/<stamp>-<slug>-<pid>/` via `qa_start_run`, with `RUN.txt` first. Never use `/tmp`,
+  `$HOME/quickalign-runs/<stamp>-<slug>-<pid>/` via `qa_start_run`, with `RUN.txt` first. Never use `/tmp`,
   and never delete test output.
 - `bash tests/lint.sh` (`nextflow lint .`) must be clean after every task.
 - Strict syntax: no `for`/`while` in Groovy, no top-level `def` in config, no `import`, `channel.` not `Channel.`,
@@ -84,8 +74,6 @@ quickalign#2, the Design wins: both were written before the tests below.
 - Joins between per-track or per-reference channels use `failOnMismatch: true, failOnDuplicate: true`, so a
   planning bug fails the run instead of silently dropping a bundle.
 - Every new or changed process that feeds a manifest emits `tuple val(meta), path('versions.yml'), emit: versions`.
-- Commit messages name the model, e.g. `feat: ... (Claude Opus 5.5)`. End each commit with the attribution lines
-  from the session's system reminder, if there are any.
 - Do not edit `docs/superpowers/plans/2026-09-24-quickalign-nextflow.md`, which is the historical record.
 
 ## Review Focus

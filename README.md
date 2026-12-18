@@ -793,3 +793,7 @@ disk operation, including ZIP CRC verification.
 ## Testing
 
 The test scripts, what each proves and where its artifacts go are described in [tests/README.md](tests/README.md).
+
+## License
+
+[MIT License](LICENSE)

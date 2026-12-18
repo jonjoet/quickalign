@@ -1,11 +1,9 @@
 <!--
-Approved phase 2 plan (revision r2), copied verbatim from the planner's run directory below.
+Approved phase 2 plan (revision r2).
 Planner: Focused Astra Planner (gpt-6.2-astra). Plan review: Opus reviewer (claude-opus-5-5), r1 "approve with changes",
 r2 "approve, with four small text changes". Planned against a7d18a1 on feature/rnaseq-coverage.
-Source: ~/qbk-code/tmp/quickalign/20261128-205533-phase2-plan-1502826/plan-phase2-scaled-coverage.md
-Reviews: ~/qbk-code/tmp/quickalign/20261128-205533-phase2-plan-1502826/review-opus/review-r{1,2}.md
 
-Binding amendments from review r2 (coordinator: take all of them; they override the plan text where they differ):
+Binding amendments from review r2 override the plan text where they differ:
 - R1 (step 4): for the `reads.csv` run read scores with the pinned `bigWigToBedGraph` (expected scores 0 and 500000 fit
   its six digits). `strand_bigwig.py` stays one-contig: it asserts `chrom == 0` and rejects the refA/refC BigWigs.
 - R2 (step 4): keep the phase 1 runs and their checks, updating only converter names/tags and the extended fixture. Run
@@ -30,7 +28,7 @@ Verified on `feature/rnaseq-coverage` at `a7d18a1858f2fc66de79ac6b5da20890f22f89
 
 ### Verified facts
 
-Evidence paths are relative to `/home/qbk/qbk-code/tmp/quickalign/20261128-205533-phase2-plan-1502826/`. Each cited probe has a matching `RUN.txt`.
+Probe names are relative to the original planning run outside the repository. Each cited probe has a matching `RUN.txt`.
 
 - All eight fixture BAM checks matched `samtools view -c -F 3844`, covering minimap2 single, paired, interleaved and Nanopore, and BWA-MEM2 Illumina. No BAM had duplicate or QC-fail flags. Paired, single, empty and QC-fail examples of the pinned `primary mapped` line are `10 + 0`, `3 + 0`, `0 + 0` and `2 + 2` respectively. See `scratch/pipeline/` and the complete reports and ambiguity fixture in `scratch/flagstat/`.
 - The review’s ONT fixture has 4 records, 3 primary, 3 mapped and 2 primary mapped. The supplementary alignment starts at `plasmid:4001` and contributes depth 1 there. See `review-opus/chimera/`.

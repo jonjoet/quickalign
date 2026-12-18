@@ -128,11 +128,6 @@ tests separate from contract tests, and the method in its own commits. Details, 
 
 ## Phases
 
-Each phase has a fresh team: a Focused Astra Planner writes the phase plan, a fresh Opus reviewer reviews it, the
-Sol implementer (xhigh, fast) implements it in its own worktree, and the Opus reviewer and the planner review the
-code. The coordinating agent makes the final assessment and merges the phase into the integration branch. The
-final merge to `main` is the user's.
-
 1. **Stranded coverage:** `--strandedness`, `--stranded_coverage`, mosdepth flag passes and the stdlib sum,
    negative minus strand, mirrored tracks (per read group and in the all-samples overlay), schema 5, and the
    browser rendering test. Ends with the full verify chain from `CLAUDE.md` passing, plus the new tests.
