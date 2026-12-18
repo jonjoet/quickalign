@@ -35,46 +35,31 @@ Checked 2026-10-12:
 | Reference | Commit |
 | --- | --- |
 | quickalign main and origin/main | `a2863b5d0aa40b66bff768b80437be6f173d09a6` |
-| PR17 head, local and remote `qbk-polly/feature/mixed-population` | `426a4fd8e8a72556868fd9bb67f3999ab9c55cdb` |
+| PR17 head | `426a4fd8e8a72556868fd9bb67f3999ab9c55cdb` |
 | Dedicated remote preservation branch `preserve/pr17-mixed-population-for-schav` | `426a4fd8e8a72556868fd9bb67f3999ab9c55cdb` |
 | Documentation branch before this handoff, `docs/sequence-analysis-scope-2026-10-12` | `ec3da007eb8b7e0b174383b2faf149d46defb577` |
 
-[PR17](https://github.com/jonjoet/quickalign/pull/17) is open and draft.
-The preservation branch was created and its remote SHA verified during this handoff.
-Keep it unchanged; use other branches for new work. Do not delete or rewrite the
-existing feature branch, close PR17, merge, or push main under this authorization.
-Recheck refs before starting; report if the baseline has advanced.
-
-The feature checkout is
-`/home/qbk/qbk-code/quickalign/.worktrees/qbk-polly/mixed-population/feature`.
-It was clean when inspected. Preserve its files and other task worktrees.
+[PR17](https://github.com/jonjoet/quickalign/pull/17) was closed without merging.
+The preservation branch retains the original PR head for SCHAV.
 Main already has the narrower alignment-and-tracks scope; there is no merged
 mixed-analysis implementation to revert.
 
 ## Read these exact files
 
-In `/home/qbk/qbk-code/quickalign`:
+In `quickalign`:
 
-- `AGENTS.md` (and applicable inherited instructions), `README.md`, `tests/README.md`.
+- `CLAUDE.md`, `README.md`, `tests/README.md`.
 - This file: `docs/handoffs/2026-10-12-pr17-improvements.md`.
 - Existing immutable specifications in `docs/superpowers/plans/`: read, do not edit.
 
-In `/home/qbk/qbk-code/schav`:
+In `schav`:
 
 - `docs/discussions/sequence-analysis-scope.md` — maintained product boundaries.
 - `docs/research/2026-10-10-circular-reference-findings.md` — findings and limits.
 - `docs/handoffs/2026-10-12-design-continuation.md` — parallel discussion task.
 
-Historical local sources, only if investigating circular work:
-
-- `/home/qbk/qbk-code/quickalign/.polly/pr17-circular-implementation-handoff-2026-10-11.txt`
-- `/home/qbk/qbk-code/quickalign/.polly/circle-detection-frequency-2026-10-10/REPORT.txt`
-- `/home/qbk/qbk-code/quickalign/.polly/circle-detection-frequency-2026-10-10/OPUS_FINAL_REVIEW.txt`
-
-The old handoff's instructions to implement on PR17 and integrate calling are
-superseded by this scope. Its scientific evidence remains useful. These ignored
-local files are not guaranteed to exist in a fresh clone; the tracked research
-summary preserves their key findings and provenance.
+The [circular-reference summary](../research/2026-10-10-circular-reference-findings.md)
+preserves the findings and provenance from the superseded implementation handoff.
 
 ## Extraction map and cautions
 
@@ -158,7 +143,7 @@ the old implementation handoff as a current instruction.
 
 ## Execution and acceptance
 
-1. Read applicable instructions, check current Git state and Paseo agents, and obtain
+1. Read applicable instructions, check Git state and coordinate with other contributors, and obtain
    an isolated worktree/branch from main. Do not disturb the documentation checkout.
 2. Verify the preservation ref above before modifying anything. Keep the feature
    branch's full history accessible to the later SCHAV implementation.
@@ -172,7 +157,7 @@ the old implementation handoff as a current instruction.
    and Nextflow instructions; baseline entry points include lint, unit, functions,
    sampling, window_counts, pipeline, negatives and extreme. Explain any check not
    applicable to the scoped work; historical PR17 results do not validate a new tree.
-6. Put test/probe output under `~/qbk-code/tmp/quickalign/<run>/`, write `RUN.txt`
+6. Use `qa_start_run` to create a directory under `QUICKALIGN_RUN_BASE` and write `RUN.txt`
    before the first command, and preserve results. Report exact artifact paths,
    tested commit and dirty state, outcomes, remaining limitations and branch SHA.
 

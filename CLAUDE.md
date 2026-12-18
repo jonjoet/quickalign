@@ -98,13 +98,14 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
 - Params set in a profile's `params {}` block are not visible to `process.resourceLimits`, so `conf/test*.config`
   also set `process.resourceLimits` directly.
 
-## Host rules (inherited from the workspace CLAUDE.md)
-- Build and test **inside Docker**; no host package installs. Nextflow itself is the per-user pixi install.
-- Test output goes to `~/qbk-code/tmp/quickalign/<stamp>-<slug>-<pid>/` with `RUN.txt` written first
-  (`qa_start_run`). Never use `/tmp`. Never delete test outputs; cite the exact `Artifacts:` path.
-- Launch pipeline runs from a scratch directory under `~/qbk-code/tmp`: `work/` lands in the cwd, and a bare
-  `-resume` resumes the most recent session launched there.
-- Commit messages name the model that did the work, e.g. `docs: ... (Claude Opus 5.5)`.
+## Development and test runs
+- Run Nextflow on the host and build and test with Docker. Keep tool dependencies in the images.
+- Keep runs outside the checkout. Set `QUICKALIGN_RUN_BASE` to an absolute directory
+  (default `$HOME/quickalign-runs`). Use `qa_start_run` to create a fresh directory and write `RUN.txt` first.
+  Preserve the output and report the exact `Artifacts:` path.
+- Launch Nextflow from the run directory. It creates `work/` there and a bare `-resume` resumes the
+  most recent session launched there.
+- Name the model used for agent contributions in the commit message body.
 
 ## Verify
 `bash tests/lint.sh && bash tests/unit/run_unit.sh && bash tests/functions.sh && bash tests/sampling.sh &&

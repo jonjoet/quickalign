@@ -28,16 +28,14 @@ do not govern this discussion.
 | Population assumptions | Support assumed-clonal analysis, assumed-mixed analysis, or both, to help the user judge whether a sample is actually clonal. |
 | Sequence types | Consider genome, plasmid and amplicon modes under a more general name. A separate plasmid verifier was considered, but the user leans toward the common purpose. |
 | Execution interface | Remain a Nextflow pipeline with input files explicitly specified. |
-| External automation | Plasmidsaurus detection/import and Benchling interaction belong in SLS or a new automation repo built on SLS and this pipeline. |
+| External automation | Vendor detection/import and lab platform integration belong in SLS or a new automation repo built on SLS and this pipeline. |
 | splicemid | Treat its existing approach as an unsuccessful attempt, with potentially useful code and lessons. Revisit later with an approach drawn from mitochondrial genome analysis. Its specific goal of mixed structural plasmid populations does not belong in the gcev successor. |
-| Vendor numerical evidence | Prefer Plasmidsaurus per-base TSVs over extracting numbers from AB1. The user generally trusts their bioinformatics and numbers; undocumented internals alone are not a reason to reject their evidence. |
+| Vendor numerical evidence | Prefer vendor per-base TSVs over extracting numbers from AB1. The user generally trusts their bioinformatics and numbers; undocumented internals alone are not a reason to reject their evidence. |
 | Independent per-base calculations | Retain our own calculation capability for samples without vendor TSVs and for use alongside vendor data. Vendor TSV inclusion and our calculations are independently controlled options; both can be output side by side with their sources identified. |
 
 The original question of evolving gcev versus building a new gcev2 remains open.
 `gcev successor` is a working description, not a chosen project name.
-The user has proposed creating the successor repo and moving these records there;
-the user has specified a private repository under `jonjoet` and is choosing its name.
-Repository creation and document migration are waiting for that name.
+The successor repository was subsequently created as `jonjoet/schav`.
 
 ## What goes where
 
@@ -45,7 +43,7 @@ Repository creation and document migration are waiting for that name.
 | --- | --- | --- |
 | quickalign | Explicit read/reference assignments, alignment, basic calculated tracks and inspectable browser bundles. | Exact basic-track scope, including composition, remains open. Circular alignment can matter here independently of calling. |
 | gcev successor | Reference/expected-sequence comparison using reads, consensus/assemblies, or both; differences and supporting evidence under explicit population assumptions. | File schemas, callers, modes, outputs and the extent of optional vendor-evidence support are not designed yet. |
-| SLS or an automation repo above SLS and the pipeline | Automated vendor detection/import, result-file discovery and coordination with Benchling. | This discussion did not inspect SLS or decide whether that automation is inside SLS or a new repo. Generating pipeline input declarations is a plausible integration, not a settled interface. |
+| SLS or an automation repo above SLS and the pipeline | Automated vendor detection/import, result-file discovery and coordination with the lab platform. | This discussion did not inspect SLS or decide whether that automation is inside SLS or a new repo. Generating pipeline input declarations is a plausible integration, not a settled interface. |
 | asat | Assembly scaffolding/improvement and annotation transfer. | Remains a separate concern; not a mandatory prerequisite for every future verifier input. |
 | splicemid or a future replacement | Reconsider mixed structural plasmid-population analysis separately. | Reuse specific code only after evaluating its assumptions; do not inherit the current clustering strategy or product goal. |
 
@@ -62,7 +60,7 @@ The user summarized the common task as:
 
 Different vendor deliverables initially suggested either multiple packages or a
 vendor importer within the analysis package. The subsequent interface clarification
-places automated Plasmidsaurus import and Benchling interaction outside the pipeline.
+places automated vendor import and lab platform integration outside the pipeline.
 That removes a major reason to split the scientific analysis by vendor service.
 
 The current working preference is therefore one analysis pipeline, with separate
@@ -101,7 +99,7 @@ preserves the important scientific findings and limits. Mapper/circular-coordina
 work, caller integration and browser alignment representation are distinct problems;
 moving calling between repos does not settle all three.
 
-The [Plasmidsaurus research note](../research/2026-10-11-plasmidsaurus-deliverables.md)
+The [vendor research note](../research/2026-10-11-vendor-deliverables.md)
 records service differences and the user's preference to use vendor TSV evidence.
 Vendor evidence does not require independent recalculation as an acceptance gate,
 but the pipeline must still offer its own per-base calculations independently.
@@ -114,7 +112,7 @@ The first local repository survey also identified these adjacent projects:
 - `reannot`: annotation work, rather than the proposed comparison product.
 - `mmseek`: sequence searching, with a different primary purpose.
 - `oe_verify`: descriptive proteome comparison, rather than read/reference verification.
-- `jt-dockerfiles/Services/Plasmidsaurus_AutoDownloader`: existing acquisition tooling
+- Existing vendor download tooling
   identified in the survey; no decision to modify or incorporate it.
 
 The survey was of available local repositories, not an exhaustive GitHub account audit.
@@ -148,19 +146,18 @@ Neither recorded the mitochondrial-analysis direction; no issue was created.
 - **2026-10-11:** user clarified splicemid's failed-attempt status and excluded its
   mixed structural-population goal while retaining potential code reuse.
 - **2026-10-11:** GPT-6.1 Sol (`gpt-6.1-sol`, Fast/priority) researched the five
-  Plasmidsaurus services through Paseo. Parent agent checked key official pages.
+  vendor services. Key official pages were checked.
 - **2026-10-12:** side discussions clarified vendor software disclosure and the
   preference for TSV evidence without mandatory independent recalculation.
 - **2026-10-12:** user reaffirmed Nextflow with explicit input files and placed
-  automated Plasmidsaurus/Benchling interaction in SLS or an upstream repo.
+  automated vendor import and lab platform integration in SLS or an upstream repo.
 - **2026-10-12:** user authorized these durable records. No new Opus second opinion
   on the suite architecture has been requested yet; the earlier circular-research
   Opus review is separate.
 - **2026-10-12:** user clarified that using vendor TSVs does not replace our per-base
   calculation capability: the two options should be independently controlled and
   support side-by-side output. User also proposed creating the successor repo and
-  moving the discussion/research there before further work, specifying private
-  visibility under `jonjoet`; the repository name is pending.
+  moving the discussion and research there before further work.
 
 Repository snapshots examined for this discussion:
 
