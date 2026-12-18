@@ -1,11 +1,9 @@
 <!--
-Approved phase 1 plan (revision r2), copied verbatim from the planner's run directory below.
+Approved phase 1 plan (revision r2).
 Planner: Focused Astra Planner (gpt-6.2-astra). Plan review: Opus reviewer (claude-opus-5-5), r1 "approve with changes",
 r2 "approve". Planned against d32c9af on feature/rnaseq-coverage.
-Source: ~/qbk-code/tmp/quickalign/20261126-202908-phase1-plan-3380444/plan-phase1-stranded-coverage.md
-Reviews: ~/qbk-code/tmp/quickalign/20261126-202908-phase1-plan-3380444/review-opus/plan-review-r{1,2}.md
 
-Items from review r2 for the implementer (coordinator: take all of them):
+Items from review r2:
 - N1: keep the full 500M-row merge benchmark out of the routine Verify line; routine `--benchmark` runs a pilot and
   extrapolates; the full run is required once at acceptance, with a time limit above the 2 h gate so a slow merge is
   measured, not killed.
@@ -237,7 +235,7 @@ Ship manifest schema 5 in this phase. Scaling, grouped overlays, RNA-seq default
 
 ## 8. Milestone 6 — acceptance, later phases and reversibility
 
-1. Build both prescribed local images and run the full verification chain below. Tests launch Nextflow from their retained scratch runs under `~/qbk-code/tmp/quickalign`. Run the dense benchmark on this final tree or cite its existing run only if its source evidence matches this tree.
+1. Build both prescribed local images and run the full verification chain below. Tests launch Nextflow from their retained scratch runs under `QUICKALIGN_RUN_BASE` (default `$HOME/quickalign-runs`). Run the dense benchmark on this final tree or cite its existing run only if its source evidence matches this tree.
 
 ```bash
 docker build -t localhost/quickalign-utils:0.1.0 containers/quickalign-utils &&
@@ -262,23 +260,23 @@ bash tests/stranded_coverage.sh
 
 ## 9. Probe evidence
 
-All evidence below has `commit: d32c9af170117c4959ded27af86e1d0210b55be3` and `dirty: no` in its matching `RUN.txt`. Paths following each absolute directory are relative to that directory. Retain the recipes in the eventual repo tests because host scratch is swept by age.
+All evidence below has `commit: d32c9af170117c4959ded27af86e1d0210b55be3` and `dirty: no` in its matching `RUN.txt`. The table identifies the original probes by name. Their scratch files are outside the repository.
 
-| Exact probe directory | Files to inspect |
+| Historical probe | Files to inspect |
 |---|---|
-| `/home/qbk/qbk-code/tmp/quickalign/20261126-202908-phase1-plan-3380444/scratch/r2-masks/` | `RUN.txt`, `comparison.tsv`, `guard-rejections.sam`, `assumptions/input.sam`, `examples.tsv`, `timing.tsv`, `medians.txt`, `images.txt`, `compare.py`, `reproduce.sh`. Full-reference equivalence, two limitation fixtures and warm all-pass timings. In `examples.tsv` the numeric columns after dataset, contig and base are U, X2, Y2, A, B, computed R, U−R, oracle R and oracle complement. |
-| `/home/qbk/qbk-code/tmp/quickalign/20261126-202908-phase1-plan-3380444/review-opus/scratch/alt-masks/` | `RUN.txt`, `datasets.tsv`, `rss.log`, `compare.log`. Pinned pass outputs and independent split-BAM oracle inputs for the replay. |
-| `/home/qbk/qbk-code/tmp/quickalign/20261126-202908-phase1-plan-3380444/review-opus/scratch/mate-table-rss/` | `RUN.txt`, `timing.log`, `measure.log`, `bin/make_sam.py`. Synthetic insert distributions, per-pass time and RSS. |
-| `/home/qbk/qbk-code/tmp/quickalign/20261126-202908-phase1-plan-3380444/scratch/paired-flags/` | `RUN.txt`, `fixture.sam`, `comparison.tsv`, `reproduce.sh`. Five double-counted bases in the superseded four-pass sum. |
-| `/home/qbk/qbk-code/tmp/quickalign/20261126-202908-phase1-plan-3380444/scratch/fragment-depth/` | `RUN.txt`, `edges/mismatch.tsv`, `controls.log`, `measure.sh`, `samtools-help.txt`. Eleven baseline differences, direct vs streamed counts and timing on the smaller aligned fixture. |
-| `/home/qbk/qbk-code/tmp/quickalign/20261126-205833-stranded-coverage-field-research-3401347/astra/` | `RUN.txt`, `report.md` (“The no-BAM calculation”), `schematic.md`. |
-| `/home/qbk/qbk-code/tmp/quickalign/20261126-205833-stranded-coverage-field-research-3401347/astra/scratch/four-fragment-schematic/` | `RUN.txt`, `fixture.sam`, `depths.tsv`, `verify.py`, `probe.log`. |
-| `/home/qbk/qbk-code/tmp/quickalign/20261126-205833-stranded-coverage-field-research-3401347/astra/scratch/improper-mates/` | `RUN.txt`, `reproduce.sh`, `check.py`, `probe.log`. Split expression and independent magnitude checks. |
-| `/home/qbk/qbk-code/tmp/quickalign/20261126-205833-stranded-coverage-field-research-3401347/astra/scratch/contained-pair/` | `RUN.txt`, `fixture.sam`, `probe.log`. |
-| `/home/qbk/qbk-code/tmp/quickalign/20261126-205833-stranded-coverage-field-research-3401347/opus/` | `RUN.txt`, `report.md`; `scratch/probe-singleton/RUN.txt` and `scratch/probe-singleton/flags.tsv` give actual minimap2 flags. |
-| `/home/qbk/qbk-code/tmp/quickalign/20261126-202908-phase1-plan-3380444/scratch/singleton-subtraction/` | `RUN.txt`, `flags.tsv`, `results.tsv`, `reproduce.sh` and `images.txt`. Signed singleton measurements from the earlier X/Y recipe; revised X2/Y2 intermediates are in `scratch/r2-masks/examples.tsv` relative to the planning run root. |
-| `/home/qbk/qbk-code/tmp/quickalign/20261126-202908-phase1-plan-3380444/scratch/mirrored/` | `RUN.txt`, `bundle/config.json`, `bundle/plus.bedgraph`, `bundle/minus.bedgraph`, `bundle/ont.bedgraph`, `browser/default.png`, `browser/default.json`, `versions.txt`, `images.txt`, `browser-build.txt`, `reproduce.sh`, `cleanup.log`. Representative synthetic config rendered with the repo harness in the already installed `schav/browser-test:4.3.0` image, verified JBrowse Web 4.3.0 and Playwright 1.55.0. The full-pipeline milestone uses the repo's own built image. |
-| `/home/qbk/qbk-code/tmp/quickalign/20261126-205833-stranded-coverage-field-research-3401347/opus/scratch/src/` | `RUN.txt`, `jb-SharedWiggleConfigSchema.ts` and `jbrowse-wiggle/GMOD-jbrowse-components-edd92e8/plugins/wiggle/src/MultiLinearWiggleDisplay/configSchema.ts` verify scale and renderer slot names. |
+| `scratch/r2-masks/` | `RUN.txt`, `comparison.tsv`, `guard-rejections.sam`, `assumptions/input.sam`, `examples.tsv`, `timing.tsv`, `medians.txt`, `images.txt`, `compare.py`, `reproduce.sh`. Full-reference equivalence, two limitation fixtures and warm all-pass timings. In `examples.tsv` the numeric columns after dataset, contig and base are U, X2, Y2, A, B, computed R, U−R, oracle R and oracle complement. |
+| `review-opus/scratch/alt-masks/` | `RUN.txt`, `datasets.tsv`, `rss.log`, `compare.log`. Pinned pass outputs and independent split-BAM oracle inputs for the replay. |
+| `review-opus/scratch/mate-table-rss/` | `RUN.txt`, `timing.log`, `measure.log`, `bin/make_sam.py`. Synthetic insert distributions, per-pass time and RSS. |
+| `scratch/paired-flags/` | `RUN.txt`, `fixture.sam`, `comparison.tsv`, `reproduce.sh`. Five double-counted bases in the superseded four-pass sum. |
+| `scratch/fragment-depth/` | `RUN.txt`, `edges/mismatch.tsv`, `controls.log`, `measure.sh`, `samtools-help.txt`. Eleven baseline differences, direct vs streamed counts and timing on the smaller aligned fixture. |
+| `astra/` | `RUN.txt`, `report.md` (“The no-BAM calculation”), `schematic.md`. |
+| `astra/scratch/four-fragment-schematic/` | `RUN.txt`, `fixture.sam`, `depths.tsv`, `verify.py`, `probe.log`. |
+| `astra/scratch/improper-mates/` | `RUN.txt`, `reproduce.sh`, `check.py`, `probe.log`. Split expression and independent magnitude checks. |
+| `astra/scratch/contained-pair/` | `RUN.txt`, `fixture.sam`, `probe.log`. |
+| `opus/` | `RUN.txt`, `report.md`; `scratch/probe-singleton/RUN.txt` and `scratch/probe-singleton/flags.tsv` give actual minimap2 flags. |
+| `scratch/singleton-subtraction/` | `RUN.txt`, `flags.tsv`, `results.tsv`, `reproduce.sh` and `images.txt`. Signed singleton measurements from the earlier X/Y recipe; revised X2/Y2 intermediates are in `scratch/r2-masks/examples.tsv` relative to the planning run root. |
+| `scratch/mirrored/` | `RUN.txt`, `bundle/config.json`, `bundle/plus.bedgraph`, `bundle/minus.bedgraph`, `bundle/ont.bedgraph`, `browser/default.png`, `browser/default.json`, `versions.txt`, `images.txt`, `browser-build.txt`, `reproduce.sh`, `cleanup.log`. Representative synthetic config rendered with the repo harness in the already installed `schav/browser-test:4.3.0` image, verified JBrowse Web 4.3.0 and Playwright 1.55.0. The full-pipeline milestone uses the repo's own built image. |
+| `opus/scratch/src/` | `RUN.txt`, `jb-SharedWiggleConfigSchema.ts` and `jbrowse-wiggle/GMOD-jbrowse-components-edd92e8/plugins/wiggle/src/MultiLinearWiggleDisplay/configSchema.ts` verify scale and renderer slot names. |
 
 ## 10. Open questions
 

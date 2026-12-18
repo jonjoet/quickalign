@@ -1,11 +1,9 @@
 <!--
-Approved phase 3 plan (revision r2), copied verbatim from the planner's run directory below.
+Approved phase 3 plan (revision r2).
 Planner: Focused Astra Planner (gpt-6.2-astra). Plan review: Opus reviewer (claude-opus-5-5), r1 "approve with changes",
 r2 "approve with listed corrections". Planned against 2cd5438 on feature/rnaseq-coverage.
-Source: ~/qbk-code/tmp/quickalign/20261129-003547-phase3-plan-3299004/plan-phase3-groups-rnaseq.md
-Reviews: ~/qbk-code/tmp/quickalign/20261129-003547-phase3-plan-3299004/review-opus/review-r{1,2}.md
 
-Binding amendments from review r2 (coordinator: take all of them; they override the plan text where they differ):
+Binding amendments from review r2 override the plan text where they differ:
 - C1 (steps 4-6): JBrowse draws 12 px per legend line and clips at the display height (200 px, 16 lines). Grouped
   overlays set `"height": max(200, 12 * len(sources) + 8)` in their display, `sources` being the overlay's subadapters.
   Unit assertions at 8 and 9 stranded members. Existing overlays keep the default height.
@@ -31,7 +29,7 @@ Baseline is clean `feature/rnaseq-coverage` at `2cd5438a267a17b884731d9b63f7afd5
 
 ## 1. Verified facts
 
-Evidence paths below are relative to `/home/qbk/qbk-code/tmp/quickalign/20261129-003547-phase3-plan-3299004/`.
+Probe names are relative to the original planning run outside the repository.
 
 1. **Parameter resolution.** `scratch/params/run.sh` measured workflow values under Nextflow 26.04.6 with null enum defaults. The review exercised the resolver in `review-opus/params/results.txt`.
 

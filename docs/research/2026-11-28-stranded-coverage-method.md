@@ -175,21 +175,9 @@ From the plan, §8:
 - **Split-BAM then mosdepth** (today's test oracle promoted to production): exact and simplest to explain, but writes
   two filtered BAMs and indexes per track. Needs the user's approval.
 
-## 8. Evidence (host tmp, marked `.nosweep`; not part of the repo)
+## 8. Reproducing the checks
 
-All under `~/qbk-code/tmp/quickalign/`:
-
-| Directory | Contents |
-|---|---|
-| `20261126-202908-phase1-plan-3380444/scratch/paired-flags/` | the double-count failure of the first flag table |
-| `20261126-202908-phase1-plan-3380444/scratch/fragment-depth/` | samtools route and its 11 differing bases |
-| `20261126-205833-stranded-coverage-field-research-3401347/{astra,opus}/report.md` | the two field-research reports |
-| `20261126-205833-stranded-coverage-field-research-3401347/astra/schematic.md`, `astra/scratch/four-fragment-schematic/` | original schematic (X/Y masks) and its measured run |
-| `20261128-173943-schematic-x2y2-1384089/` | the X2/Y2 rows in section 3 (`commands.txt`, `depths.tsv`) |
-| `20261126-202908-phase1-plan-3380444/review-opus/` | plan reviews r1/r2, mate-table memory and alternative-mask probes |
-| `20261128-070229-phase1-code-review-541595/{opus,astra}/` | code reviews and their probes |
-| `20261128T072041Z-strand-benchmark-706805/`, `20261128T081853Z-stranded-coverage-1010157/` | final full benchmark; capstone with oracle, cache and browser evidence |
-
-These directories will not survive a fresh clone or host migration. Sections 2-3 above, the tests in
-`tests/strand_depth.sh` and `tests/unit/test_strand_depth.py`, and the fixtures under `tests/` are the durable
-record.
+Sections 2–3 explain the calculations. The fixtures and checks in `tests/unit/test_strand_depth.py`
+and `tests/strand_depth.sh` cover the strand calculation and its independent oracle.
+See [the test guide](../../tests/README.md) for the benchmarks and the end-to-end
+`tests/stranded_coverage.sh` checks.

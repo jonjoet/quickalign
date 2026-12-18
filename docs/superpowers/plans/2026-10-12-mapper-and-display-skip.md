@@ -104,12 +104,11 @@ where a statement becomes false.
 
 ## Evidence so far
 
-Probe, not acceptance: `/home/qbk/qbk-code/tmp/quickalign/20261012T172130Z-probe-linear-edge-3793723`
-(`RUN.txt`: commit `a2863b5`, clean). 34 exact 150-base loci on the 12,447 bp plasmid, both strands, 68 single
+Linear-edge probe (`RUN.txt`: commit `a2863b5`, clean). 34 exact 150-base loci on the 12,447 bp plasmid, both strands, 68 single
 reads. Pinned bwa-mem2 placed forward reads from starts 2–11 at `POS 1`, `150M`, `MAPQ 60`, `NM` 109–123
 (10 of 68 wrong). Pinned minimap2 2.31 `-ax sr -B4 --frag=no` placed all 68 correctly.
 
-Pair-name probe: `/home/qbk/qbk-code/tmp/quickalign/20261012T172808Z-probe-minimap2-pair-names-3799536`. Two
+Pair-name probe. Two
 consecutive pairs named `x/1`,`x/2` came out as one four-segment fragment (flags 97, 17, 33, 145) from both
 two-file and interleaved input. Mates written `x/1` + `x`, or with `1:N:0` / `2:N:0` comments, paired normally.
 
@@ -130,7 +129,7 @@ construction, scope and the ONT route sound. Three findings, all taken:
   `run.illumina_aligner` and `run`'s display fields to equal `display_policy`.
 - The paired-BAM guard compared samtools' masked mate bits (64 and 128), so a record with both set passed. The
   filter is now `!flag.paired || (!flag.read1 == !flag.read2)`, and `tests/mapper.sh` checks it on synthetic
-  flags (probe: `/home/qbk/qbk-code/tmp/quickalign/20261012T174914Z-probe-mate-flag-expr-3980698`).
+  flags.
 - The source snapshot check compared hashes of the original file list only; it now also fails when a file is
   added or removed.
 

@@ -17,7 +17,7 @@ directory: each one locates the repository itself.
 Every script except `tests/lint.sh` creates one preserved run directory:
 
 ```text
-~/qbk-code/tmp/quickalign/<stamp>-<slug>-<pid>/
+$HOME/quickalign-runs/<stamp>-<slug>-<pid>/
 ```
 
 `<stamp>` is the UTC start time (`YYYYMMDDTHHMMSSZ`) and `<pid>` the script's process id. `RUN.txt` is written
@@ -50,7 +50,7 @@ Environment overrides, from `tests/lib/common.sh` and the scripts:
 
 | Variable | Default | Used for |
 |---|---|---|
-| `QUICKALIGN_RUN_BASE` | `~/qbk-code/tmp/quickalign` | parent of the run directories |
+| `QUICKALIGN_RUN_BASE` | `$HOME/quickalign-runs` | absolute parent of the run directories outside the checkout |
 | `QUICKALIGN_UTILS_IMAGE` | `localhost/quickalign-utils:0.1.0` | the unit and check-script image |
 | `NEXTFLOW_BIN` | `nextflow` | the Nextflow binary |
 | `QUICKALIGN_BROWSER_IMAGE` | `localhost/quickalign-browser-test:4.3.0` | the JBrowse Web 4.3.0 render image |
@@ -330,10 +330,8 @@ The full merge gate is two hours and the same RSS limit on a 6 GiB task.
 as applicable. It retains the production scan commands and per-pass timings, and scan BAM checksums.
 `merge.log` records throughput and projections, row and byte counts, peak RSS and output checksums. The merge outputs are checked against independent piecewise truth.
 
-The README quotes the phase 1 baseline pilot at `e2929e8` with evidence under
-`~/qbk-code/tmp/quickalign/20261128T062853Z-strand-benchmark-470147/`. The separate 500-million-row
-baseline at the same commit is under `~/qbk-code/tmp/quickalign/20261128T061903Z-strand-benchmark-318984/`.
-Its wrapper was interrupted during the final output check, whose replay is recorded in
+The phase 1 pilot and separate 500-million-row baseline ran at `e2929e8`.
+The full benchmark wrapper was interrupted during the final output check, whose replay is recorded in
 `verification-recovery.log`.
 
 ### `tests/stranded_coverage.sh`
