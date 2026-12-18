@@ -3,7 +3,7 @@
 > **Superseded on 2026-10-12.** The maintained research note is
 > [Circular-reference findings in SCHAV](https://github.com/jonjoet/schav/blob/main/docs/research/2026-10-10-circular-reference-findings.md).
 > The contents below are preserved as a historical snapshot. Continue research
-> updates in the private SCHAV repository; original evidence paths remain historical.
+> updates in the SCHAV repository.
 
 Research completed 2026-10-10; implementation handoff prepared 2026-10-11;
 discussion summary recorded 2026-10-12 by GPT-6 Astra (`gpt-6-astra`).
@@ -67,7 +67,7 @@ The useful architectural lesson is to keep alignment representation, count polic
 variant inference and evidence display distinguishable. Circular support can matter
 to quickalign's coverage and viewing even if calling moves to the gcev successor.
 
-## Source snapshots and original evidence locations
+## Source snapshots and evidence
 
 The research handoff examined quickalign main
 `a2863b5d0aa40b66bff768b80437be6f173d09a6` and PR17 feature
@@ -75,23 +75,7 @@ The research handoff examined quickalign main
 The current documentation work did not rerun experiments or independently revalidate
 the raw artifacts; quantitative statements above are attributed to those saved reports.
 
-Exact local durable source paths, read during this discussion:
-
-- `/home/qbk/qbk-code/quickalign/.polly/pr17-circular-implementation-handoff-2026-10-11.txt`
-- `/home/qbk/qbk-code/quickalign/.polly/circle-detection-frequency-2026-10-10/REPORT.txt`
-- `/home/qbk/qbk-code/quickalign/.polly/circle-detection-frequency-2026-10-10/OPUS_FINAL_REVIEW.txt`
-
-The same local evidence directory contains `PROVENANCE.json`, `SHA256SUMS`,
-`calculate.py`, `supplement.py`, `verify_reconstruction.py` and compact supporting
-tables. These ignored `.polly` files are not shipped by Git. This tracked summary
-preserves the discussion-relevant findings, not the complete reproducibility packet.
-
-Original retained output locations named in the handoff:
-
-- `/home/qbk/qbk-code/tmp/quickalign/20261010T110629Z-circle-execution-readiness-2172049/tester/execution-01/`
-- `/home/qbk/qbk-code/tmp/quickalign/20261010T195042Z-detection-frequency/v2/`
-- `/home/qbk/qbk-code/tmp/quickalign/20261010T195042Z-detection-frequency/anchor10/`
-
-Before reusing raw outputs as verification evidence, check their enclosing `RUN.txt`,
-commit, dirty state and provenance. These paths may be swept or absent on another host.
-Do not mistake historical reports for acceptance of later pipeline changes.
+The original handoff, detection-frequency report, independent review and supporting
+tables were local research materials. This summary preserves their findings. Check
+the commit and dirty state recorded in `RUN.txt` before reusing any original output.
+Later pipeline changes require separate verification.

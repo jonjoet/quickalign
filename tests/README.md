@@ -17,7 +17,7 @@ directory: each one locates the repository itself.
 Every script except `tests/lint.sh` creates one preserved run directory:
 
 ```text
-~/qbk-code/tmp/quickalign/<stamp>-<slug>-<pid>/
+$HOME/quickalign-runs/<stamp>-<slug>-<pid>/
 ```
 
 `<stamp>` is the UTC start time (`YYYYMMDDTHHMMSSZ`) and `<pid>` the script's process id. `RUN.txt` is written
@@ -40,7 +40,7 @@ Environment overrides, from `tests/lib/common.sh` and the scripts:
 
 | Variable | Default | Used for |
 |---|---|---|
-| `QUICKALIGN_RUN_BASE` | `~/qbk-code/tmp/quickalign` | parent of the run directories |
+| `QUICKALIGN_RUN_BASE` | `$HOME/quickalign-runs` | absolute parent of the run directories outside the checkout |
 | `QUICKALIGN_UTILS_IMAGE` | `localhost/quickalign-utils:0.1.0` | the unit and check-script image |
 | `NEXTFLOW_BIN` | `nextflow` | the Nextflow binary |
 | `QUICKALIGN_BROWSER_IMAGE` | `localhost/quickalign-browser-test:4.3.0` | the JBrowse Web 4.3.0 render image |

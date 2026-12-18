@@ -1,5 +1,7 @@
 # quickalign
 
+> Historical snapshot. See [main](https://github.com/jonjoet/quickalign/tree/main) for the current pipeline.
+
 ## Overview
 
 quickalign is a Nextflow DSL2 pipeline. It aligns Illumina and Oxford Nanopore read groups to explicitly
@@ -488,3 +490,7 @@ disk operation, including ZIP CRC verification.
 ## Testing
 
 The test scripts, what each proves and where its artifacts go are described in [tests/README.md](tests/README.md).
+
+## License
+
+[MIT License](LICENSE)
