@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Produce the shared dense BAM once, keeping wrapper and baseline provenance separate.
 set -euo pipefail
-REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 source "$REPO/tests/lib/common.sh"
 fail() { echo "mixed_dense_source: $*" >&2; exit 1; }
 BASE_REPO= EXPECTED_COMMIT=
@@ -28,15 +28,14 @@ BASE_REPO="$(cd "$BASE_REPO" && pwd -P)"
 [[ "${QUICKALIGN_UTILS_IMAGE:-localhost/quickalign-utils:0.1.0}" == localhost/quickalign-utils:0.1.0 &&
    "${QUICKALIGN_BROWSER_IMAGE:-localhost/quickalign-browser-test:4.3.0}" == localhost/quickalign-browser-test:4.3.0 ]] ||
     fail 'requires the established utility and browser images'
-export QUICKALIGN_RUN_BASE="$(realpath -m "${QUICKALIGN_RUN_BASE:-$HOME/qbk-code/tmp/quickalign}")"
-case "$QUICKALIGN_RUN_BASE/" in
-    "$(realpath "$HOME/qbk-code/tmp")/"*) ;;
-    *) fail 'QUICKALIGN_RUN_BASE must be under ~/qbk-code/tmp' ;;
-esac
+QUICKALIGN_RUN_BASE="$(realpath -m -- "${QUICKALIGN_RUN_BASE:-$HOME/quickalign-runs}")"
+export QUICKALIGN_RUN_BASE
+[[ "$QUICKALIGN_RUN_BASE" != / ]] || fail 'choose a dedicated evidence directory'
 case "$QUICKALIGN_RUN_BASE/" in
     "$BASE_REPO/"*|"$REPO/"*) fail 'evidence must be outside both checkouts' ;;
 esac
 RUN="$(qa_start_run 'shared dense source: baseline extreme, 4000000 pairs' mixed-dense-source)"
+[[ "$(realpath -- "$RUN")" == "$QUICKALIGN_RUN_BASE/"* ]] || fail 'run directory escaped QUICKALIGN_RUN_BASE'
 finish() {
     local status=$?
     printf '%s\n' "$status" > "$RUN/exit-code.txt"

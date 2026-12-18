@@ -13,7 +13,7 @@ was `a2863b5d0aa40b66bff768b80437be6f173d09a6`.
 ## Requirements and why the recommendation changed
 
 The intended inputs are microbial/plasmid resequencing data from **both Oxford Nanopore and
-Illumina**. The current data are described by the user as Plasmidsaurus reads from recent chemistry
+Illumina**. The current data are described by the user as vendor reads from recent chemistry
 with Super Accurate (SUP) basecalling. Exact chemistry, basecaller/model versions, library protocol
 and usable depth are unknown. A UMI-labelled library has not been established. Rare-allele sensitivity
 is not the objective.
@@ -521,7 +521,7 @@ or caller execution. For example:
 
 ```bash
 test -z "$(git status --porcelain)" || exit 1
-source_dir="$HOME/qbk-code/tmp/quickalign/caller-sources-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+source_dir="${QUICKALIGN_RUN_BASE:-$HOME/quickalign-runs}/caller-sources-$(date -u +%Y%m%dT%H%M%SZ)-$$"
 mkdir -p "$source_dir"
 printf 'commit: %s   dirty: no\nstarted: %s\npurpose: caller source verification\n' \
   "$(git rev-parse HEAD)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$source_dir/RUN.txt"

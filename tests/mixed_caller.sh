@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Focused actual caller chain. Dense mode consumes polly's shared immutable input, never realigns it.
+# Focused actual caller chain. Dense mode consumes the shared immutable input, never realigns it.
 # --iupac-probe is a mandatory separate gate; the default focused run does not include it.
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
