@@ -1,5 +1,7 @@
 # quickalign
 
+> Historical snapshot. See [main](https://github.com/jonjoet/quickalign/tree/main) for the current pipeline.
+
 ## Overview
 
 quickalign is a Nextflow DSL2 pipeline. It aligns Illumina and Oxford Nanopore read groups to explicitly
@@ -617,3 +619,7 @@ library, depth and biological calibration remain unknown. Synthetic correctness 
 accuracy, calibrated confidence, or clone inference. See the [research decision](docs/research/2026-10-06-mixed-population-callers.md)
 and [verification recipes](tests/README.md). Desktop 4.3.0 acceptance is a separate release gate; Web rendering
 does not establish Desktop behavior.
+
+## License
+
+[MIT License](LICENSE)

@@ -1,9 +1,7 @@
 # quickalign (Nextflow) Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Replace the quickalign Python CLI + Streamlit UI (`jt-dockerfiles/CLI_tools/quickalign`) with a
-Nextflow DSL2 pipeline in `~/qbk-code/quickalign`. It accepts the same read-group inputs and publishes the same
+Nextflow DSL2 pipeline in `quickalign`. It accepts the same read-group inputs and publishes the same
 relocatable JBrowse 2 Desktop bundle, now **one bundle per reference** for any number of references. The
 samplesheet states which read groups go to which reference.
 
@@ -25,7 +23,7 @@ keep the old contract byte-for-byte. Annotation is optional, and a reference wit
 - `quickalign/utils:0.1.0` (`python:3.12.12-slim` + `procps` + `pytest`), which contains **no bioinformatics tools** and runs only the pipeline's own stdlib-only `bin/` scripts. This matches `cc_gcev/utils`.
 
 **Spec:** There is no separate spec document. The **Design** section below is the spec. It is derived from
-`~/qbk-code/jt-dockerfiles/CLI_tools/quickalign` at commit `d9cea0f2d2741fdca91176823a65fe3d83091c08` (README,
+`jt-dockerfiles/CLI_tools/quickalign` at commit `d9cea0f2d2741fdca91176823a65fe3d83091c08` (README,
 `src/quickalign/*.py`, `tests/`). It is also shaped by the user's decisions of 2026-09-24:
 
 - one bundle per reference
@@ -39,11 +37,10 @@ Implementers should read both the Design section and that source.
 ## Pre-execution verification status (2026-09-24, read before starting)
 
 The plan text was executed as a probe before any implementation, so some gates are known-good and others have never run.
-**Nothing is implemented yet.** `~/qbk-code/quickalign` is a git repo (initialized at `4692aaf` with this plan and a
+**Nothing is implemented yet.** `quickalign` is a git repo (initialized at `4692aaf` with this plan and a
 `.gitignore`); Task 1 Step 1 only verifies that.
 
-**Review round (2026-09-24, Codex review of `4692aaf`).** Codex's review, reproductions and provenance are in
-`~/qbk-code/tmp/quickalign-plan-review-20260924T231106Z/` (`review.md`, `probe.py`, `probe-results.json`, `RUN.txt`).
+**Review round (2026-09-24, Codex review of `4692aaf`).** The review included reproductions and a run record.
 This revision makes these changes:
 
 1. **The track ID `annotation` is reserved** in both allocators (`qa_common.track_ids`, Groovy `trackIds`), and
@@ -70,8 +67,7 @@ Verifying these changes found three more bugs, also fixed here:
    `cli_flags`).
 7. **`tests/functions.sh` expected `'refA'` in the `dup` message.** Single-reference mode lowercases the id to `refa`.
 
-**Verified for this revision:** evidence is in `~/qbk-code/tmp/quickalign-review-fixes-20260924T231857Z/`, whose
-`RUN.txt` pins plan commit `4692aaf` + these edits. `pipe/` is the earlier probe's assembled pipeline with every code
+**Verified for this revision:** the verification run’s `RUN.txt` pins plan commit `4692aaf` + these edits. `pipe/` is the earlier probe's assembled pipeline with every code
 block changed here applied. `port_blocks.py` wrote the whole-file blocks back into this plan from `pipe/`, after
 asserting that each replaced block equalled the earlier probed file. Every stage below passed on `pipe/`; the run
 directories are under `runs/`:
@@ -89,7 +85,7 @@ directories are under `runs/`:
 `references-2039531`/`alignments-2039787` failed on `--save_intermediates`. They are records of those bugs, not evidence
 for this revision.
 
-**Earlier probe (superseded where the code changed).** Evidence: `~/qbk-code/tmp/quickalign-plan-probe-20260924T222717Z/`. It is not a git checkout, so its `RUN.txt` says `commit: none`; treat it as a reference, not as evidence for the implemented tree.
+**Earlier probe (superseded where the code changed).** The probe ran outside a Git checkout. Its `RUN.txt` says `commit: none`. It describes the plan only.
 - `nextflow lint` is clean for all 27 `.nf`/`.config` files as written here (`lintall/`, `pipe/`).
 - The Task 4 planner (`planRun`) gives the expected results on the fixture, and its negative messages reach the console (`repo/`, `multi.json`, `neg/`).
 - All 69 unit tests pass in the plan's `quickalign/utils` image (`py/`), with `bin/qa_bundle.py` assembled exactly as Task 7 Step 5 instructs from `d9cea0f`.
@@ -103,8 +99,6 @@ for this revision.
 - **`tests/parity.sh` (Task 10)**, the key gate. Open question: whether samtools 1.23.1 in the minimap2 mulled image changes the nanopore BAM's sorted records or `@HD/@SQ/@RG` relative to the old tool (samtools 1.22.1). If it does, report it to the user; do not loosen the comparison.
 
 **Probe side effect:** a local Docker tag `quickalign/utils:0.1.0` exists, built from this plan's Dockerfile. Task 1 rebuilds it from the same file.
-
-**Execution:** subagent-driven execution is recommended, but the user has not yet chosen a method or said "go". Ask before starting Task 1.
 
 ## Global Constraints
 
@@ -136,7 +130,7 @@ for this revision.
 - The reference samplesheet has columns exactly `id,fasta,gff`, and `gff` may be blank.
 - Relative paths resolve against the samplesheet's own directory, as in the old tool.
 - At least 2 CPUs per alignment task. The thread split matches the old `allocate_threads`: for `total == 2` it is aligner 1 / sort 0; otherwise sort = `max(1, total // 3)` and aligner = `max(1, total - 1 - sort)`.
-- Pipelines run in Docker with `docker.runOptions = '-u $(id -u):$(id -g)'`. Every test runs in Docker or in Nextflow on the host, with no host package installs. Test output goes to `~/qbk-code/tmp/quickalign/<UTC stamp>-<slug>-<pid>/` with `RUN.txt` written before the first command. Never use `/tmp`. Test outputs are not deleted.
+- Pipelines run in Docker with `docker.runOptions = '-u $(id -u):$(id -g)'`. Every test runs in Docker or in Nextflow on the host, with no host package installs. Test output goes to `$HOME/quickalign-runs/<UTC stamp>-<slug>-<pid>/` with `RUN.txt` written before the first command. Never use `/tmp`. Test outputs are not deleted.
 - Commit messages name the model that actually did the work, e.g. `feat: ... (Claude Opus 5.5)`. The model name in this plan's commit commands is a placeholder, so substitute your own. End each message with the `Co-Authored-By` trailer your harness supplies, if any.
 - **A process's `val(meta)` holds only facts that determine that task's result.** Nextflow hashes every input value,
   so a meta map carrying assignment-wide data (a reference's track count, samplesheet order, the bundle prefix,
@@ -331,7 +325,7 @@ groups ─► CHECK_READS (once per read group) ─► combine(by: track_id) wit
 2. Read groups are assigned to references explicitly in the samplesheet (`reference` column, long format). **Replaces the cross product.**
 3. Truncated FASTQ recovery is dropped; such input fails closed. **Accepted.**
 4. GFF is optional per reference (unannotated bundles are `schema_version: 2`). **Changed from required.**
-5. New repository `~/qbk-code/quickalign`; the old tool stays in `jt-dockerfiles` until this pipeline passes Task 10. **Accepted.**
+5. New repository `quickalign`; the old tool stays in `jt-dockerfiles` until this pipeline passes Task 10. **Accepted.**
 
 ---
 
@@ -412,7 +406,7 @@ The repo already exists: `4692aaf` holds this plan and a `.gitignore`. Do not re
 `results/`, `__pycache__/`, `*.pyc`, `.pytest_cache/`, `.playwright-mcp/`) plus the agents' local directories.
 If a later step needs another pattern, append it.
 ```bash
-cd ~/qbk-code/quickalign
+cd "$(git rev-parse --show-toplevel)"
 git status --short   # expect a clean tree (or only this plan's own revisions)
 for p in work/ .nextflow/ '.nextflow.log*' results/ __pycache__/ '*.pyc' .pytest_cache/ .playwright-mcp/; do
     grep -qxF -- "$p" .gitignore || echo "missing from .gitignore: $p"
@@ -458,7 +452,7 @@ CMD ["/bin/bash"]
 qa_start_run() {
     local purpose=$1 slug=$2 repo base dir dirty=no
     repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-    base="${QUICKALIGN_RUN_BASE:-$HOME/qbk-code/tmp/quickalign}"
+    base="${QUICKALIGN_RUN_BASE:-$HOME/quickalign-runs}"
     dir="$base/$(date -u +%Y%m%dT%H%M%SZ)-${slug}-$$"
     mkdir -p "$dir"
     [[ -n "$(git -C "$repo" status --porcelain 2>/dev/null)" ]] && dirty=yes
@@ -759,10 +753,11 @@ workflow {
 ```bash
 bash tests/lint.sh
 source tests/lib/common.sh
+REPO="$PWD"
 RUN="$(qa_start_run 'probe: Task 1 param gate' task1-params)"; cd "$RUN"
-nextflow run ~/qbk-code/quickalign/main.nf -profile docker 2>&1 | tee missing-input.log
-nextflow run ~/qbk-code/quickalign/main.nf -profile docker --input x.csv --max_cpus 1 --fasta a --gff b 2>&1 | tee cpus.log
-cd ~/qbk-code/quickalign
+nextflow run "$REPO/main.nf" -profile docker 2>&1 | tee missing-input.log
+nextflow run "$REPO/main.nf" -profile docker --input x.csv --max_cpus 1 --fasta a --gff b 2>&1 | tee cpus.log
+cd "$REPO"
 ```
 Expected: lint reports `✅ ... had no errors`. `missing-input.log` contains `ERROR: --input is required`. `cpus.log`
 contains `ERROR: --max_cpus must be an integer >= 2`.
@@ -2900,9 +2895,9 @@ git commit -m "feat: read checks and per-assignment alignment subworkflow (Claud
 - [ ] **Step 1: Extract the resolvers verbatim from `d9cea0f`**
 
 ```bash
-cd ~/qbk-code/quickalign
+cd "$(git rev-parse --show-toplevel)"
 SCRATCH="$(source tests/lib/common.sh; qa_start_run 'probe: extract d9cea0f bundle.py for porting' port-bundle)"
-git -C ~/qbk-code/jt-dockerfiles show d9cea0f:CLI_tools/quickalign/src/quickalign/bundle.py > "$SCRATCH/old_bundle.py"
+git -C "${JT_DOCKERFILES:?Set JT_DOCKERFILES to the predecessor checkout}" show d9cea0f:CLI_tools/quickalign/src/quickalign/bundle.py > "$SCRATCH/old_bundle.py"
 mkdir -p assets/jbrowse
 python3 - "$SCRATCH/old_bundle.py" <<'EOF'
 import ast, sys
@@ -4744,7 +4739,7 @@ git commit -m "test: fail-closed negatives and Nanopore-only edge run (Claude Op
 **Interfaces:**
 - Consumes:
   - `-profile test_single_reference` (Task 8)
-  - the old source at `~/qbk-code/jt-dockerfiles` commit `d9cea0f`
+  - the old source at `jt-dockerfiles` commit `d9cea0f`
 - Produces: `$RUN/parity.json`, a machine-readable comparison report
 
 - [ ] **Step 1: Write the comparison**
@@ -4834,7 +4829,7 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$REPO/tests/lib/common.sh"
 NF="${NEXTFLOW_BIN:-nextflow}"
-JT="${JT_DOCKERFILES:-$HOME/qbk-code/jt-dockerfiles}"
+JT="${JT_DOCKERFILES:?Set JT_DOCKERFILES to the predecessor checkout}"
 OLD_COMMIT=d9cea0f2d2741fdca91176823a65fe3d83091c08
 OLD_IMAGE="quickalign:parity-${OLD_COMMIT:0:7}"
 RUN="$(qa_start_run "parity: quickalign 0.1.0 @ ${OLD_COMMIT:0:7} vs Nextflow pipeline" parity)"
@@ -5003,7 +4998,7 @@ Use exactly these sections:
 - `tests/negatives.sh`
 - `tests/parity.sh`
 
-For artifacts, give `~/qbk-code/tmp/quickalign/<stamp>-<slug>-<pid>/` with `RUN.txt`, and `RESULTS.txt` on
+For artifacts, give `$HOME/quickalign-runs/<stamp>-<slug>-<pid>/` with `RUN.txt`, and `RESULTS.txt` on
 success. Also state that a handoff must cite the exact `Artifacts:` path each script prints.
 
 `CLAUDE.md` holds developer notes in the style of `cc_gcev/CLAUDE.md`:
@@ -5020,7 +5015,7 @@ success. Also state that a handoff must cite the exact `Artifacts:` path each sc
 - **Samplesheet errors** are raised only from the eager functions in `utils_quickalign/main.nf`, never inside channel operators. There are no `for`/`while` loops under strict syntax.
 - **Cache-stable meta maps:** a process's `val(meta)` holds only facts that determine its result. Assignment-wide data (track counts, order, bundle prefix, a read group's other references) lives in `planRun()`'s `assignments`/`bundles`/`track_order`, and only routing and the bundle stage read it. `check_functions.py` pins the key sets, and `check_rerun.py` asserts `CACHED` after an assignment edit.
 - **Boolean params:** command-line values are strings in Nextflow 26.04 (`--zip` arrives as `'true'`, and `--zip false` as the truthy string `'false'`). Test flags with `params.<name>.toString() == 'true'`, never with Groovy truth.
-- **Host rules:** use Docker, write test output to `~/qbk-code/tmp` with `RUN.txt`, and never use `/tmp`.
+- **Host rules:** use Docker, write test output to `$HOME/quickalign-runs` with `RUN.txt`, and never use `/tmp`.
 
 - [ ] **Step 4: Verify every documented command and param**
 

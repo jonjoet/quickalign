@@ -6,7 +6,7 @@
 qa_start_run() {
     local purpose=$1 slug=$2 repo base dir dirty=no
     repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-    base="${QUICKALIGN_RUN_BASE:-$HOME/qbk-code/tmp/quickalign}"
+    base="${QUICKALIGN_RUN_BASE:-$HOME/quickalign-runs}"
     dir="$base/$(date -u +%Y%m%dT%H%M%SZ)-${slug}-$$"
     mkdir -p "$dir"
     [[ -n "$(git -C "$repo" status --porcelain 2>/dev/null)" ]] && dirty=yes

@@ -17,7 +17,7 @@ directory: each one locates the repository itself.
 Every script except `tests/lint.sh` creates one preserved run directory:
 
 ```text
-~/qbk-code/tmp/quickalign/<stamp>-<slug>-<pid>/
+$HOME/quickalign-runs/<stamp>-<slug>-<pid>/
 ```
 
 `<stamp>` is the UTC start time (`YYYYMMDDTHHMMSSZ`) and `<pid>` the script's process id. `RUN.txt` is written
@@ -42,7 +42,7 @@ Environment overrides, from `tests/lib/common.sh` and the scripts:
 
 | Variable | Default | Used for |
 |---|---|---|
-| `QUICKALIGN_RUN_BASE` | `~/qbk-code/tmp/quickalign` | parent of the run directories |
+| `QUICKALIGN_RUN_BASE` | `$HOME/quickalign-runs` | absolute parent of the run directories outside the checkout |
 | `QUICKALIGN_UTILS_IMAGE` | `localhost/quickalign-utils:0.1.0` | the unit and check-script image |
 | `NEXTFLOW_BIN` | `nextflow` | the Nextflow binary |
 | `QUICKALIGN_BROWSER_IMAGE` | `localhost/quickalign-browser-test:4.3.0` | the JBrowse Web 4.3.0 render image |
@@ -221,7 +221,9 @@ with the default display policy. `EXTREME_CPUS` and `EXTREME_MEMORY` set the res
 
 Produces the shared baseline input for early mixed-population feasibility gates. Both arguments are required:
 `--base-repo` identifies a separate, clean source checkout and `--expected-commit` is its independently supplied
-full commit SHA (never inferred from that checkout). For the approved initial baseline:
+full commit SHA (never inferred from that checkout). The wrapper keeps its run under
+`QUICKALIGN_RUN_BASE` and rejects the filesystem root and paths inside either checkout, including symlinks
+that resolve there. For the approved initial baseline:
 
 ```bash
 bash tests/mixed_dense_source.sh --base-repo /absolute/path/to/clean/base-checkout \

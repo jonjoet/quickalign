@@ -26,8 +26,7 @@ are clamped to the ceilings, so every alignment and indexing task asks for the f
 `Process requirement exceeds available memory -- req: 32 GB; avail: 14.8 GB`. The message does not mention
 `--max_memory`, and no test runs the defaults, because every test passes `-profile test*` or `--max_memory 6.GB`.
 
-**Decision so far.** The user kept the defaults, because the production host has more than 400 GB of RAM and 48
-CPUs, where they fit.
+**Decision so far.** The defaults were kept because they fit the large host used for production.
 
 **Suggested fix.** A launch-time resource checker in `validateParams()` for the local executor. It would read the
 host's limits with fully qualified calls, which strict syntax allows (`Runtime.runtime.availableProcessors()` and
@@ -107,9 +106,8 @@ alignment of every reference has finished.
     and the trace suffix. Its run-wide `upstream_versions.yml` changes from 2290 to 2136 bytes, and refB's and
     refC's `JBROWSE_BUNDLE`/`ZIP_BUNDLE` show `COMPLETED` although their tracks are identical.
   - A no-op `-resume`, with identical inputs into the same outdir, caches everything, including every
-    `JBROWSE_BUNDLE`, `ZIP_BUNDLE`, `MAPPING_SUMMARY` and `DUMP_SOFTWARE_VERSIONS` (probe at bc85848:
-    `~/qbk-code/tmp/quickalign/20260925T060811Z-m2-noop-resume-116836/`). The cost appears only when something
-    changes.
+    `JBROWSE_BUNDLE`, `ZIP_BUNDLE`, `MAPPING_SUMMARY` and `DUMP_SOFTWARE_VERSIONS` (probe at `bc85848`).
+    The cost appears only when something changes.
 - Failure scenario: after a run with real BAMs, editing one reference's read groups and resuming copies every
   other reference's BAMs into new bundles again, publishes another copy and re-zips them. On a large run, one
   slow alignment for one reference also holds back every other reference's bundle.
