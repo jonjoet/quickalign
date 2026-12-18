@@ -7,9 +7,9 @@ The authoritative specification is elsewhere:
 | What | Where |
 |---|---|
 | Recipe the code executes (masks, formula, library assignment, sign) | `bin/qa_strand_methods.json` |
-| User-facing rules and limits | `README.md`, "Stranded coverage" |
-| Settled decision and amendment | `docs/superpowers/plans/2026-11-26-rnaseq-coverage.md`, "Amendments" |
-| Approved implementation plan, fallbacks, evidence index | `docs/superpowers/plans/2026-11-28-rnaseq-phase1-stranded-coverage.md` (§1, §8, §9) |
+| User-facing rules and limits | [Stranded Illumina coverage](../usage.md#stranded-illumina-coverage) |
+| Settled decision and amendment | [RNA-seq amendments](../archive/plans/2026-11-26-rnaseq-coverage.md#amendments) |
+| Approved implementation plan, fallbacks, evidence index | [Phase 1 plan](../archive/plans/2026-11-28-rnaseq-phase1-stranded-coverage.md) (§1, §8, §9) |
 | What the review fix round changed | commits `7f19bee`..`b817633`, merge `002f8e2` |
 
 ## 1. The problem

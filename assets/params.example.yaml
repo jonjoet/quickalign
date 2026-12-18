@@ -13,24 +13,24 @@ sample_name: experiment1           # bundles: experiment1_<reference id>.jbrowse
 outdir: results/experiment1
 zip: true
 
-illumina_aligner: minimap2         # minimap2 (-x sr -B4) or bwa-mem2 (README "Illumina aligner"); Nanopore: minimap2 -x map-ont
+illumina_aligner: minimap2         # minimap2 (-x sr -B4) or bwa-mem2 (docs/usage.md "Illumina aligner"); Nanopore: minimap2 -x map-ont
 sort_memory: 512M                  # samtools sort -m, per sort worker
 max_cpus: 16                       # per-task ceiling (>= 2)
 max_memory: 64.GB                  # raise for BWA-MEM2 indexing of large genomes (illumina_aligner: bwa-mem2)
 max_time: 72.h
 
-# Display tracks (README "Display tracks and coverage"). Targets are records overlapping a 100 kb window;
+# Display tracks (docs/usage.md "Display tracks and coverage"). Targets are records overlapping a 100 kb window;
 # the first is the default view's level. Every target must be below the ceiling.
 display_targets: 1000000           # or a list, e.g. [500000, 1000000, 2000000]
 display_ceiling: 2500000
 display_seed: 42
 skip_display_tracks: false         # true: no sampled display BAMs; full BAMs and coverage are still produced
 
-# Coverage (README "Display tracks and coverage"). Keep enum values quoted in YAML.
+# Coverage (docs/usage.md "Display tracks and coverage"). Keep enum values quoted in YAML.
 # Explicit values, including 'off' in an older file, override the preset.
 # rnaseq: true                     # coverage defaults for unspliced transcripts
 # strandedness: 'forward'          # required with rnaseq; choose 'forward', 'reverse' or 'none'
 # stranded_coverage: 'off'         # 'add' keeps unstranded coverage, 'replace' keeps signed coverage for Illumina
 # scaled_coverage: 'off'           # 'add' adds depth per million mapped reads, 'replace' publishes that unit only
-# scale_factors: data/scale_factors.csv  # label,scale_factor: depth x factor instead of per million (README
+# scale_factors: data/scale_factors.csv  # label,scale_factor: depth x factor instead of per million (docs/usage.md
                                    # "Supplied scale factors"); needs rnaseq or scaled_coverage 'add'/'replace'
