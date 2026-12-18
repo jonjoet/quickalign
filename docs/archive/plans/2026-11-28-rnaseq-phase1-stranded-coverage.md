@@ -20,7 +20,7 @@ Put that calculation behind `STRAND_DEPTH`. Its callers consume plus and minus d
 Use one mirrored track per eligible group and one stranded all-samples overlay. JBrowse Web 4.3.0 rendered both signs at the same locus in both track types.  
 Ship manifest schema 5 in this phase. Scaling, grouped overlays, RNA-seq defaults, the application version bump, spliced alignment, Nanopore strandedness and new GFF products belong outside it.
 
-**Planning baseline.** Clean `feature/rnaseq-coverage` at `d32c9af170117c4959ded27af86e1d0210b55be3`. Apply the 2026-11-28 user decision in place of the paired flag table in `docs/superpowers/plans/2026-11-26-rnaseq-coverage.md`. Preserve the historical plans.
+**Planning baseline.** Clean `feature/rnaseq-coverage` at `d32c9af170117c4959ded27af86e1d0210b55be3`. Apply the 2026-11-28 user decision in place of the paired flag table in `docs/archive/plans/2026-11-26-rnaseq-coverage.md`. Preserve the historical plans.
 
 **Names.** Existing names below were checked against this commit or the pinned renderer source. Names in the **proposed names** table, new schema keys, and test command options marked **proposed** are implementation decisions, unverified until implemented. Milestone commands using them are acceptance commands for the implementer.
 

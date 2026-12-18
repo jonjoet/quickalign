@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Acceptance checks for tests/pipeline.sh: the multi-reference run (display_targets 1,2) and the single-reference
-run (default targets), schema-3 bundles, per-reference tool lists (#1 M1), full-BAM identity, relocation."""
+run (default targets), schema-5 bundles, per-reference tool lists (#1 M1), full-BAM identity, relocation."""
 import csv
 import hashlib
 import json

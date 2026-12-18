@@ -1,36 +1,17 @@
 # quickalign — developer notes for Claude
 
 Nextflow DSL2 pipeline: align Illumina and Oxford Nanopore read groups to explicitly assigned references and
-publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quickalign 0.1.0 CLI + Streamlit tool
-(`jt-dockerfiles/CLI_tools/quickalign` @ `d9cea0f`); there is no UI.
+publish one portable JBrowse 2 Desktop bundle per reference.
 
 ## Authoritative design
-- `README.md` is the public interface (inputs, params, outputs, resources). `tests/README.md` lists every test
-  entry point, what it proves and where its artifacts go.
-- `docs/superpowers/plans/2026-09-24-quickalign-nextflow.md` holds the design ("Design (the spec)") and the user's
-  settled decisions: one bundle per reference, explicit `reference` column in long format, fail-closed FASTQ,
-  optional GFF (schema 2 bundle), new repo. Do not edit the plan.
-- `docs/superpowers/plans/2026-09-25-display-density.md` holds issue #2's design (display tracks, coverage,
-  manifest schema 3, #1 M1/M2) and the evidence behind its thresholds. It supersedes the 2026-09-24 plan's bundle
-  contract. Do not edit it either.
-- `docs/superpowers/plans/2026-10-01-window-counts.md` holds issue #12's design: one-pass window counts
-  (`WINDOW_COUNTS`, `DISPLAY_LEVEL`, `bin/qa_window_counts.py`) replace `samtools bedcov`. It supersedes the
-  2026-09-25 plan's counting method and rule (placed unmapped records now count).
-- `docs/superpowers/plans/2026-10-12-mapper-and-display-skip.md` holds the 0.4.0 design: minimap2 `-x sr -B4` as
-  the Illumina default, `--illumina_aligner bwa-mem2`, and `--skip_display_tracks`, with the scope table of what
-  was taken from PR17 (mixed-population analysis was not; it is preserved on
-  `preserve/pr17-mixed-population-for-schav`). It supersedes the earlier plans' "Illumina -> BWA-MEM2".
 
-- `docs/superpowers/plans/2026-11-28-rnaseq-phase1-stranded-coverage.md` and the amendment in
-  `2026-11-26-rnaseq-coverage.md` define stranded coverage, schema 5 and its verification gates. Preserve both plans.
-  `docs/research/2026-11-28-stranded-coverage-method.md` explains why the subtraction method is correct, with a
-  measured worked example and the decision history.
-- `docs/superpowers/plans/2026-11-28-rnaseq-phase2-scaled-coverage.md` and its header amendments define scale
-  modes, per-reference denominators, product routing and the acceptance gates. Preserve the plan.
-- `docs/superpowers/plans/2026-11-29-rnaseq-phase3-groups-and-preset.md` and its binding header amendments define
-  groups-sheet projection, the RNA-seq preset, grouped legends and the 0.5.0 acceptance gates. Preserve the plan.
-- `docs/superpowers/plans/2026-11-29-scale-factors.md` defines supplied scale factors,
-  GFF strand colours and the 0.5.1 acceptance gates. Preserve the plan.
+- Keep the [quick start](README.md#quick-start) and [usage reference](docs/usage.md) in sync with the pipeline.
+  The reference defines the inputs, parameters, outputs and resources. The [test guide](tests/README.md)
+  lists the entry points and artifacts.
+- Preserve the [archived plans and review](docs/archive/README.md). Later plans supersede earlier contracts.
+  The current bundle uses schema 5. [Issue #1](https://github.com/jonjoet/quickalign/issues/1) tracks deferred review findings.
+- The [stranded coverage method](docs/research/2026-11-28-stranded-coverage-method.md) explains the
+  subtraction method with a measured example and the decision history.
 
 ## Conventions (nf-core shape, as in cc_gcev)
 - One process per `modules/local/<tool>/main.nf` (UPPER_SNAKE_CASE). `subworkflows/local/{prepare_references,
@@ -56,7 +37,7 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
   a paired BAM holding any record that lacks the paired flag or exactly one mate flag. BWA-MEM2 applies the
   same post-sort guard to paired and interleaved groups. The guard runs in every coverage mode.
 - `BWAMEM2_INDEX` and `BWAMEM2_MEM` run only with `--illumina_aligner bwa-mem2` (`planRun()`'s `needs_bwa`, the
-  `bwa` branch in `ALIGN_READS`). The pinned build misplaces reads at contig starts (README "Illumina aligner");
+  `bwa` branch in `ALIGN_READS`). The pinned build misplaces reads at contig starts ([Illumina aligner](docs/usage.md#illumina-aligner));
   `tests/mapper.sh` pins both the defect and the default aligner's correct placements.
 - No circular-reference handling: references are linear, and origin artifacts are accepted.
 
@@ -78,7 +59,7 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
 
 ## Bundle contract (manifest schema 5)
 - `bin/qa_bundle.py` owns the contract: `make_config`, `make_manifest`, `validate_bundle`. Schema 5 is the only
-  schema written or validated. The 0.1.0 parity contract (schemas 1/2, `tests/parity.sh`) was retired in issue #2.
+  schema written or validated. Earlier schemas are retired.
 - `validate_bundle` rebuilds the tracks from the manifest and requires `config.json` (minus the Trix adapter) to
   equal `make_config()` of them. Change config and manifest together, never one alone.
 - The GFF annotation display colours plus-strand features red, minus-strand features blue and unstranded features grey.
@@ -118,7 +99,7 @@ publish one portable JBrowse 2 Desktop bundle per reference. Replaces the quicka
   member's colour.
 - `_read_json` rejects duplicate fields in the manifest, config and local template. Generated IDs use `:`.
   `annotation` and `overlay` stay reserved in both allocators.
-- Display thresholds are evidence-based (plan `2026-09-25-display-density.md`, Evidence). BAM, not CRAM: CRAM
+- Display thresholds are evidence-based ([display plan](docs/archive/plans/2026-09-25-display-density.md)). BAM, not CRAM: CRAM
   display files failed at about 2.5M records. `.bai`, not CSI: CSI crashed the Desktop window on dense contigs.
 - The resolvers in `assets/jbrowse/` rewrite every `LocalPathLocation`, including nested ones; new file types
   need no resolver change. `check_relocation` proves it.

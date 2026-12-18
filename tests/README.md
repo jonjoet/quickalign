@@ -12,6 +12,19 @@ directory: each one locates the repository itself.
   `docker build -t localhost/quickalign-browser-test:4.3.0 containers/quickalign-browser-test` (JBrowse Web 4.3.0
   and Playwright 1.55; tests only, never used by the pipeline).
 
+## Built-in examples
+
+With Nextflow, Docker and the utility image, run either command from a scratch directory.
+The first uses three references and the second uses one.
+
+```bash
+nextflow run /path/to/quickalign/main.nf -profile test,docker
+nextflow run /path/to/quickalign/main.nf -profile test_single_reference,docker
+```
+
+Each profile uses the files under [tests/fixtures](fixtures/) and writes bundles to `results/jbrowse/`.
+Run the two commands in separate directories so their bundle names do not conflict.
+
 ## Artifacts
 
 Every script except `tests/lint.sh` creates one preserved run directory:

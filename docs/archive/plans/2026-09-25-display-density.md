@@ -74,7 +74,7 @@ Related issues: #3 (optional CRAM output) and #4 (coordinate-deduplicated view).
 - Joins between per-track or per-reference channels use `failOnMismatch: true, failOnDuplicate: true`, so a
   planning bug fails the run instead of silently dropping a bundle.
 - Every new or changed process that feeds a manifest emits `tuple val(meta), path('versions.yml'), emit: versions`.
-- Do not edit `docs/superpowers/plans/2026-09-24-quickalign-nextflow.md`, which is the historical record.
+- Do not edit `docs/archive/plans/2026-09-24-quickalign-nextflow.md`, which is the historical record.
 
 ## Review Focus
 
@@ -3701,7 +3701,7 @@ display_seed: 42
 
    Replace "It has no UI. Annotated bundles keep the 0.1.0 bundle contract; see ..." with "It has no UI. Since
    0.3.0 the bundle contract (manifest schema 3) is this pipeline's own; see
-   [Differences from quickalign 0.1.0](#differences-from-quickalign-010)."
+   [Differences from quickalign 0.1.0](../differences.md)."
 2. **Images table.**
    - Add rows:
      - `quay.io/biocontainers/mosdepth:0.3.14--h87be163_2` | mosdepth 0.3.14 | `MOSDEPTH`
@@ -3795,7 +3795,7 @@ display_seed: 42
 
 7. **Open a bundle.** Replace "The initial view shows the reference, annotation, and first BAM ... Additional BAM
    tracks remain available in the track selector." with "The initial view is described under
-   [Display tracks and coverage](#display-tracks-and-coverage); every other track is in the track selector."
+   [Display tracks and coverage](../../usage.md#display-tracks-and-coverage); every other track is in the track selector."
    Delete the paragraph "For an unannotated (`schema_version: 2`) bundle ...".
 8. **Differences table.** Add rows:
    - `One BAM track per read group, the full data` | `Full BAM, display BAMs sampled below --display_ceiling, a coverage BigWig, and an all-read-group overlay (issue #2)`

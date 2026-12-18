@@ -99,7 +99,7 @@ changed to the newly observed truth with the reason recorded in the commit, neve
 ### 4. Documentation
 
 `README.md` (mapper, `illumina_aligner`, containers and resources tables, skip section, accepted circular-origin
-limitation, BWA-MEM2 caveat), `tests/README.md`, `CLAUDE.md`, `assets/params.example.yaml`. `DEFERRED.md` only
+limitation, BWA-MEM2 caveat), `tests/README.md`, `CLAUDE.md`, `assets/params.example.yaml`. `docs/archive/DEFERRED.md` only
 where a statement becomes false.
 
 ## Evidence so far
